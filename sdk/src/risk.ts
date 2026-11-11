@@ -2,13 +2,14 @@
 //
 // Units: sizes and margins are USDC with 6 decimals (bigint); prices have 18 decimals (bigint).
 
-/** PerpEngine.MAX_LEVERAGE (v3.2: the Turbo markets go to 5000x). */
-export const MAX_LEVERAGE = 5_000;
+/** PerpEngine.MAX_LEVERAGE (v3.3: a market may go to 10,000x; the Turbo markets list up to 5000x). */
+export const MAX_LEVERAGE = 10_000;
 /** PerpEngine.DIRECT_MAX_LEVERAGE: above it a position opens and closes only through keeper-filled orders. */
 export const DIRECT_MAX_LEVERAGE = 100;
 /** PerpEngine.MARGIN_FEE_CAP_BPS: each side's trading fee is at most 10% of margin. */
 export const MARGIN_FEE_CAP_BPS = 1_000;
-/** A position is liquidated once losses plus funding reach 90% of its margin. */
+/** A position is liquidated once losses plus funding reach 90% of its margin, unless its leverage band (v3.3) set a
+ *  lower threshold (the BTC and ETH Turbo bands above 2000x liquidate at 80%). */
 export const LIQUIDATION_THRESHOLD_BPS = 9_000;
 /** PerpEngine.REBATE_NOTIONAL_BPS: one close reports at most 1% of its notional to the DRY rebate. */
 export const REBATE_NOTIONAL_BPS = 100;
@@ -46,6 +47,64 @@ export function feeCap(margin: bigint): bigint {
   return (margin * BigInt(MARGIN_FEE_CAP_BPS)) / BPS;
 }
 
+// ── Leverage bands (v3.3) ──
+
+/**
+ * One leverage band of a market (`Market.bands`, from EngineLens): a position whose leverage `ceil(size / margin)` is
+ * at most `maxLeverage` (and above the band before) is liquidated at a loss of `liquidationThresholdBps` of its
+ * margin, gives the house `profitShareBps` of a winning close's profit (Upside markets), and is held `minHold` seconds
+ * before the trader or its orders can close it. Bands rise in leverage and only get stricter.
+ */
+export interface LeverageBand {
+  maxLeverage: number;
+  liquidationThresholdBps: number;
+  profitShareBps: number;
+  minHold: number;
+}
+
+/** The terms the engine applies to a position: its liquidation threshold and Upside profit share (bps, before any
+ *  referral discount) and its minimum hold (seconds from its last open, increase or top-up). */
+export interface PositionTerms {
+  liquidationThresholdBps: number;
+  profitShareBps: number;
+  minHold: number;
+}
+
+/** The leverage the engine bands a position by: `ceil(size / margin)`. */
+export function bandLeverage(size: bigint, margin: bigint): bigint {
+  return ceilDiv(size, margin);
+}
+
+/** The band a position of `size` on `margin` falls in: the first whose top reaches its leverage, else the top band
+ *  (PerpEngineBase._applyBand). Null for a market without bands. */
+export function bandFor(bands: readonly LeverageBand[], size: bigint, margin: bigint): LeverageBand | null {
+  if (bands.length === 0 || margin <= 0n) return null;
+  const leverage = bandLeverage(size, margin);
+  return bands.find((b) => BigInt(b.maxLeverage) >= leverage) ?? bands[bands.length - 1]!;
+}
+
+/**
+ * The terms a position has once an open leaves it at `size` on `margin` (PerpEngineBase._applyBand): its band's, or,
+ * for a position already `held` (its terms before an increase or a margin removal), the stricter of each: the lower
+ * threshold, the higher share, the longer hold. Without bands: `held`'s terms, else the defaults (90%,
+ * `defaultShareBps`, no hold).
+ */
+export function positionTerms(
+  bands: readonly LeverageBand[],
+  size: bigint,
+  margin: bigint,
+  { held, defaultShareBps = DEFAULT_PROFIT_SHARE_BPS }: { held?: PositionTerms | null; defaultShareBps?: number } = {},
+): PositionTerms {
+  const base = held ?? { liquidationThresholdBps: LIQUIDATION_THRESHOLD_BPS, profitShareBps: defaultShareBps, minHold: 0 };
+  const b = bandFor(bands, size, margin);
+  if (!b) return { ...base };
+  return {
+    liquidationThresholdBps: Math.min(base.liquidationThresholdBps, b.liquidationThresholdBps),
+    profitShareBps: Math.max(base.profitShareBps, b.profitShareBps),
+    minHold: Math.max(base.minHold, b.minHold),
+  };
+}
+
 /** Margin for a size at a leverage, rounded up so the leverage is never exceeded. */
 export function marginFor(size: bigint, leverage: number): bigint {
   const lev = BigInt(Math.round(leverage * 100));
@@ -53,12 +112,13 @@ export function marginFor(size: bigint, leverage: number): bigint {
 }
 
 /**
- * Price at which losses plus funding reach 90% of margin. 0n means never (a long whose margin covers its size);
- * null means already liquidatable.
+ * Price at which losses plus funding reach the position's liquidation threshold (`thresholdBps` of margin: 90% by
+ * default, its band's in a banded market). 0n means never (a long whose margin covers its size); null means already
+ * liquidatable.
  */
-export function liquidationPrice(entry: bigint, margin: bigint, size: bigint, isLong: boolean, fundingOwed = 0n): bigint | null {
+export function liquidationPrice(entry: bigint, margin: bigint, size: bigint, isLong: boolean, fundingOwed = 0n, thresholdBps: bigint | number = LIQUIDATION_THRESHOLD_BPS): bigint | null {
   if (size === 0n || entry === 0n) return null;
-  const room = (margin * BigInt(LIQUIDATION_THRESHOLD_BPS)) / BPS - fundingOwed;
+  const room = (margin * BigInt(thresholdBps)) / BPS - fundingOwed;
   if (room <= 0n) return null;
   if (isLong) {
     if (room >= size) return 0n;
@@ -102,8 +162,13 @@ export interface RiskInput {
   maxProfitMultiple?: bigint;
   /** "upside" for the Turbo markets: no fees; the house keeps `profitShareBps` of a winning close's profit. */
   feeModel?: FeeModel;
-  /** Upside markets: the engine's `profitShareBps` (default 2,000 = 20%). */
+  /** Upside markets: the position's profit share before any discount, its band's (`positionTerms`), else the
+   *  engine's `profitShareBps` (default 2,000 = 20%). */
   profitShareBps?: bigint;
+  /** The position's liquidation threshold in bps of margin (`positionTerms`); default 9,000. */
+  liquidationThresholdBps?: bigint | number;
+  /** Seconds the position is held before a voluntary close (`positionTerms`); default 0. */
+  minHold?: number;
   /** The trader has a referrer: every fee, the profit share included, is `referralDiscountBps` lower. */
   referred?: boolean;
   referralDiscountBps?: bigint;
@@ -131,6 +196,10 @@ export interface Risk {
   profitShareBps: number;
   /** Upside markets: what the house keeps if the position closes at its profit cap (0 otherwise). */
   shareAtCap: bigint;
+  /** The loss, in bps of margin, at which it is liquidated (its band's in a banded market). */
+  liquidationThresholdBps: number;
+  /** Seconds it must be held before the trader or its orders can close it (liquidation never waits). */
+  minHold: number;
 }
 
 const frac = (a: bigint, b: bigint) => Number((a * 1_000_000_000n) / b) / 1e9;
@@ -141,7 +210,8 @@ export function assessRisk(r: RiskInput): Risk {
   const cap = feeCap(r.margin);
   const openFee = upside ? 0n : (r.openFee ?? cap);
   const closeFee = upside ? 0n : (r.closeFee ?? cap);
-  const liq = liquidationPrice(r.entry, r.margin, r.size, r.isLong);
+  const threshold = BigInt(r.liquidationThresholdBps ?? LIQUIDATION_THRESHOLD_BPS);
+  const liq = liquidationPrice(r.entry, r.margin, r.size, r.isLong, 0n, threshold);
   const liquidationMove = liq === null ? 0 : liq === 0n ? null : frac(r.isLong ? r.entry - liq : liq - r.entry, r.entry);
   const multiple = r.maxProfitMultiple ?? 10n;
   const capPx = profitCapPrice(r.entry, r.margin, r.size, r.isLong, multiple);
@@ -170,6 +240,8 @@ export function assessRisk(r: RiskInput): Risk {
     feeModel: upside ? "upside" : "standard",
     profitShareBps: upside ? Number(r.referred ? share - (share * discount) / BPS : share) : 0,
     shareAtCap,
+    liquidationThresholdBps: Number(threshold),
+    minHold: r.minHold ?? 0,
   };
 }
 
@@ -315,6 +387,8 @@ export interface MergeInput {
   position: { size: bigint; margin: bigint; entry: bigint; isLong: boolean };
   /** What the order adds, filled at `price`. */
   add: { size: bigint; margin: bigint; price: bigint };
+  /** The merged position's liquidation threshold (`positionTerms`); default 9,000. */
+  liquidationThresholdBps?: bigint | number;
 }
 
 /**
@@ -328,7 +402,7 @@ export function mergedPosition(m: MergeInput): { size: bigint; margin: bigint; e
   const size = p.size + add.size;
   const margin = p.margin + add.margin;
   const entry = p.isLong ? ceilDiv(size * UNIT_PRECISION, units) : (size * UNIT_PRECISION) / units;
-  return { size, margin, entry, leverage: Number((size * 100n) / margin) / 100, liquidationPrice: liquidationPrice(entry, margin, size, p.isLong) };
+  return { size, margin, entry, leverage: Number((size * 100n) / margin) / 100, liquidationPrice: liquidationPrice(entry, margin, size, p.isLong, 0n, m.liquidationThresholdBps ?? LIQUIDATION_THRESHOLD_BPS) };
 }
 
 /**

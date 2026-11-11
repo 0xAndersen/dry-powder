@@ -20,7 +20,7 @@ import {
 import { agentAccountAbi, agentAccountFactoryAbi, agentRegistryAbi, engineLensAbi, perpEngineAbi, prizeDistributorAbi, rewardTokenAbi, strategiesAbi, testUSDCAbi } from "./abi.js";
 import { ARC_TESTNET_RPCS, type Deployment, loadDeployment } from "./deployment.js";
 import { DryPowderError, toDryPowderError } from "./errors.js";
-import { BPS, type FeeModel, type Risk, assessRisk, discounted, feeCap, ladderPrices, marginFor, mergedPosition, needsKeeperOrders, removableMargin } from "./risk.js";
+import { BPS, DEFAULT_PROFIT_SHARE_BPS, type FeeModel, type LeverageBand, type PositionTerms, type Risk, assessRisk, discounted, feeCap, ladderPrices, marginFor, mergedPosition, needsKeeperOrders, positionTerms, removableMargin } from "./risk.js";
 import { type AgentListing, type AgentListingInput, type RawStrategy, type StrategyInfo, type StrategySpec, strategyConfig, strategyInfo, validateListing, validateStrategy } from "./strategies.js";
 
 const ZERO32 = `0x${"0".repeat(64)}` as Hex;
@@ -53,6 +53,13 @@ export interface Market {
   feeModel: FeeModel;
   enabled: boolean;
   maxLeverage: number;
+  /** v3.3: the leverage new positions and increases may take right now: `maxLeverage`, or less while the guardian
+   *  caps it (volatility, a slow keeper; an hour at most at a time). */
+  maxLeverageNow: number;
+  /** v3.3: the market's leverage bands, lowest first (empty: every position on the default terms). */
+  bands: LeverageBand[];
+  /** v3.3: the most notional one position may hold (0n: no cap). */
+  maxPositionSize: bigint;
   /** 0 for perpetuals; unix seconds otherwise. */
   expiry: number;
   settled: boolean;
@@ -82,6 +89,11 @@ export interface Position {
   closeOrderId: bigint;
   /** Unix seconds of the last open, increase or margin top-up: a close or margin removal needs a later price. */
   openedAt: number;
+  /** v3.3: the terms the engine applies to it (its band's, else the defaults): liquidation threshold and Upside
+   *  profit share in bps (before any referral discount), and the minimum hold in seconds. */
+  terms: PositionTerms;
+  /** v3.3: chain time from which the trader and its orders can close it (`openedAt + minHold`). */
+  holdUntil: number;
 }
 
 export interface Order {
@@ -151,6 +163,9 @@ export interface Quote {
   feeModel: FeeModel;
   /** Upside markets: the share of a winning close's profit the house keeps, after any referral discount. */
   profitShareBps: number;
+  /** v3.3: the terms the position will have once filled (its leverage band's; for an addition, the stricter of the
+   *  band of the merged position and the position's own), as the engine sets them. */
+  terms: PositionTerms;
   /** The trader has a referrer: every fee (the profit share included) is discounted. */
   referred: boolean;
   /** Unix seconds after which the order cannot fill; 0: good until cancelled. */
@@ -254,6 +269,10 @@ export class DryPowder {
         feeModel: (Number(m.feeMode) === 1 ? "upside" : "standard") as FeeModel,
         enabled: m.enabled,
         maxLeverage: Number(m.maxLeverage),
+        // A lens from before v3.3 has neither: no guard, no bands, no position cap.
+        maxLeverageNow: Number(v.maxLeverageNow ?? m.maxLeverage),
+        bands: (v.bands ?? []).map((b) => ({ maxLeverage: Number(b.maxLeverage), liquidationThresholdBps: Number(b.liquidationThresholdBps), profitShareBps: Number(b.profitShareBps), minHold: Number(b.minHold) })),
+        maxPositionSize: m.maxPositionSize ?? 0n,
         expiry: Number(m.expiry),
         settled: m.settlementPrice !== 0n,
         longOi: m.longOi,
@@ -295,6 +314,12 @@ export class DryPowder {
       stopLossOrderId: BigInt(v.position.slOrderId),
       closeOrderId: BigInt(v.position.closeOrderId),
       openedAt: Number(v.position.openedAt),
+      terms: {
+        liquidationThresholdBps: Number(v.liquidationThresholdBps ?? 9_000n),
+        profitShareBps: Number(v.profitShareBps ?? BigInt(DEFAULT_PROFIT_SHARE_BPS)),
+        minHold: Number(v.position.minHold ?? 0),
+      },
+      holdUntil: Number(v.holdUntil ?? v.position.openedAt),
     }));
   }
 
@@ -336,7 +361,9 @@ export class DryPowder {
     const trader = opts.trader === undefined ? this.trader : opts.trader;
     const m = await this.market(t.market);
     if (!m.enabled) throw new DryPowderError("MarketDisabled", `${m.symbol} is not taking new positions`);
-    if (!(t.leverage >= 1 && t.leverage <= m.maxLeverage)) throw new DryPowderError("LeverageOutOfRange", `${m.symbol} allows 1x to ${m.maxLeverage}x`);
+    if (!(t.leverage >= 1 && t.leverage <= m.maxLeverageNow)) {
+      throw new DryPowderError("LeverageOutOfRange", m.maxLeverageNow < m.maxLeverage ? `${m.symbol} is capped at ${m.maxLeverageNow}x for new risk right now (up to ${m.maxLeverage}x otherwise)` : `${m.symbol} allows 1x to ${m.maxLeverage}x`);
+    }
     const upside = m.feeModel === "upside";
     const ref = t.referencePrice ?? m.price ?? m.lastPrice;
     const isLong = t.side === "long";
@@ -368,6 +395,13 @@ export class DryPowder {
     ]);
     const fp = { ...onChain, referred: opts.referred ?? onChain.referred };
     if (margin < minMargin) throw new DryPowderError("MarginTooLow", `margin is below the minimum ${minMargin} (6 decimals)`);
+    // v3.3: the position as the fill leaves it, its terms (the band of its leverage, the stricter of each on an
+    // addition) and the market's cap on one position.
+    const totalSize = (held?.size ?? 0n) + size;
+    const terms = positionTerms(m.bands, totalSize, (held?.margin ?? 0n) + margin, { held: held?.terms, defaultShareBps: Number(fp.profitShareBps) });
+    if (m.maxPositionSize > 0n && totalSize > m.maxPositionSize) {
+      throw new DryPowderError("PositionTooLarge", `${m.symbol} takes at most ${Number(m.maxPositionSize) / 1e6} USDC of notional in one position`);
+    }
     const brackets = (t.takeProfit ? 1n : 0n) + (t.stopLoss ? 1n : 0n);
     const executionFees = execFee * (1n + brackets);
     const openFee = upside ? 0n : fp.referred ? discounted(quotedFee, fp.referralDiscountBps) : quotedFee;
@@ -379,16 +413,18 @@ export class DryPowder {
     const closeFee = upside ? 0n : discountedIf(fp.referred, closeCeil < feeCap(margin) ? closeCeil : feeCap(margin), fp.referralDiscountBps);
     const risk = assessRisk({
       entry, size, margin, isLong, openFee, closeFee, executionFees: executionFees + execFee, stopLoss: t.stopLoss, maxProfitMultiple,
-      feeModel: m.feeModel, profitShareBps: fp.profitShareBps, referred: fp.referred, referralDiscountBps: fp.referralDiscountBps,
+      feeModel: m.feeModel, profitShareBps: BigInt(terms.profitShareBps), referred: fp.referred, referralDiscountBps: fp.referralDiscountBps,
+      liquidationThresholdBps: terms.liquidationThresholdBps, minHold: terms.minHold,
     });
-    const afterFill = held ? mergedPosition({ position: { size: held.size, margin: held.margin, entry: held.entryPrice, isLong }, add: { size, margin, price: entry } }) : null;
+    const afterFill = held ? mergedPosition({ position: { size: held.size, margin: held.margin, entry: held.entryPrice, isLong }, add: { size, margin, price: entry }, liquidationThresholdBps: terms.liquidationThresholdBps }) : null;
     const usd = (x: bigint) => `${Number(x) / 1e6} USDC`;
+    const held_ = terms.minHold > 0 ? ` It cannot be closed for ${terms.minHold} s after it fills (liquidation does not wait).` : "";
     const feeNote = upside
-      ? `No fee unless you win: nothing to open or close; a winning close pays ${risk.profitShareBps / 100}% of its profit to the house${fp.referred ? " (referral discount included)" : ""}. Keeper fees ${usd(executionFees)}.`
-      : `About ${usd(openFee)} to open and up to ${usd(closeFee)} to close (each capped at 10% of margin), plus ${usd(executionFees)} keeper fees.`;
+      ? `No fee unless you win: nothing to open or close; a winning close pays ${risk.profitShareBps / 100}% of its profit to the house${fp.referred ? " (referral discount included)" : ""}. Liquidated at a ${terms.liquidationThresholdBps / 100}% loss of margin. Keeper fees ${usd(executionFees)}.${held_}`
+      : `About ${usd(openFee)} to open and up to ${usd(closeFee)} to close (each capped at 10% of margin), plus ${usd(executionFees)} keeper fees.${held_}`;
     return {
       market: m, isLong, size, margin, entry, triggerPrice, openFee, executionFees, required: margin + feeEscrow + executionFees, risk, afterFill,
-      feeModel: m.feeModel, profitShareBps: risk.profitShareBps, referred: fp.referred, expiresAt, feeNote,
+      feeModel: m.feeModel, profitShareBps: risk.profitShareBps, terms, referred: fp.referred, expiresAt, feeNote,
     };
   }
 
