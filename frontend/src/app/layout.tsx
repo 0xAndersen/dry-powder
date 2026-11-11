@@ -11,7 +11,10 @@ import { IS_STATIC_BUILD, rawNetworksFromEnv, readNetworks, type NetworkSetResul
 import { ConfigGate } from "@/components/config-gate";
 import { Shell } from "@/components/shell";
 
-const SIMPLE_THEME_SCRIPT = `if(/\\/simple(\\/|\\.html)?$/.test(location.pathname))document.documentElement.dataset.ui="simple";`;
+const SIMPLE_THEME_SCRIPT =
+  `if(/\\/simple(\\/|\\.html)?$/.test(location.pathname))document.documentElement.dataset.ui="simple";` +
+  // The trade widget (embed): Simple's palette, the host's theme=dark|light if it names one, a see-through page.
+  `if(/\\/embed(\\/|\\.html)?$/.test(location.pathname)){var d=document.documentElement,t=new URLSearchParams(location.search).get("theme");d.dataset.ui="simple";d.dataset.embed="";if(t==="dark"||t==="light")d.dataset.theme=t}`;
 
 export const metadata: Metadata = {
   title: { default: "Dry Powder", template: "%s | Dry Powder" },

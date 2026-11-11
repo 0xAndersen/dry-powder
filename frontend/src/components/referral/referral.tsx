@@ -14,7 +14,7 @@ import { perpEngineAbi } from "@/lib/abi";
 import { submitSetReferrer } from "@/lib/actions";
 import { UserFacingError } from "@/lib/errors";
 import { fmtBps, fmtUsdc, shortAddress } from "@/lib/format";
-import { captureReferral, dismissReferral, referralDismissed, referralLink, referralStore } from "@/lib/referral";
+import { captureReferral, dismissReferral, referralDismissed, referralLink, referralStore, widgetSnippet } from "@/lib/referral";
 import { writeContract, simulateContract } from "wagmi/actions";
 import { useConfig } from "wagmi";
 
@@ -26,8 +26,8 @@ export function ReferralCapture() {
   return null;
 }
 
-/** The trading account's referrer on the engine (v3.2); undefined while loading or on an older engine. */
-function useReferrerOf(trader: Address | undefined) {
+/** The trading account's referrer on the engine (v3.2); undefined while loading, null on an older engine. */
+export function useReferrerOf(trader: Address | undefined) {
   const { config: cfg } = useApp();
   const q = useReadContract({
     abi: perpEngineAbi,
@@ -96,6 +96,7 @@ export function ReferralCard() {
   const actionContext = useActionContext();
   const tx = useTx();
   const [copied, setCopied] = useState(false);
+  const [copiedWidget, setCopiedWidget] = useState(false);
   const owner = wallet.address;
   const claimable = useReadContract({
     abi: perpEngineAbi,
@@ -117,6 +118,15 @@ export function ReferralCard() {
       setTimeout(() => setCopied(false), 1_500);
     } catch {
       setCopied(false);
+    }
+  };
+  const copyWidget = async () => {
+    try {
+      await navigator.clipboard.writeText(widgetSnippet(owner));
+      setCopiedWidget(true);
+      setTimeout(() => setCopiedWidget(false), 1_500);
+    } catch {
+      setCopiedWidget(false);
     }
   };
   const claim = () =>
@@ -144,6 +154,12 @@ export function ReferralCard() {
         </code>
         <button type="button" className="btn btn-sm" onClick={() => void copy()} data-testid="referral-copy">
           {copied ? "Copied" : "Copy link"}
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+        <span>On your own site, a trade widget links you the same way.</span>
+        <button type="button" className="btn btn-sm" onClick={() => void copyWidget()} data-testid="referral-widget-copy">
+          {copiedWidget ? "Copied" : "Copy widget code"}
         </button>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">

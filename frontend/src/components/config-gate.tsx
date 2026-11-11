@@ -4,15 +4,21 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { IS_STATIC_BUILD, rawFromQuery, rawNetworksFromJson, readNetworks, type NetworkMode, type NetworkSetResult } from "@/lib/config";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { networkMode } from "@/lib/network";
-import { staticBaseUrl } from "@/lib/nav";
+import { currentRoute, staticBaseUrl } from "@/lib/nav";
 import { NetworkContext, type NetworkState } from "@/components/network/network-context";
 import { NotConfigured } from "@/components/not-configured";
 import { Providers } from "@/components/providers";
 
-/** Static bundle: `config.json` next to the app (one deployment, or `networks.practice` and `networks.live`), then URL
- *  query overrides on top of Practice. */
+/** The trade widget: another site frames this page and writes its address. */
+const isEmbed = () => typeof window !== "undefined" && currentRoute(window.location.pathname) === "embed";
+
+/**
+ * Static bundle: `config.json` next to the app (one deployment, or `networks.practice` and `networks.live`), then URL
+ * query overrides on top of Practice. Not in the trade widget: other sites write its address, and an override there
+ * could point a trusted-looking card at someone else's contracts.
+ */
 async function loadStaticConfig(): Promise<NetworkSetResult> {
-  const query = rawFromQuery(new URLSearchParams(window.location.search));
+  const query = isEmbed() ? { raw: {}, used: [] } : rawFromQuery(new URLSearchParams(window.location.search));
   let json: unknown = {};
   let fileProblem: string | null = null;
   try {
@@ -31,7 +37,8 @@ async function loadStaticConfig(): Promise<NetworkSetResult> {
  * Resolves the deployment configuration before anything else renders. The server build receives it from the
  * layout; the static build fetches it in the browser. Practice is the default; Live, when the configuration has one
  * and the trader picked it, swaps every chain provider: they are keyed by the mode, so switching remounts them on
- * the other chain with nothing (wallet state, cached reads, price stores) carried across.
+ * the other chain with nothing (wallet state, cached reads, price stores) carried across. The trade widget always
+ * runs on Practice: real money is never one click away on someone else's site.
  */
 export function ConfigGate({ server, children }: { server: NetworkSetResult | null; children: ReactNode }) {
   const [result, setResult] = useState<NetworkSetResult | null>(server);
@@ -50,7 +57,7 @@ export function ConfigGate({ server, children }: { server: NetworkSetResult | nu
 
   const networks = result?.ok ? result.networks : null;
   // A stored Live with no live deployment (removed, or refused) falls back to Practice.
-  const mode: NetworkMode = stored === "live" && networks?.live ? "live" : "practice";
+  const mode: NetworkMode = stored === "live" && networks?.live && !isEmbed() ? "live" : "practice";
   const value = useMemo<NetworkState | null>(
     () => (networks ? { ...networks, mode, setMode: (next: NetworkMode) => setStored(next === "live" && !networks.live ? "practice" : next) } : null),
     [networks, mode, setStored],

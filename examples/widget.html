@@ -1,0 +1,94 @@
+<!doctype html>
+<!--
+  The Dry Powder trade widget on an ordinary page (docs/widget.md). Open this file in a browser.
+
+  Two widgets: one from data attributes, one mounted from code. Put your address in data-ref / ref to earn 10% of the
+  fees the traders you bring pay (they pay 5% less). To try a local copy of the app, point the script at it instead,
+  for example http://127.0.0.1:8648/arc/widget.js while frontend/e2e/stack.mjs runs.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trade widget example</title>
+    <style>
+      body {
+        margin: 0;
+        background: #f2efe8;
+        color: #1c1b19;
+        font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      main {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 40px 20px 64px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 28px;
+      }
+      p {
+        max-width: 62ch;
+      }
+      pre {
+        overflow-x: auto;
+        padding: 14px 16px;
+        border-radius: 8px;
+        background: #1c1b19;
+        color: #f2efe8;
+        font-size: 13px;
+      }
+      .widgets {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        gap: 24px;
+        margin-top: 32px;
+      }
+      .dark {
+        padding: 16px;
+        border-radius: 12px;
+        background: #121418;
+      }
+      .caption {
+        margin: 0 0 8px;
+        font-size: 13px;
+        color: #6b6760;
+      }
+      .dark .caption {
+        color: #9aa3ae;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Markets on your page</h1>
+      <p>
+        Each card below is a live Dry Powder market. It trades from the visitor's own wallet (or a passkey), shows the most
+        they can lose before the button, and links your address as their referrer with their first trade.
+      </p>
+      <pre><code>&lt;div data-dry-powder data-market="BTC-USD-TURBO" data-ref="0xYourAddress"&gt;&lt;/div&gt;
+&lt;script src="https://0xandersen.github.io/dry-powder/widget.js" async&gt;&lt;/script&gt;</code></pre>
+
+      <div class="widgets">
+        <section>
+          <p class="caption">From data attributes: Bitcoin Turbo, starting on Up with 25.</p>
+          <div data-dry-powder data-market="BTC-USD-TURBO" data-side="up" data-amount="25">
+            <a href="https://0xandersen.github.io/dry-powder/?m=BTC-USD-TURBO">Trade Bitcoin Turbo on Dry Powder</a>
+          </div>
+        </section>
+        <section class="dark">
+          <p class="caption">Mounted from code: Ether, dark.</p>
+          <div id="ether"></div>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      // Runs once widget.js has loaded (it loads asynchronously, below).
+      function mountEther() {
+        window.DryPowderWidget.mount(document.getElementById("ether"), { market: "ETH-USD", theme: "dark" });
+      }
+    </script>
+    <script src="https://0xandersen.github.io/dry-powder/widget.js" async onload="mountEther()"></script>
+  </body>
+</html>

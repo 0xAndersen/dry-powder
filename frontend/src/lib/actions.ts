@@ -1,5 +1,5 @@
 import type { Config } from "wagmi";
-import { getPublicClient, readContract, simulateContract, writeContract } from "wagmi/actions";
+import { getAccount, getPublicClient, readContract, simulateContract, writeContract } from "wagmi/actions";
 import { encodeFunctionData, maxUint256, parseEventLogs, type Address, type Hex, type TransactionReceipt } from "viem";
 import { agentAccountAbi, perpEngineAbi, testUSDCAbi } from "./abi";
 import { erc20Abi, pythAbi } from "./abis-extra";
@@ -340,8 +340,11 @@ export async function submitOrderExpiry(ctx: ActionContext, orderId: bigint, exp
  */
 export async function submitSetReferrer(ctx: ActionContext, referrer: Address, label: string): Promise<TransactionReceipt> {
   const { wagmi, cfg, api, account, session } = ctx;
+  // With instant trading `account` is the agent account itself; the owner (the connected wallet) sends this.
+  const owner = session ? getAccount(wagmi).address : account;
+  if (!owner) throw new UserFacingError("Connect the wallet that owns your trading account to link a referrer.");
   const params = session
-    ? ({ abi: agentAccountAbi, address: session.account, functionName: "setReferrer", args: [referrer], account, chainId: cfg.chainId } as never)
+    ? ({ abi: agentAccountAbi, address: session.account, functionName: "setReferrer", args: [referrer], account: owner, chainId: cfg.chainId } as never)
     : ({ abi: perpEngineAbi, address: cfg.perpEngine, functionName: "setReferrer", args: [referrer], account, chainId: cfg.chainId } as never);
   return api.send(label, async () => {
     const { request } = await simulateContract(wagmi, params);

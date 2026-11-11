@@ -99,6 +99,7 @@ export function CommandPalette() {
       ["activity", "Activity", "feed trades liquidations"],
       ["leaderboard", "Leaderboard", "season top traders"],
       ["house", "House", "vault stake DRY yield"],
+      ["solvency", "Solvency", "vault coverage worst case reserves exposure proof"],
       ["agents", "Agents", "bots api accounts strategies studio"],
       ["simple", "Simple mode", "easy up down beginner"],
     ];

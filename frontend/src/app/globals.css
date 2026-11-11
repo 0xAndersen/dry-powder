@@ -1268,7 +1268,8 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root[data-ui="simple"] {
+  /* data-theme="light": the trade widget on a host page that asked for light (theme=light). */
+  :root[data-ui="simple"]:not([data-theme="light"]) {
     color-scheme: dark;
     --color-bg: #0e1422;
     --color-panel: #161e2e;
@@ -1475,5 +1476,81 @@
   45% {
     opacity: 0.78;
     transform: scale(0.82);
+  }
+}
+
+/* ─────────────────────────────── Trade widget (embed) ───────────────────────────────
+   Simple mode's card on its own, inside another site's page (public/widget.js frames /embed/). The host's
+   theme=dark|light (data-theme) overrides the system setting; the page around the card is see-through; sheets sit in
+   the page's flow, so the frame, which is sized to its content, grows to show them instead of scrolling inside. */
+:root[data-ui="simple"][data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: #0e1422;
+  --color-panel: #161e2e;
+  --color-raised: #1d2738;
+  --color-line: #2a3448;
+  --color-line-strong: #3a465d;
+  --color-text: #edf2fa;
+  --color-muted: #a3afc2;
+  --color-faint: #8592a8;
+  --color-accent: #86a8ff;
+  --color-accent-deep: #5f86f0;
+  --color-long: #3dd598;
+  --color-short: #ff6b72;
+  --color-warn: #f2c063;
+  --color-hot: #ff9a52;
+  --color-fuse: #f5b342;
+  --color-spark: #ffd27a;
+  --color-on-accent: #0b1220;
+  --color-on-signal: #0b1220;
+}
+
+:root[data-embed],
+:root[data-embed] body {
+  background: transparent;
+}
+
+:root[data-embed] body {
+  min-height: 0;
+}
+
+:root[data-embed] .sheet-backdrop {
+  position: absolute;
+  inset: 0 0 auto;
+  min-height: 100%;
+  align-items: flex-start;
+  padding: 0.5rem;
+  border-radius: 18px;
+}
+
+:root[data-embed] .sheet-panel {
+  max-height: none;
+  border-bottom: 1px solid var(--color-line-strong);
+  border-radius: 14px;
+  padding-bottom: 0;
+}
+
+:root[data-embed] .sheet-handle {
+  display: none;
+}
+
+@layer components {
+  .embed-card {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    max-width: 32rem;
+    margin: 0 auto;
+    padding: 1rem;
+    border: 1px solid var(--color-line);
+    border-radius: 18px;
+    background: var(--color-panel);
+    color: var(--color-text);
+  }
+
+  .s-dir-compact {
+    height: 3.25rem;
+    border-radius: 14px;
+    font-size: 1.1875rem;
   }
 }
