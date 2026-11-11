@@ -45,6 +45,7 @@ fi
 if [ -d ../sdk/node_modules ]; then (cd ../sdk && npm run build >/dev/null && RPC_URL=http://127.0.0.1:${ANVIL_PORT:-8645} node test/smoke.mjs 2>&1 | tail -60) || { [ -n "${GITHUB_ACTIONS:-}" ] && echo "::error::SDK smoke test failed"; exit 1; }; fi
 # The MCP server, driven through a real MCP client from an agent account on the same chain.
 if [ -d ../mcp/node_modules ]; then (cd ../mcp && RPC_URL=http://127.0.0.1:${ANVIL_PORT:-8645} KRAKEN_URL=http://127.0.0.1:${KRAKEN_PORT:-8647} node test/smoke.mjs 2>&1 | tail -40) || { [ -n "${GITHUB_ACTIONS:-}" ] && echo "::error::MCP smoke test failed"; exit 1; }; fi
-grep -q '"errors":{}' <(tail -1 "$LOGS/keeper.log") || echo "keeper reported errors: $(tail -1 "$LOGS/keeper.log")"
+# The last status line (the keeper also logs liquidations and gas warnings between them).
+grep -q '"errors":{}' <(grep '\[status\]' "$LOGS/keeper.log" | tail -1) || echo "keeper reported errors: $(grep '\[status\]' "$LOGS/keeper.log" | tail -1 | cut -c1-600)"
 # The keeper's own measure of its speed: crossing-to-execution [p50, p95, n] in ms, events per minute, price source.
 echo "keeper speed: $(grep '\[status\]' "$LOGS/keeper.log" | tail -1 | grep -o '"latencyMs".*' | cut -c1-400)"
