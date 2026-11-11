@@ -21,7 +21,7 @@ import { markChecked, tickSession } from "@/lib/retention-session";
 import { initDesk, ledgerWeek, prefLimits, recordTrades, retentionMisc, riskDesk, saveSession, sessionBook, tradeLedger, weekReviews, writePrefs } from "@/lib/retention-store";
 import { WEEK, stopFacts, weekKey, weekStart } from "@/lib/retention-week";
 import { toast } from "@/lib/toasts";
-import { uiMode } from "@/lib/ui-mode";
+import { useUiMode } from "@/hooks/use-ui-mode";
 
 const TICK_MS = 5_000;
 /** The account's own trading: anything it did or that happened to its positions. */
@@ -41,7 +41,8 @@ export function RetentionLayer() {
   const account = useAccountData(own);
   const { clockSkew, params } = useMarketData();
   const [desk] = useLocalStore(riskDesk);
-  const [mode] = useLocalStore(uiMode);
+  // The mode in use (Simple before any choice): a first visit lands in Simple without asking.
+  const mode = useUiMode();
   const [book] = useLocalStore(sessionBook);
   const nowMs = useNow(TICK_MS);
   const now = nowMs / 1000;

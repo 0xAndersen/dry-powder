@@ -19,7 +19,7 @@ import { journal, journalKey } from "@/lib/journal";
 import { activeBetween } from "@/lib/retention-session";
 import { markReviewed, recordTrades, sessionBook, weekReviews } from "@/lib/retention-store";
 import { WEEK, reviewable, stopFacts, summarizeWeek, weekFromDays, weekKey, weekStart, type WeekTrade } from "@/lib/retention-week";
-import { uiMode } from "@/lib/ui-mode";
+import { useUiMode } from "@/hooks/use-ui-mode";
 
 const DAY = 86_400;
 const WEEKS = [
@@ -55,7 +55,7 @@ export function ReviewScreen() {
   const own = useOwnAccount();
   const key = useAccountKey(own);
   const { params, byId } = useMarketData();
-  const [mode] = useLocalStore(uiMode);
+  const mode = useUiMode();
   const nowMs = useNow(30_000);
   const now = nowMs / 1000;
   const current = weekStart(now);
