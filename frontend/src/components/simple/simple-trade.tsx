@@ -425,12 +425,9 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
       )}
 
       {balance !== undefined && view.canTrade ? (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-          <span>
-            You have <span className="s-num text-text">{fmtUsdc(balance)} {sym}</span>
-            {cfg.collateralIsTest ? " of practice money." : "."}
-          </span>
-          <PracticeMark />
+        <p className="text-xs text-muted">
+          You have <span className="s-num text-text">{fmtUsdc(balance)} {sym}</span>
+          {cfg.collateralIsTest ? " of practice money." : "."}
         </p>
       ) : null}
     </div>

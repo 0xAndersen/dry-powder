@@ -30,12 +30,12 @@ export function useGasForNextStep(payer: Address | undefined): { balance: bigint
  * One line when the next step needs gas. Practice: "Get free test gas" copies the address and opens Circle's faucet.
  * Live: there is no faucet, so it opens the deposit sheet. The instant-trading key is topped up from its own sheet.
  */
-export function GasLine({ address, payer, onTopUpKey }: { address: Address; payer: "wallet" | "key"; onTopUpKey?: () => void }) {
+export function GasLine({ address, payer, onTopUpKey, testId = "simple-gas" }: { address: Address; payer: "wallet" | "key"; onTopUpKey?: () => void; testId?: string }) {
   const { config: cfg } = useApp();
   const [copied, setCopied] = useState(false);
   if (payer === "key") {
     return (
-      <p className="gas-line" role="status" data-testid="simple-gas">
+      <p className="gas-line" role="status" data-testid={testId}>
         Your trading key is out of gas for orders.{" "}
         {onTopUpKey ? (
           <button type="button" className="link" onClick={onTopUpKey} data-testid="simple-gas-top-up">
@@ -47,7 +47,7 @@ export function GasLine({ address, payer, onTopUpKey }: { address: Address; paye
   }
   if (cfg.network === "live") {
     return (
-      <p className="gas-line" role="status" data-testid="simple-gas">
+      <p className="gas-line" role="status" data-testid={testId}>
         Your wallet needs a little USDC on Arc to pay network fees.{" "}
         <button type="button" className="link" onClick={() => openFunds("add")} data-testid="simple-gas-deposit">
           Add USDC
@@ -62,9 +62,9 @@ export function GasLine({ address, payer, onTopUpKey }: { address: Address; paye
       .catch(() => setCopied(false));
   };
   return (
-    <p className="gas-line" role="status" data-testid="simple-gas">
+    <p className="gas-line" role="status" data-testid={testId}>
       Your wallet needs a little test USDC on Arc to pay network fees.{" "}
-      <a className="link font-semibold" href={FAUCET_URL} target="_blank" rel="noreferrer" onClick={copy} data-testid="simple-gas-faucet">
+      <a className="link font-semibold" href={FAUCET_URL} target="_blank" rel="noreferrer" onClick={copy} data-testid={`${testId}-faucet`}>
         Get free test gas
       </a>
       {copied ? <span className="text-muted"> Your address is copied: paste it there. This carries on once it arrives.</span> : null}

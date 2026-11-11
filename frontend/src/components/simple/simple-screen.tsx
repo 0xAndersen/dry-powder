@@ -10,6 +10,7 @@ import { NetworkToggle } from "@/components/network/network-toggle";
 import { PracticeMark } from "@/components/network/practice-mark";
 import { ModeSwitch } from "@/components/simple/mode-switch";
 import { ReferralPrompt } from "@/components/referral/referral";
+import { GasLine, useGasForNextStep } from "@/components/simple/gas-line";
 import { PositionCard } from "@/components/simple/position-card";
 import { TradeResult, TradeReviewSheet, useTradeResult, type TradeResultData } from "@/components/simple/trade-result";
 import { TradeSheet } from "@/components/simple/trade-sheet";
@@ -27,7 +28,7 @@ import { useChainNow, useMarketData } from "@/hooks/use-market-data";
 import { useRiskLimits } from "@/hooks/use-risk-limits";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTx } from "@/hooks/use-tx";
-import { useAccountView } from "@/hooks/use-wallet";
+import { useAccountView, useWallet } from "@/hooks/use-wallet";
 import { TEST_MINT_AMOUNT, submitTestMint } from "@/lib/actions";
 import { UserFacingError } from "@/lib/errors";
 import { closeFlow } from "@/lib/flows";
@@ -64,6 +65,7 @@ export function SimpleScreen() {
   const searchParams = useSearchParams();
   const chainNow = useChainNow(5_000);
   const view = useAccountView();
+  const wallet = useWallet();
   const trading = useTradingAccount();
   const account = useAccountData(view.address);
   const feed = useLogFeed({ enabled: view.address !== undefined, trader: view.address, lookbackSeconds: 6 * 3_600 });
@@ -81,6 +83,9 @@ export function SimpleScreen() {
   // A close, in net terms, once; after a loss the next step offered is a review, never another trade.
   const closed = useTradeResult(feed, view.watching ? undefined : view.address, params?.executionFee, params?.maxProfitMultiple ?? 10n);
   const [review, setReview] = useState<TradeResultData | null>(null);
+  // Who pays for the hero's "Get practice money": without gas it shows the gas line instead of failing.
+  const payer = view.watching ? undefined : view.instant ? trading.session?.agent : wallet.connected ? wallet.address : undefined;
+  const gas = useGasForNextStep(payer);
 
   // ?m=BTC-USD opens that market's sheet (links from elsewhere, the share card).
   const wanted = searchParams.get("m");
@@ -169,9 +174,15 @@ export function SimpleScreen() {
             </div>
           ) : null}
           {view.canTrade && balance === 0n && positions.length === 0 && cfg.collateralIsTest ? (
-            <button type="button" className="mt-4 h-11 rounded-full bg-text px-5 text-sm font-semibold text-panel" onClick={getPractice} disabled={tx.busy} data-testid="simple-hero-practice">
-              Get {fmtUsdc(TEST_MINT_AMOUNT, 0)} practice {sym}
-            </button>
+            gas.short && payer ? (
+              <div className="mt-4 max-w-[36rem]">
+                <GasLine address={payer} payer={view.instant ? "key" : "wallet"} onTopUpKey={() => setPanel("instant")} testId="simple-hero-gas" />
+              </div>
+            ) : (
+              <button type="button" className="mt-4 h-11 rounded-full bg-text px-5 text-sm font-semibold text-panel" onClick={getPractice} disabled={tx.busy} data-testid="simple-hero-practice">
+                Get {fmtUsdc(TEST_MINT_AMOUNT, 0)} practice {sym}
+              </button>
+            )
           ) : null}
           {tx.state.phase !== "idle" ? <TxStatus state={tx.state} onDismiss={tx.reset} className="mt-4" /> : null}
           <div className="mt-4 empty:hidden">

@@ -83,29 +83,32 @@ for (const name of ["index.txt", "404"]) {
   rmSync(join(out, name), { recursive: true, force: true });
 }
 
+// The Practice and Live shape (lib/config.ts): Practice is Arc Testnet with test collateral; leave "live" out until a
+// mainnet deployment exists and the app shows Live as locked. A flat file (one deployment's keys) still works.
+const contracts = {
+  perpEngineAddress: "0x…",
+  engineLensAddress: "0x…",
+  houseVaultAddress: "0x…",
+  agentFactoryAddress: "0x…",
+  trailingStopsAddress: "0x…",
+  twapOrdersAddress: "0x…",
+  strategiesAddress: "0x…",
+  agentRegistryAddress: "0x…",
+  prizeDistributorAddress: "0x…",
+  rewardTokenAddress: "0x…",
+  usdcAddress: "0x3600000000000000000000000000000000000000",
+  oracleMode: "publisher",
+  krakenUrl: "https://api.kraken.com",
+};
 const sample = join(out, "config.sample.json");
 writeFileSync(
   sample,
   `${JSON.stringify(
     {
-      perpEngineAddress: "0x…",
-      engineLensAddress: "0x…",
-      houseVaultAddress: "0x…",
-      agentFactoryAddress: "0x…",
-      trailingStopsAddress: "0x…",
-      twapOrdersAddress: "0x…",
-      strategiesAddress: "0x…",
-      agentRegistryAddress: "0x…",
-      prizeDistributorAddress: "0x…",
-      rewardTokenAddress: "0x…",
-      usdcAddress: "0x3600000000000000000000000000000000000000",
-      rpcUrl: "https://rpc.testnet.arc.io",
-      chainId: 5042002,
-      oracleMode: "publisher",
-      collateralSymbol: "USDC",
-      collateralIsTest: false,
-      krakenUrl: "https://api.kraken.com",
-      explorerUrl: "https://explorer.testnet.arc.io",
+      networks: {
+        practice: { ...contracts, rpcUrl: "https://rpc.testnet.arc.io", chainId: 5042002, collateralSymbol: "tUSDC", collateralIsTest: true, explorerUrl: "https://explorer.testnet.arc.io" },
+        live: { ...contracts, rpcUrl: "https://rpc.mainnet.arc.io", chainId: 5042, collateralSymbol: "USDC", collateralIsTest: false, explorerUrl: "https://explorer.arc.io" },
+      },
     },
     null,
     2,
