@@ -286,6 +286,64 @@ export default async function practice({ step, browser, newPage, read, addresses
     }
   });
 
+  await step("practice: with a live deployment configured, the first switch to Live asks first and sets loss limits; Live caps leverage at 1000x until eligible; Practice is one tap back", async () => {
+    const { page: s, context: c } = await newPage(browser, { wallet: false });
+    try {
+      // config.json in the Practice and Live shape: the same contracts posing as a live deployment on chain 5042.
+      await s.route("**/config.json*", async (route) => {
+        const res = await route.fetch();
+        const flat = await res.json();
+        await route.fulfill({ response: res, json: { networks: { practice: flat, live: { ...flat, chainId: 5042, collateralIsTest: false, collateralSymbol: "USDC" } } } });
+      });
+      await s.goto(`${WEB_URL}/simple/`);
+      await s.getByTestId("simple-tiles").waitFor({ timeout: 20_000 });
+      const live = s.getByTestId("network-live");
+      if ((await live.getAttribute("aria-disabled")) !== null) throw new Error("Live is locked although a live deployment is configured");
+      await live.click();
+      const sheet = s.getByTestId("live-confirm");
+      await sheet.waitFor({ timeout: 5_000 });
+      if (!(await sheet.getByTestId("live-limits").isChecked())) throw new Error("loss limits are not on by default");
+      await sheet.getByTestId("live-daily-loss").fill("40");
+      await snap(s, "66-live-confirm");
+      await sheet.getByTestId("live-confirm-yes").click();
+      await s.locator('[data-testid="network-toggle"][data-mode="live"]').waitFor({ timeout: 10_000 });
+      await s.getByTestId("simple-tiles").waitFor({ timeout: 20_000 });
+      const stored = await s.evaluate(() => ({
+        prefs: JSON.parse(localStorage.getItem("dp:prefs:v1") ?? "{}"),
+        confirmed: JSON.parse(localStorage.getItem("dp:live-confirmed:v1") ?? "{}"),
+      }));
+      if (stored.prefs.dailyLossLimit !== 40 || stored.prefs.coolOffMinutes !== 60) throw new Error(`limits stored as ${JSON.stringify(stored.prefs)}`);
+      if (!stored.confirmed["5042"]) throw new Error("the confirmation was not remembered");
+
+      // Live: no practice mark, and leverage above 1000x waits for the eligibility check.
+      await s.getByTestId("simple-tile-EUR-USD-TURBO").click();
+      await s.getByTestId("simple-risk-lead").waitFor({ timeout: 10_000 });
+      if ((await s.getByTestId("simple-risk-lead").getByTestId("practice-mark").count()) > 0) throw new Error("the practice mark shows in Live");
+      await s.getByTestId("simple-eligibility").waitFor({ timeout: 5_000 });
+      if ((await s.getByTestId("simple-lev-5000").count()) > 0) throw new Error("5000x is offered in Live before the eligibility check");
+      await s.getByTestId("simple-lev-1000").waitFor({ timeout: 5_000 });
+      await s.getByTestId("simple-eligibility-open").click();
+      await s.getByTestId("eligibility-sheet").waitFor({ timeout: 5_000 });
+      await s.keyboard.press("Escape");
+      await s.keyboard.press("Escape");
+
+      // Back to Practice at once, with no sheet; Live again without asking twice.
+      await s.getByTestId("network-practice").click();
+      await s.locator('[data-testid="network-toggle"][data-mode="practice"]').waitFor({ timeout: 10_000 });
+      if ((await s.getByTestId("live-confirm").count()) > 0) throw new Error("going back to Practice asked for confirmation");
+      await s.getByTestId("simple-tiles").waitFor({ timeout: 20_000 });
+      await s.getByTestId("simple-tile-EUR-USD-TURBO").click();
+      await s.getByTestId("simple-lev-5000").waitFor({ timeout: 10_000 });
+      await s.keyboard.press("Escape");
+      await s.getByTestId("network-live").click();
+      await s.locator('[data-testid="network-toggle"][data-mode="live"]').waitFor({ timeout: 10_000 });
+      if ((await s.getByTestId("live-confirm").count()) > 0) throw new Error("Live asked for confirmation a second time");
+      return "confirmed once with a 40/day limit and a 1 h pause; Live capped at 1000x with the check offered; Practice back to 5000x";
+    } finally {
+      await c.close();
+    }
+  });
+
   await step("practice: Run this live in the Agent Studio keeps the strategy for Live", async () => {
     const { page: s, context: c } = await newPage(browser);
     try {
