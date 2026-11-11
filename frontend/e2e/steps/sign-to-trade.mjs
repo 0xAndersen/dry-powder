@@ -77,6 +77,8 @@ export default async function signToTrade({ step, read, addresses, browser, pub,
     return calls;
   };
   const prompts = (calls) => calls.filter((m) => PROMPTS.has(m));
+  /** A test id inside the first-visit chooser, where a new visitor lands. */
+  const inChooser = (p, id) => p.getByTestId("mode-chooser").getByTestId(id);
   const count = (calls, method) => calls.filter((m) => m === method).length;
   const until = async (what, fn, timeout = 45_000) => {
     const end = Date.now() + timeout;
@@ -102,16 +104,17 @@ export default async function signToTrade({ step, read, addresses, browser, pub,
     const calls = await wallet(context, owner, { chainId: "0x1" });
     const p = await context.newPage();
     const clicks = [];
-    const click = async (testId, label) => {
+    const click = async (target, label) => {
       clicks.push(label);
-      await p.getByTestId(testId).click();
+      await (typeof target === "string" ? p.getByTestId(target) : target).click();
     };
     try {
       await p.goto(`${WEB_URL}/`);
       await p.getByTestId("mode-chooser").waitFor({ timeout: 20_000 });
       // The relay answered (the no-wallet way in only shows then): the connect will not ask for Arc.
-      await p.getByTestId("practice-no-wallet").waitFor({ timeout: 15_000 });
-      await click("practice-start", "Start practicing");
+      await inChooser(p, "practice-no-wallet").waitFor({ timeout: 15_000 });
+      if ((await p.getByTestId("practice-start").count()) !== 1) throw new Error("more than one Start practicing on screen");
+      await click(inChooser(p, "practice-start"), "Start practicing");
       await p.getByTestId("sign-in-sheet").waitFor({ timeout: 5_000 });
       await click("connect-browser-wallet", "Connect wallet");
       await enabled(p, "signin-sign", 15_000);
@@ -120,6 +123,7 @@ export default async function signToTrade({ step, read, addresses, browser, pub,
         if (!expect.test(limits)) throw new Error(`the limits beside the request do not say ${expect}: ${limits}`);
       }
       if ((await p.getByRole("link", { name: /faucet/i }).count()) > 0) throw new Error("faucet guidance shown on the gas-free path");
+      if ((await p.getByTestId("signin-by-transaction").count()) !== 1) throw new Error("no way to the one-transaction set-up from the signature view");
       await click("signin-sign", "Sign once");
       await p.getByTestId("sign-in-sheet").waitFor({ state: "detached", timeout: 60_000 });
       const account = await until("the trading account", async () => {
@@ -172,15 +176,15 @@ export default async function signToTrade({ step, read, addresses, browser, pub,
     const calls = await wallet(context, null, { address: fresh("bystander").address });
     const p = await context.newPage();
     const clicks = [];
-    const click = async (testId, label) => {
+    const click = async (target, label) => {
       clicks.push(label);
-      await p.getByTestId(testId).click();
+      await (typeof target === "string" ? p.getByTestId(target) : target).click();
     };
     try {
       await p.goto(`${WEB_URL}/`);
       await p.getByTestId("mode-chooser").waitFor({ timeout: 20_000 });
-      await p.getByTestId("practice-no-wallet").waitFor({ timeout: 15_000 });
-      await click("practice-no-wallet", "Try it without a wallet");
+      await inChooser(p, "practice-no-wallet").waitFor({ timeout: 15_000 });
+      await click(inChooser(p, "practice-no-wallet"), "Try it without a wallet");
       await p.getByTestId("mode-chooser").waitFor({ state: "detached", timeout: 60_000 });
       await p.getByTestId("practice-key-label").waitFor({ timeout: 10_000 });
       const stored = await p.evaluate(() => JSON.parse(localStorage.getItem("dp:practice-owners:v1") ?? "[]"));
@@ -219,10 +223,10 @@ export default async function signToTrade({ step, read, addresses, browser, pub,
     try {
       await p.goto(`${WEB_URL}/`);
       await p.getByTestId("mode-chooser").waitFor({ timeout: 20_000 });
-      await p.getByTestId("practice-start").waitFor({ timeout: 10_000 });
+      await inChooser(p, "practice-start").waitFor({ timeout: 10_000 });
       await sleep(3_500);
       if ((await p.getByTestId("practice-no-wallet").count()) > 0) throw new Error("the no-wallet way in is offered with the relay down");
-      await p.getByTestId("practice-start").click();
+      await inChooser(p, "practice-start").click();
       await p.getByTestId("connect-browser-wallet").click();
       await p.getByTestId("gas-waiting").waitFor({ timeout: 15_000 });
       const faucet = p.getByTestId("sign-in-sheet").getByRole("link", { name: /faucet/i }).first();

@@ -172,7 +172,8 @@ export function SimpleScreen() {
             </button>
           ) : null}
           {tx.state.phase !== "idle" ? <TxStatus state={tx.state} onDismiss={tx.reset} className="mt-4" /> : null}
-          <PracticeStart placement="hero" />
+          {/* The first-visit chooser has its own; one way in at a time. */}
+          {mode !== null ? <PracticeStart placement="hero" /> : null}
           <div className="mt-4 empty:hidden">
             <ReferralPrompt />
           </div>
