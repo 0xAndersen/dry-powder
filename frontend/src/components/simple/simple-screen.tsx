@@ -138,14 +138,15 @@ export function SimpleScreen() {
   return (
     <div className="min-h-dvh pb-16" data-testid="simple">
       <header className="sticky top-0 z-30 border-b border-line bg-bg/90 backdrop-blur" style={{ paddingTop: "env(safe-area-inset-top)" }}>
-        {/* Phones: the wordmark and the wallet on one row, Practice | Live and Simple | Advanced on the next. */}
-        <div className="mx-auto flex max-w-[1080px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:h-14 sm:flex-nowrap sm:py-0">
+        {/* Phones and small tablets: the wordmark and the wallet on one row, Practice | Live and Simple | Advanced on
+            the next (one row needs about 720 px before signing in). */}
+        <div className="mx-auto flex max-w-[1080px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 md:h-14 md:flex-nowrap md:py-0">
           <Wordmark />
-          <div className="order-3 flex w-full items-center justify-between gap-2 sm:order-2 sm:ml-auto sm:w-auto sm:justify-end">
+          <div className="order-3 flex w-full items-center justify-between gap-2 md:order-2 md:ml-auto md:w-auto md:justify-end">
             <NetworkToggle />
             <ModeSwitch current="simple" />
           </div>
-          <div className="order-2 ml-auto flex min-w-0 items-center gap-2 sm:order-3 sm:ml-0">
+          <div className="order-2 ml-auto flex min-w-0 items-center gap-2 md:order-3 md:ml-0">
             {view.canTrade && balance !== undefined ? (
               <button type="button" className="s-num hidden h-9 items-center gap-2 rounded-full border border-line bg-panel px-3 text-sm lg:inline-flex" onClick={() => setPanel("account")} data-testid="simple-balance">
                 {fmtUsdc(balance)} {sym}
