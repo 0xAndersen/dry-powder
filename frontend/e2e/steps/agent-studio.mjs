@@ -125,8 +125,13 @@ export default async function run({ step: runStep, browser, read, addresses, pub
       const [perDay] = await read(agentAccount, "AgentAccount", "budgets", [addresses.strategies]);
       if (maxLeverage !== 5 || maxMargin !== 100_000_000n || expiry === 0n) throw new Error(`unexpected approval ${expiry}/${maxLeverage}/${maxMargin}`);
       if (perDay !== 500_000_000n) throw new Error(`unexpected daily budget ${perDay}`);
+      // The venue's keeper may already have poked the copy, whose first order escrows its margin and fees, or even
+      // filled it: count what sits in orders and in a position too.
       const balance = await read(addresses.usdc, "TestUSDC", "balanceOf", [agentAccount]);
-      if (balance < 400_000_000n) throw new Error(`the deposit did not arrive (${balance})`);
+      const [, open] = await read(addresses.lens, "EngineLens", "getTraderOrders", [agentAccount]);
+      const escrow = open.reduce((sum, o) => sum + o.margin + o.feeBudget + o.executionFee, 0n);
+      const held = (await positionOf(agentAccount)).margin;
+      if (balance + escrow + held < 400_000_000n) throw new Error(`the deposit did not arrive (${balance}, ${escrow} in orders, ${held} in a position)`);
       return `account ${agentAccount}, strategy #${strategyId}`;
     });
 
