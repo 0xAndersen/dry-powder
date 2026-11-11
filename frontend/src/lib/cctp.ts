@@ -80,6 +80,11 @@ const isTransfer = (t: unknown): t is PendingTransfer => {
 /** Burns this browser started, until they have arrived (and a few finished ones, for the record). */
 export const cctpTransfers = createLocalStore<PendingTransfer[]>("dp:cctp:v1", [], (stored) => (Array.isArray(stored) ? stored.filter(isTransfer).slice(-20) : null));
 
+/** The transfers headed to `chainId`; the ones recorded before they named a destination went to Arc Testnet. */
+export function transfersTo(list: readonly PendingTransfer[], chainId: number, practice: boolean): PendingTransfer[] {
+  return list.filter((t) => (t.destChainId === undefined ? practice : t.destChainId === chainId));
+}
+
 /** Circle's fee quote for a route. Throws a readable error when the attestation service cannot be reached. */
 export async function fetchFees(sourceDomain: number, forward: boolean): Promise<IrisFee[]> {
   let response: Response;
@@ -183,6 +188,7 @@ export async function startCctpDeposit(input: {
     : await wallet.writeContract({ address: CCTP.tokenMessenger, abi: TOKEN_MESSENGER_ABI, functionName: "depositForBurn", args: [...common] });
   const transfer: PendingTransfer = {
     burnTx,
+    destChainId: homeChain.id,
     sourceChainId: source.chain.id,
     sourceDomain: source.domain,
     amount: amount.toString(),

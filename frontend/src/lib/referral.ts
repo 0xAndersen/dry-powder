@@ -7,15 +7,36 @@ import { createLocalStore } from "./storage";
  * the app offers to record that referrer on the engine (one transaction, once per trading account). From then on
  * the trader pays `referralDiscountBps` less on every fee and the referrer collects `referralShareBps` of it.
  * Front-ends, wallets and agent builders earn the same way: builder codes are referral links.
+ *
+ * The link names no chain, so who sent the visitor is remembered once; what the trader did with it is per chain
+ * (`dismissedOn`): saying "Not now" in Practice still offers it in Live. Recording it happens on each engine.
  */
-export type StoredReferral = { referrer: Address; at: number; dismissed?: boolean };
+export type StoredReferral = {
+  referrer: Address;
+  at: number;
+  /** Before Practice and Live: dismissed on the one chain the app knew then (Practice). */
+  dismissed?: boolean;
+  /** Chain ids where the trader said "Not now". */
+  dismissedOn?: number[];
+};
 
 export const referralStore = createLocalStore<StoredReferral | null>("dp:referrer:v1", null, (stored) => {
   if (!stored || typeof stored !== "object") return null;
   const s = stored as Partial<StoredReferral>;
   if (typeof s.referrer !== "string" || !isAddress(s.referrer, { strict: false })) return null;
-  return { referrer: getAddress(s.referrer), at: typeof s.at === "number" ? s.at : 0, dismissed: s.dismissed === true };
+  const dismissedOn = Array.isArray(s.dismissedOn) ? s.dismissedOn.filter((c): c is number => Number.isSafeInteger(c) && c > 0).slice(-8) : [];
+  return { referrer: getAddress(s.referrer), at: typeof s.at === "number" ? s.at : 0, dismissed: s.dismissed === true, dismissedOn };
 });
+
+/** The trader set this referral aside on `chainId` (`practice`: the legacy flag counts there). */
+export function referralDismissed(stored: StoredReferral, chainId: number, practice: boolean): boolean {
+  return (stored.dismissedOn ?? []).includes(chainId) || (practice && stored.dismissed === true);
+}
+
+/** `stored`, set aside on `chainId` only. */
+export function dismissReferral(stored: StoredReferral, chainId: number): StoredReferral {
+  return { ...stored, dismissedOn: [...new Set([...(stored.dismissedOn ?? []), chainId])] };
+}
 
 /** Reads `?ref=` from `search` and remembers it, unless a referral is already remembered (first touch wins). */
 export function captureReferral(search: string): void {

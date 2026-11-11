@@ -12,7 +12,7 @@ import { useTx } from "@/hooks/use-tx";
 import { useWallet } from "@/hooks/use-wallet";
 import { UserFacingError } from "@/lib/errors";
 import { fmtDuration, fmtUsdc, parseAmount, shortAddress, USDC_DECIMALS } from "@/lib/format";
-import { SESSION_DURATIONS, SESSION_GAS_TOP_UP, setTradeFrom, tradeFrom } from "@/lib/session";
+import { SESSION_DURATIONS, SESSION_GAS_TOP_UP, setTradeFrom, tradeFrom, tradeFromFor } from "@/lib/session";
 import {
   depositToAccount,
   enableInstantTrading,
@@ -172,7 +172,7 @@ export function InstantTradingSheet({ onClose }: { onClose: () => void }) {
       </button>
     );
   } else {
-    const fromAccount = modes[session.owner.toLowerCase()] !== "wallet";
+    const fromAccount = tradeFromFor(modes, cfg.chainId, session.owner, cfg.network === "practice") !== "wallet";
     body = (
       <div className="grid gap-4">
         <dl className="grid gap-1.5">
@@ -209,10 +209,10 @@ export function InstantTradingSheet({ onClose }: { onClose: () => void }) {
         <div>
           <span className="field-label">Trade from</span>
           <div className="segmented" role="group" aria-label="Trade from">
-            <button type="button" aria-pressed={fromAccount} onClick={() => setTradeFrom(session.owner, "account")} disabled={!trading.approved}>
+            <button type="button" aria-pressed={fromAccount} onClick={() => setTradeFrom(session.owner, "account", cfg.chainId)} disabled={!trading.approved}>
               Trading account
             </button>
-            <button type="button" aria-pressed={!fromAccount} onClick={() => setTradeFrom(session.owner, "wallet")}>
+            <button type="button" aria-pressed={!fromAccount} onClick={() => setTradeFrom(session.owner, "wallet", cfg.chainId)}>
               Wallet
             </button>
           </div>
