@@ -76,10 +76,11 @@ export function GuardedPlace({
         ref={confirm}
         type="button"
         className="s-go"
-        data-dir={dir}
+        // Neutral until armed, then the trade's colour. Not faded: IntersectionObserver v2 counts any opacity under 1
+        // as not visible, so a faded button would never arm.
+        data-dir={verdict.ready ? dir : undefined}
         aria-disabled={!verdict.ready}
         data-armed={verdict.ready ? "true" : "false"}
-        style={verdict.ready ? undefined : { opacity: 0.6 }}
         // A mouse has to move on the button; a touch or a pen counts at the touch itself (they move no pointer
         // first), so on phones the pause and the visibility check do the work.
         onPointerMove={(e) => {
