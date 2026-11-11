@@ -1,5 +1,5 @@
 import { getAddress, isAddress, type Address } from "viem";
-import { hrefFor, stickyQuery } from "./nav";
+import { hrefFor, staticBaseUrl, stickyQuery } from "./nav";
 import { createLocalStore } from "./storage";
 
 /**
@@ -23,6 +23,16 @@ export function captureReferral(search: string): void {
   if (!raw || !isAddress(raw, { strict: false })) return;
   if (referralStore.get()) return;
   referralStore.set({ referrer: getAddress(raw), at: Math.floor(Date.now() / 1000) });
+}
+
+/**
+ * The trade widget's snippet for a site that refers traders as `address` (docs/widget.md): an element for the card
+ * and this deployment's `widget.js`, which frames the app's embed page next to it.
+ */
+export function widgetSnippet(address: Address, market = "BTC-USD-TURBO"): string {
+  if (typeof window === "undefined") return "";
+  const script = new URL("widget.js", staticBaseUrl(window.location)).toString();
+  return `<div data-dry-powder data-market="${market}" data-ref="${address}"></div>\n<script src="${script}" async></script>`;
 }
 
 /** The link that refers others to the app as `address`: the app's home page with `?ref=`. */

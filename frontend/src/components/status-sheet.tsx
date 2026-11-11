@@ -1,6 +1,7 @@
 "use client";
 
 import { useBlockNumber } from "wagmi";
+import { AppLink } from "@/components/app-link";
 import { useApp } from "@/components/providers";
 import { Sheet } from "@/components/ui/sheet";
 import { useKeeperStatus } from "@/hooks/use-keeper-status";
@@ -75,6 +76,14 @@ export function StatusSheet({ onClose }: { onClose: () => void }) {
           <div className="kv">
             <dt>Engine</dt>
             <dd>{params ? (params.paused ? <span className="text-warn">Paused: closes only</span> : "Open") : "…"}</dd>
+          </div>
+          <div className="kv">
+            <dt>Vault solvency</dt>
+            <dd>
+              <AppLink route="solvency" className="link" data-testid="status-solvency-link">
+                Can it pay every winner?
+              </AppLink>
+            </dd>
           </div>
         </dl>
 

@@ -4,13 +4,14 @@
 // a stop and an expiry, takes margin out of a position and sets a referrer. Then an owner creates an agent
 // account, approves an agent key with a daily budget; the agent trades 500x from it, runs into the budget,
 // lets an order expire, and starts a strategy the owner approved; the owner lists the account in the registry.
+// Last, a wallet's call bundle (wallet.ts): a Turbo order with a referrer sent through an EIP-1193 provider, then closed.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createPublicClient, createWalletClient, http } from "viem";
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
-import { DryPowder, DryPowderError, fromPrice, fromUsd, pct, usd } from "../dist/index.js";
+import { DryPowder, DryPowderError, buildCloseCalls, buildOpenCalls, fromPrice, fromUsd, pct, sendCalls, usd, waitForCalls } from "../dist/index.js";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:8645";
@@ -181,5 +182,42 @@ assert.ok((await owner.agentListings({ limit: 200 })).some((l) => l.account === 
 await owner.unregisterAgent(account);
 assert.equal(await owner.agentListing(account), null);
 step("listed and unlisted in the agent registry");
+
+// ── A wallet's call bundle (wallet.ts): built from a read-only client, sent through an EIP-1193 provider that signs
+// with a local key and has no atomic batches (so one transaction at a time), then closed the same way ──
+const holder = await fresh();
+const signer = createWalletClient({ chain: foundry, transport: http(RPC), account: holder });
+const provider = {
+  async request({ method, params }) {
+    if (method === "eth_accounts" || method === "eth_requestAccounts") return [holder.address];
+    if (method === "eth_sendTransaction") return signer.sendTransaction({ to: params[0].to, data: params[0].data, value: BigInt(params[0].value ?? 0) });
+    if (method.startsWith("wallet_")) throw Object.assign(new Error(`${method} is not supported`), { code: 4200 });
+    return pub.request({ method, params });
+  },
+};
+await (await DryPowder.connect({ deployment, account: holder })).faucet(usd(100));
+const reader = await DryPowder.connect({ deployment });
+const bundle = await buildOpenCalls(reader, { trader: holder.address, market: "BTC-TURBO", isLong: true, margin: usd(10), leverage: 100, referrer: friend.address });
+assert.deepEqual(bundle.calls.map((c) => c.label.split(" ")[0]), ["Allow", "Link", "Long"], "approval, referral, order");
+assert.equal(bundle.quote.referred, true);
+const sent = await sendCalls(provider, bundle.calls, { chainId: 31337 });
+assert.equal(sent.atomic, false);
+const placed = await waitForCalls(provider, sent);
+assert.equal(placed.status, "success");
+assert.equal(placed.orderIds.length, 1);
+assert.equal((await reader.referral(holder.address)).referrer, friend.address, "the bundle set the referrer");
+assert.equal(await reader.waitForFill(placed.orderIds[0], 60_000), "done");
+const bought = (await reader.positions(holder.address)).find((p) => p.marketId.toLowerCase() === bundle.quote.market.id.toLowerCase());
+assert.ok(bought, "the keeper filled the bundle's order");
+assert.equal(bought.size, usd(1_000));
+assert.equal(bought.margin, usd(10));
+step(`wallet bundle: ${bundle.calls.length} calls, order ${placed.orderIds[0]} filled at ${fromPrice(bought.entryPrice)}, referrer set`);
+const exit = await buildCloseCalls(reader, { trader: holder.address, market: "BTC-TURBO" });
+assert.equal(exit.viaKeeper, true);
+const closing = await waitForCalls(provider, await sendCalls(provider, exit.calls, { chainId: 31337 }));
+assert.equal(closing.status, "success");
+assert.equal(await reader.waitForFill(closing.orderIds[0], 60_000), "done");
+assert.equal((await reader.positions(holder.address)).length, 0, "the Close bundle closed it");
+step("wallet bundle: closed with a keeper Close order");
 
 step("SDK smoke passed");

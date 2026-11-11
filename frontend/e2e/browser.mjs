@@ -26,8 +26,9 @@ function findChromium() {
   const root = process.env.PLAYWRIGHT_BROWSERS_PATH ?? "/opt/pw-browsers";
   if (!existsSync(root)) return undefined;
   const dir = readdirSync(root).find((d) => /^chromium-\d+$/.test(d));
-  const binary = dir ? join(root, dir, "chrome-linux", "chrome") : undefined;
-  return binary && existsSync(binary) ? binary : undefined;
+  if (!dir) return undefined;
+  // Newer Chromium builds unpack to chrome-linux64/, older ones to chrome-linux/.
+  return ["chrome-linux64", "chrome-linux"].map((sub) => join(root, dir, sub, "chrome")).find((p) => existsSync(p));
 }
 
 export const walletScript = (address = UI_TRADER.address, rpc = RPC_URL) => `
