@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { useReadContracts } from "wagmi";
+import { AppLink } from "@/components/app-link";
 import { useAppConfig } from "@/components/providers";
 import { EpochCard } from "@/components/house/epoch-card";
 import { HouseMetrics } from "@/components/house/house-metrics";
@@ -130,6 +131,13 @@ export function HouseScreen() {
           Deposit into the vault to own a share of the house. It collects trader losses and fees and pays trader profits, so
           returns are negative when traders win. Traders who lose are rebated in DRY, and staked DRY earns a share of what
           the house actually makes.
+        </p>
+        <p className="mt-2 max-w-[70ch] text-[0.8125rem] text-muted">
+          Can it pay every winner right now?{" "}
+          <AppLink route="solvency" className="link" data-testid="house-solvency-link">
+            See its solvency
+          </AppLink>
+          : the worst case against what it holds, exposure and reserves, live from the chain and checkable figure by figure.
         </p>
       </div>
 
