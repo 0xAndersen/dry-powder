@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeSymbol } from "../src/context.mjs";
-import { describeStrategy, effectiveShareBps, liquidationPrice, marginFor, removableMargin, settle, strategyConfig, validateStrategy } from "../src/math.mjs";
+import { bandFor, describeStrategy, effectiveShareBps, liquidationPrice, marginFor, positionTerms, removableMargin, settle, strategyConfig, validateStrategy } from "../src/math.mjs";
 
 const usd = (x) => BigInt(Math.round(x * 1e6));
 const px = (x) => BigInt(Math.round(x * 1e9)) * 10n ** 9n;
@@ -30,6 +30,25 @@ test("5000x: liquidated by a 0.018% move", () => {
   assert.equal(liq, px(99_982));
   assert.equal(marginFor(usd(50_000), 5000), usd(10));
   assert.equal(liquidationPrice(px(100_000), usd(10), usd(50_000), false), px(100_018));
+});
+
+// contracts/script/Deploy.s.sol turboBands(false), as the lens reports them.
+const band = (maxLeverage, liquidationThresholdBps, profitShareBps, minHold) => ({ maxLeverage, liquidationThresholdBps, profitShareBps, minHold });
+const BTC_BANDS = [band(1000, 9000, 2000, 0), band(2000, 9000, 2600, 10), band(3000, 8000, 2600, 10), band(5000, 8000, 4200, 10)];
+
+test("v3.3 bands: ceil(size / margin) picks the band; an addition keeps the stricter of each term", () => {
+  assert.equal(bandFor(BTC_BANDS, usd(10_000), usd(10)).maxLeverage, 1000);
+  assert.equal(bandFor(BTC_BANDS, usd(10_000) + 1n, usd(10)).maxLeverage, 2000, "1000x and one unit is the 2000x band");
+  assert.equal(bandFor(BTC_BANDS, usd(30_000) + 1n, usd(10)).maxLeverage, 5000);
+  assert.equal(bandFor([], usd(50_000), usd(10)), null);
+  assert.deepEqual(positionTerms(BTC_BANDS, usd(50_000), usd(10)), { liquidationThresholdBps: 8000, profitShareBps: 4200, minHold: 10 });
+  const held = positionTerms(BTC_BANDS, usd(50_000), usd(10));
+  assert.deepEqual(positionTerms(BTC_BANDS, usd(60_000), usd(20), { held }), held, "3000x after an addition keeps 42%");
+  assert.deepEqual(positionTerms([], usd(50_000), usd(10), { defaultShareBps: 2_000n }), { liquidationThresholdBps: 9000, profitShareBps: 2000, minHold: 0 });
+  // 5000x in the top band is liquidated at an 80% loss: a 0.016% move.
+  assert.equal(liquidationPrice(px(100_000), usd(10), usd(50_000), true, 0n, 8000), px(99_984));
+  assert.equal(liquidationPrice(px(100_000), usd(10), usd(50_000), false, 0n, 8000n), px(100_016));
+  assert.equal(settle({ pnl: usd(100), margin: usd(10), upside: true, profitShareBps: 4200n }).fee, usd(42));
 });
 
 test("removable margin matches the engine's rule", () => {
