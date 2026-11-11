@@ -156,10 +156,7 @@ contract AgentAccount is Multicall {
     ///         time. The factory calls it only for a set-up the owner signed, after checking the signature, its
     ///         deadline and the owner's nonce ({AgentAccountFactory.createAccountWithAgentBySig}). The policy is
     ///         validated as {setAgent} validates it, and `msg.value` is forwarded to `agent` as gas.
-    function setAgentFromFactory(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin)
-        external
-        payable
-    {
+    function setAgentFromFactory(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin) external payable {
         if (msg.sender != _deployer) revert NotFactory();
         _setAgent(agent, expiry, maxLeverage, maxMargin);
     }
