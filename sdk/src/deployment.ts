@@ -3,7 +3,7 @@ import type { Address, Hex } from "viem";
 /** The shape of deployments/arc-testnet.json, written by the deploy workflows. */
 export interface Deployment {
   network?: string;
-  /** "v3.2" for the deployment this SDK version targets. */
+  /** "v3.3" for the deployment this SDK version targets. */
   version?: string;
   chainId: number;
   rpcUrl?: string;
@@ -14,6 +14,8 @@ export interface Deployment {
   engine: Address;
   /** PerpEngineExt (v3.2), for reference only: every call goes to `engine`. */
   engineExt?: Address;
+  /** v3.3: the key that may cap a market's leverage for new risk for up to an hour at a time (the keeper). */
+  guardian?: Address;
   lens: Address;
   vault: Address;
   token: Address;

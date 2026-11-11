@@ -8,7 +8,7 @@ import {MockPyth} from "@pythnetwork/pyth-sdk-solidity/MockPyth.sol";
 import {Deploy} from "../script/Deploy.s.sol";
 import {EngineLens} from "../src/EngineLens.sol";
 import {TestUSDC} from "../src/testnet/TestUSDC.sol";
-import {FeeMode, Market, OpenParams} from "../src/Types.sol";
+import {FeeMode, LeverageBand, Market, OpenParams} from "../src/Types.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 
 /// @dev Runs the real deployment script against mocks etched at the Arc Testnet addresses it defaults to.
@@ -68,13 +68,47 @@ contract DeployTest is Test {
         assertEq(uint8(d.engine.getMarket(id).feeMode), uint8(FeeMode.Standard));
     }
 
-    function _assertTurbo(Deploy.Deployment memory d, uint256 i, string memory symbol, bytes32 feed, uint16 lev)
-        internal
-        view
-    {
+    /// @dev A Turbo market: Upside, $1B of notional per side, $5M per position, and `bands` as its leverage bands.
+    function _assertTurbo(
+        Deploy.Deployment memory d,
+        uint256 i,
+        string memory symbol,
+        bytes32 feed,
+        uint16 lev,
+        LeverageBand[] memory bands
+    ) internal view {
         bytes32 id = keccak256(bytes(symbol));
         _assertMarketWith(d, i, id, symbol, feed, 0, false, lev, 0, 1_000_000_000e6, 1_000_000_000e6);
-        assertEq(uint8(d.engine.getMarket(id).feeMode), uint8(FeeMode.Upside));
+        Market memory m = d.engine.getMarket(id);
+        assertEq(uint8(m.feeMode), uint8(FeeMode.Upside));
+        assertEq(m.maxPositionSize, 5_000_000e6, symbol);
+        assertEq(m.bandCount, bands.length, symbol);
+        LeverageBand[] memory got = d.engine.getLeverageBands(id);
+        assertEq(got.length, bands.length);
+        for (uint256 b; b < bands.length; ++b) {
+            assertEq(got[b].maxLeverage, bands[b].maxLeverage, symbol);
+            assertEq(got[b].liquidationThresholdBps, bands[b].liquidationThresholdBps, symbol);
+            assertEq(got[b].profitShareBps, bands[b].profitShareBps, symbol);
+            assertEq(got[b].minHold, bands[b].minHold, symbol);
+        }
+        assertGe(got[got.length - 1].maxLeverage, lev, "the top band reaches the market's maximum");
+    }
+
+    /// @dev The schedule the v3.3 model recommends (SECURITY.md), written out here so a typo in the script cannot
+    ///      hide behind the script's own helper: up to 1000x / 2000x / 3000x / 5000x, liquidation
+    ///      at 90% / 90% / 80% / 80%, shares 20 / 26 / 26 (the model's 25, raised to the band below) / 42% on BTC and
+    ///      20 / 29 / 31 / 48% on ETH, held 5 / 10 / 10 / 10 s.
+    function _modelBands(bool eth) internal pure returns (LeverageBand[] memory b) {
+        b = new LeverageBand[](4);
+        b[0] = LeverageBand(1000, 9000, 2000, 5);
+        b[1] = LeverageBand(2000, 9000, eth ? 2900 : 2600, 10);
+        b[2] = LeverageBand(3000, 8000, eth ? 3100 : 2600, 10);
+        b[3] = LeverageBand(5000, 8000, eth ? 4800 : 4200, 10);
+    }
+
+    function _flatBand(uint16 lev) internal pure returns (LeverageBand[] memory b) {
+        b = new LeverageBand[](1);
+        b[0] = LeverageBand(lev, 9000, 2000, 0);
     }
 
     function _assertMarketWith(
@@ -127,10 +161,13 @@ contract DeployTest is Test {
         _assertMarket(d, 5, XAU, "XAU-USD", XAU, 0, false, 500, 0);
         _assertMarket(d, 6, keccak256("ETH-BTC"), "ETH-BTC", ETH, BTC, false, 100, 0);
         _assertMarket(d, 7, keccak256(bytes(futureSymbol)), futureSymbol, BTC, 0, false, 250, expiry);
-        _assertTurbo(d, 8, "BTC-USD-TURBO", BTC, 1000);
-        _assertTurbo(d, 9, "ETH-USD-TURBO", ETH, 1000);
-        _assertTurbo(d, 10, "EUR-USD-TURBO", EUR, 5000);
-        _assertTurbo(d, 11, "XAU-USD-TURBO", XAU, 2500);
+        // BTC and ETH list their 3000x and 5000x bands closed: open at 2000x until the owner opens them.
+        _assertTurbo(d, 8, "BTC-USD-TURBO", BTC, 2000, _modelBands(false));
+        _assertTurbo(d, 9, "ETH-USD-TURBO", ETH, 2000, _modelBands(true));
+        _assertTurbo(d, 10, "EUR-USD-TURBO", EUR, 5000, _flatBand(5000));
+        _assertTurbo(d, 11, "XAU-USD-TURBO", XAU, 2500, _flatBand(2500));
+        assertEq(d.engine.guardian(), d.guardian);
+        assertEq(d.engine.MAX_LEVERAGE(), 10_000);
     }
 
     function test_deployScript_allModes() public {
@@ -153,12 +190,16 @@ contract DeployTest is Test {
         assertEq(d.engine.maxOiToNavBps(), 30_000);
         assertEq(d.engine.minMargin(), 5e6);
         assertEq(d.engine.maxProfitMultiple(), 10);
+        assertEq(d.guardian, DEFAULT_SENDER); // without KEEPER_ADDRESS the deployer guards
         _assertLaunchMarkets(d, "BTC-USD-251017", DEFAULT_EXPIRY);
         // The lens reads the freshly listed markets (no prices yet).
         EngineLens.MarketView[] memory ms = d.lens.getMarkets();
         assertEq(ms.length, 12);
         assertEq(ms[7].market.symbol, "BTC-USD-251017");
         assertFalse(ms[0].hasPrice);
+        assertEq(ms[8].maxLeverageNow, 2000);
+        assertEq(ms[8].bands.length, 4);
+        _opensTheTopBand(d, DEFAULT_SENDER);
 
         string memory json = _json();
         assertEq(vm.parseJsonUint(json, ".chainId"), block.chainid);
@@ -177,6 +218,7 @@ contract DeployTest is Test {
         assertEq(vm.parseJsonAddress(json, ".engineLens"), address(d.lens));
         assertEq(vm.parseJsonAddress(json, ".houseVault"), address(d.vault));
         assertEq(vm.parseJsonAddress(json, ".rewardToken"), address(d.rewardToken));
+        assertEq(vm.parseJsonAddress(json, ".guardian"), DEFAULT_SENDER);
         assertEq(vm.parseJsonUint(json, ".futureExpiry"), DEFAULT_EXPIRY);
         bytes32[] memory ids = vm.parseJsonBytes32Array(json, ".marketIds");
         string[] memory symbols = vm.parseJsonStringArray(json, ".marketSymbols");
@@ -225,7 +267,9 @@ contract DeployTest is Test {
         // ── Publisher mode + test collateral + every override: the full testnet configuration ──
         (address publisher, uint256 publisherKey) = makeAddrAndKey("publisher");
         address multisig = makeAddr("multisig");
+        address keeperKey = makeAddr("keeper");
         vm.setEnv("PUBLISHER_ADDRESS", vm.toString(publisher));
+        vm.setEnv("KEEPER_ADDRESS", vm.toString(keeperKey));
         vm.setEnv("COLLATERAL", "test");
         vm.setEnv("OWNER_ADDRESS", vm.toString(multisig));
         vm.setEnv("WITHDRAW_LOCK_SECONDS", "600");
@@ -247,6 +291,7 @@ contract DeployTest is Test {
         assertEq(d.vault.epochLength(), 7_200);
         assertEq(d.rewardToken.streamPeriod(), 3_600);
         assertEq(d.engine.maxPriceAge(), 30);
+        assertEq(d.engine.guardian(), keeperKey); // the keeper caps leverage when volatility spikes
         // Ownership is offered, not handed over: the multisig has to accept.
         assertEq(d.engine.owner(), DEFAULT_SENDER);
         assertEq(d.engine.pendingOwner(), multisig);
@@ -258,7 +303,9 @@ contract DeployTest is Test {
         assertEq(vm.parseJsonAddress(json, ".trailingStops"), address(d.trailingStops));
         assertEq(vm.parseJsonAddress(json, ".twapOrders"), address(d.twapOrders));
         assertEq(vm.parseJsonAddress(json, ".owner"), multisig);
+        assertEq(vm.parseJsonAddress(json, ".guardian"), keeperKey);
         assertEq(vm.parseJsonStringArray(json, ".marketSymbols")[7], "BTC-USD-251231");
+        _opensTheTopBand(d, DEFAULT_SENDER); // the keeper, as guardian, cannot open it
         _tradeOnDeployment(d, publisherKey);
 
         // ── Input validation ──
@@ -277,6 +324,7 @@ contract DeployTest is Test {
         // Restore the defaults for whatever runs in this process next.
         vm.setEnv("COLLATERAL", "usdc");
         vm.setEnv("PUBLISHER_ADDRESS", vm.toString(DEFAULT_SENDER));
+        vm.setEnv("KEEPER_ADDRESS", vm.toString(DEFAULT_SENDER));
         vm.setEnv("OWNER_ADDRESS", vm.toString(DEFAULT_SENDER));
         vm.setEnv("WITHDRAW_LOCK_SECONDS", "3600");
         vm.setEnv("EPOCH_SECONDS", "86400");
@@ -287,6 +335,24 @@ contract DeployTest is Test {
         assertEq(d.pyth, ARC_TESTNET_PYTH);
         assertEq(d.engine.pendingOwner(), address(0));
         _assertLaunchMarkets(d, "BTC-USD-251017", DEFAULT_EXPIRY);
+    }
+
+    /// @dev The documented opening of the BTC and ETH 5000x band works for the owner and for nobody else, the guardian
+    ///      included; past the top band it is refused; and it closes again the same way.
+    function _opensTheTopBand(Deploy.Deployment memory d, address owner) internal {
+        for (uint256 i; i < 2; ++i) {
+            bytes32 id = keccak256(bytes(i == 0 ? "BTC-USD-TURBO" : "ETH-USD-TURBO"));
+            vm.prank(d.guardian == owner ? makeAddr("someone") : d.guardian);
+            vm.expectRevert();
+            d.engine.setMarket(id, true, 5000, 1_000_000_000e6, 1_000_000_000e6);
+            vm.startPrank(owner);
+            vm.expectRevert(bytes4(keccak256("InvalidParam()")));
+            d.engine.setMarket(id, true, 5001, 1_000_000_000e6, 1_000_000_000e6);
+            d.engine.setMarket(id, true, 5000, 1_000_000_000e6, 1_000_000_000e6);
+            assertEq(d.engine.getMarket(id).maxLeverage, 5000);
+            d.engine.setMarket(id, true, 2000, 1_000_000_000e6, 1_000_000_000e6);
+            vm.stopPrank();
+        }
     }
 
     /// @dev The deployed testnet stack actually trades: mint test collateral, seed the vault, open a position

@@ -199,6 +199,37 @@ test("a take-profit fills the moment the price reaches it, and not before", asyn
   }
 });
 
+test("v3.3: exits wait out their position's minimum hold and go the second it ends; a liquidation never waits", async () => {
+  const turbo = marketView({ symbol: "BTC-USD-TURBO", key: "BTC", turbo: true, maxLeverage: 5000, price: 100_000 });
+  // Start just after the turn of a second: the hold ends two turns from now.
+  while (Date.now() % 1_000 > 30) await sleep(5);
+  const now = Math.floor(Date.now() / 1000);
+  const other = "0x00000000000000000000000000000000000000ab";
+  // Both opened a second ago and held 3 s: a 2000x long with a market close waiting, and a 5000x long.
+  const held = positionView({ market: turbo, trader, entry: 100_000, margin: 10, size: 20_000, lp: 99_955, openedAt: now - 1, minHold: 3 });
+  const thin = positionView({ market: turbo, trader: other, entry: 100_000, margin: 10, size: 50_000, lp: 99_984, openedAt: now - 1, minHold: 3 });
+  const exit = orderOf({ id: 5, market: turbo, trader, orderType: 3, trigger: 0, createdAt: now - 1 });
+  const { ws, st, close } = await setup({ markets: [turbo], positions: [held, thin], orders: [exit], prices: { BTC: { price: 100_000, publishTime: now - 1 } } });
+  try {
+    ws.push("BTC", 100_000, 100_000);
+    await sleep(150);
+    assert.equal(st.sent.filter((s) => s.functionName === "executeOrder").length, 0, "the close is held");
+    // Through the 5000x position's liquidation price inside its hold: liquidated at once.
+    const liq = nextSend(st, "liquidateBatch");
+    ws.push("BTC", 99_980, 99_980);
+    assert.deepEqual((await liq).args[0], [thin.key]);
+    const fill = nextSend(st, "executeOrder", 4_000);
+    const rec = await fill;
+    const holdEnd = (now + 2) * 1000;
+    assert.equal(rec.args[0], 5n);
+    assert.ok(rec.at >= holdEnd, `sent ${holdEnd - rec.at} ms before the hold ended`);
+    assert.ok(rec.at - holdEnd < 500, `sent ${rec.at - holdEnd} ms after the hold ended, with no quote to prompt it`);
+    assert.equal(rec.updates[0].price, 99_980, "with the latest price");
+  } finally {
+    await close();
+  }
+});
+
 test("the fast loop catches what no quote announces: an order placed already through the market", async () => {
   const btc = marketView({ symbol: "BTC-USD", key: "BTC", price: 100_000 });
   const { ws, st, op, close } = await setup({ markets: [btc], prices: { BTC: { price: 100_000 } } });
@@ -486,13 +517,12 @@ test("guard: a 12 bp jump in one second caps new opens on the 5000x Turbo market
   try {
     ws.push("BTC", 100_000, 100_000);
     await sleep(2_200); // two 1 s samples at 100,000
-    const sent = nextSend(st, "guardMaxLeverage");
+    const sent = nextSend(st, "setLeverageGuard");
     ws.push("BTC", 100_120, 100_120);
     const rec = await sent;
     assert.equal(rec.args[0], turbo.id);
     assert.equal(rec.args[1], 1000);
-    const now = Math.floor(Date.now() / 1000);
-    assert.ok(Number(rec.args[2]) >= now + 2_990 && Number(rec.args[2]) <= now + 3_001, "until: 50 minutes, inside the engine's hour");
+    assert.equal(rec.args[2], 3_000, "for 50 minutes, inside the engine's hour");
     await waitFor(() => op.health().guard.markets["BTC-USD-TURBO"]?.tripped === true, 1_000, "tripped");
     // About 10.6 normal 1 s moves: a jump, and enough to lift the EWMA past twice the normal day too.
     assert.deepEqual(op.health().guard.markets["BTC-USD-TURBO"].reasons, ["vol", "jump"]);

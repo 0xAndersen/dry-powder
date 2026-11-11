@@ -34,8 +34,10 @@ export class Guardrails {
     }
   }
   checkLeverage(m, leverage) {
-    const max = Math.min(m.maxLeverage, this.c.maxLeverage);
-    if (!(leverage >= 1 && leverage <= max)) throw new ToolError("LEVERAGE_OUT_OF_RANGE", `leverage must be between 1 and ${max} for ${m.symbol} (market max ${m.maxLeverage}, DP_MAX_LEVERAGE ${this.c.maxLeverage})`);
+    // v3.3: the guardian may cap a market below its maximum for a while (volatility, a slow keeper).
+    const now = m.maxLeverageNow ?? m.maxLeverage;
+    const max = Math.min(now, this.c.maxLeverage);
+    if (!(leverage >= 1 && leverage <= max)) throw new ToolError("LEVERAGE_OUT_OF_RANGE", `leverage must be between 1 and ${max} for ${m.symbol} (market max ${m.maxLeverage}${now < m.maxLeverage ? `, capped at ${now} for now` : ""}, DP_MAX_LEVERAGE ${this.c.maxLeverage})`);
   }
   checkSlippage(bps) {
     if (!(Number.isInteger(bps) && bps >= 0 && bps <= this.c.maxSlippageBps)) throw new ToolError("SLIPPAGE_TOO_HIGH", `slippageBps must be an integer between 0 and ${this.c.maxSlippageBps}`);

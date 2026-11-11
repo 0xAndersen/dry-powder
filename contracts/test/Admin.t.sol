@@ -104,7 +104,7 @@ contract AdminTest is Base {
         vm.expectRevert(PerpEngineBase.InvalidParam.selector);
         engine.addMarket(SOL, _sol(false, 0, 1e12, 1e12));
         vm.expectRevert(PerpEngineBase.InvalidParam.selector);
-        engine.addMarket(SOL, _sol(false, 5001, 1e12, 1e12));
+        engine.addMarket(SOL, _sol(false, 10_001, 1e12, 1e12)); // MAX_LEVERAGE is 10,000 (v3.3)
         vm.expectRevert(PerpEngineBase.InvalidParam.selector);
         engine.addMarket(SOL, _sol(false, 50, 1e12, 0));
 
@@ -191,7 +191,7 @@ contract AdminTest is Base {
         vm.expectRevert(PerpEngineBase.MarketNotFound.selector);
         engine.setMarket(SOL, true, 50, 1e12, 1e12);
         vm.expectRevert(PerpEngineBase.InvalidParam.selector);
-        engine.setMarket(BTC, true, 5001, 1e12, 1e12);
+        engine.setMarket(BTC, true, 10_001, 1e12, 1e12);
         vm.expectRevert(PerpEngineBase.InvalidParam.selector);
         engine.setMarket(BTC, true, 0, 1e12, 1e12);
         vm.expectRevert(PerpEngineBase.InvalidParam.selector);

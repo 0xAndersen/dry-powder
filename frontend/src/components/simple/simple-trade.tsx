@@ -24,10 +24,10 @@ import { openFlow } from "@/lib/flows";
 import { PASSKEY_CONNECTOR_ID } from "@/lib/passkey-wallet";
 import { USDC_DECIMALS, fmtBps, fmtNum, fmtPrice, fmtUsdc, parseAmount } from "@/lib/format";
 import { isExpired, isSettled, type Instrument } from "@/lib/instruments";
-import { BPS, DIRECT_MAX_LEVERAGE, absDiff, baseFee, liquidationPrice, maxOpenFee, needsKeeperOrders, ratio } from "@/lib/math";
+import { BPS, DIRECT_MAX_LEVERAGE, absDiff, baseFee, liquidationPrice, maxOpenFee, needsKeeperOrders, positionTerms, ratio } from "@/lib/math";
 import { prefs } from "@/lib/prefs";
 import { referralStore } from "@/lib/referral";
-import { AMOUNT_STEPS, leverageSteps, movePct, simpleName, simpleSubject } from "@/lib/simple";
+import { AMOUNT_STEPS, bandTermsLine, leverageSteps, movePct, simpleName, simpleSubject } from "@/lib/simple";
 import { tradeSettings } from "@/lib/storage";
 
 const UNIT = 1_000_000n;
@@ -72,7 +72,9 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
   const name = simpleName(instrument);
   const subject = simpleSubject(instrument);
 
-  const maxLev = preferences.maxLeverage !== null ? Math.max(1, Math.min(instrument.maxLeverage, preferences.maxLeverage)) : instrument.maxLeverage;
+  // The market's leverage for new trades right now (the guardian may cap it for a while), or the trader's own cap.
+  const marketMax = instrument.maxLeverageNow;
+  const maxLev = preferences.maxLeverage !== null ? Math.max(1, Math.min(marketMax, preferences.maxLeverage)) : marketMax;
   const steps = useMemo(() => leverageSteps(maxLev), [maxLev]);
   const [dir, setDir] = useState<"up" | "down" | null>(start?.dir ?? null);
   const [amountPick, setAmountPick] = useState<number | "other">(() => (start?.amount ? (isPreset(start.amount) ? start.amount : "other") : 50));
@@ -85,21 +87,31 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
   // Turbo (Upside fee mode): no fee to open or close, fills at the mid, keeper orders only, and the house keeps a
   // share of a winning close's profit.
   const upside = instrument.upside;
-  const shareBps = upside ? (params?.profitShareBps ?? 2_000n) : 0n;
-  const afterShare = (gain: bigint) => (upside ? gain - (gain * shareBps) / BPS : gain);
   const margin = amountPick === "other" ? (parseAmount(otherText, USDC_DECIMALS) ?? 0n) : BigInt(amountPick) * UNIT;
   const size = margin * BigInt(lev);
+  const position = account.data?.positions.find((p) => p.position.priceId.toLowerCase() === instrument.id);
+  // v3.3: the terms of the leverage band the trade puts the position in (the stricter of its own and the merged
+  // position's band when it adds to one): the liquidation threshold, the house's share of a win, the minimum hold.
+  const held = position && dir !== null && position.position.isLong === isLong ? position : undefined;
+  const terms = positionTerms(instrument.bands, size + (held?.position.size ?? 0n), margin + (held?.position.margin ?? 0n), {
+    held: held ? { liquidationThresholdBps: Number(held.liquidationThresholdBps), profitShareBps: Number(held.profitShareBps), minHold: held.position.minHold } : null,
+    defaultShareBps: Number(params?.profitShareBps ?? 2_000n),
+  });
+  const shareBps = upside ? BigInt(terms.profitShareBps) : 0n;
+  const afterShare = (gain: bigint) => (upside ? gain - (gain * shareBps) / BPS : gain);
   const reference = price.reference;
   const entry = reference ? (upside ? reference.mid : isLong ? reference.ask : reference.bid) : null;
   const balance = account.data?.balance;
 
   // The fuse: how far the price can move against the trade before it closes on its own.
-  const liq = entry && size > 0n ? liquidationPrice(entry, margin, size, isLong) : null;
+  const liq = entry && size > 0n ? liquidationPrice(entry, margin, size, isLong, 0n, terms.liquidationThresholdBps) : null;
   const liqMove = entry && liq !== null ? (liq === 0n ? null : ratio(absDiff(entry, liq), entry)) : null;
   const perPercent = afterShare(size / 100n);
   const maxWinGross = params ? margin * params.maxProfitMultiple : null;
   const maxWin = maxWinGross !== null ? afterShare(maxWinGross) : null;
   const capMove = maxWinGross !== null && size > 0n ? ratio(maxWinGross, size) : null;
+  // Above 1000x the band's terms in one line: how far the price may move, what the house keeps, the hold.
+  const bandLine = lev > 1000 && liqMove !== null ? bandTermsLine(lev, liqMove, upside ? terms.profitShareBps : null, terms.minHold) : null;
 
   // "Stop at half": close once the trade has lost about half of what was put in. Offered up to 100x, where the
   // stop has room to sit inside the fuse.
@@ -134,7 +146,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
   const settled = isSettled(instrument);
   const sideOi = isLong ? instrument.longOi : instrument.shortOi;
   const full = size > 0n && sideOi + size > instrument.maxOiPerSide;
-  const position = account.data?.positions.find((p) => p.position.priceId.toLowerCase() === instrument.id);
+  const tooLarge = instrument.maxPositionSize > 0n && size + (held?.position.size ?? 0n) > instrument.maxPositionSize;
   const opposite = position !== undefined && dir !== null && position.position.isLong !== isLong;
   const needsFunds = balance !== undefined && required !== null && required > balance;
 
@@ -152,6 +164,8 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
     if (margin < params.minMargin) return `Put in at least ${fmtUsdc(params.minMargin, 0)} ${sym}`;
     if (opposite) return `You already have ${position!.position.isLong ? "an up" : "a down"} trade here: cash it out first`;
     if (full) return "Too big for this market right now: try less";
+    if (tooLarge) return `At most ${fmtUsdc(instrument.maxPositionSize, 0)} ${sym} of exposure in one trade here: try less`;
+    if (lev > marketMax) return `Up to ${marketMax}x for now: choose less`;
     if (view.canTrade && balance === undefined) return "Loading your balance";
     return null;
   })();
@@ -220,7 +234,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
     instrument, cfg, sym, name, subject, params, price, day, view, wallet, trading, tx, connecting, connectors, signIn, getPractice, place,
     steps, dir, setDir, amountPick, setAmountPick, otherText, setOtherText, lev, setLev, protect, setProtect,
     isLong, upside, shareBps, margin, entry, liq, liqMove, perPercent, maxWin, capMove, protectable, stopLoss,
-    fees, closeExecution, required, needsFunds, balance, blocking, levNote,
+    fees, closeExecution, required, needsFunds, balance, blocking, levNote, terms, bandLine,
   };
 }
 
@@ -234,7 +248,7 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
   const ids = useId();
   const { instrument, sym, name, subject, params, price, day, view, cfg } = trade;
   const { dir, setDir, amountPick, setAmountPick, otherText, setOtherText, lev, setLev, steps, protect, setProtect } = trade;
-  const { isLong, upside, shareBps, margin, entry, liq, liqMove, perPercent, maxWin, capMove, protectable, stopLoss, fees, closeExecution, balance, levNote } = trade;
+  const { isLong, upside, shareBps, margin, entry, liq, liqMove, perPercent, maxWin, capMove, protectable, stopLoss, fees, closeExecution, balance, levNote, bandLine } = trade;
   const change = day.change;
 
   return (
@@ -317,6 +331,11 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
               : "Choose an amount to see how far the price can go against you."
             : `If ${subject} ${isLong ? "falls" : "rises"} ${movePct(liqMove)}, this closes on its own and you lose the ${fmtUsdc(margin)} ${sym} you put in.`}
         </p>
+        {bandLine ? (
+          <p className="mt-1.5 text-[0.8125rem] font-medium" data-testid="simple-band-terms">
+            {bandLine}
+          </p>
+        ) : null}
         <dl className="mt-3 grid gap-1.5 text-[0.8125rem]">
           <div className="flex justify-between gap-3">
             <dt className="text-muted">Each 1% {isLong ? "up" : "down"} is worth</dt>

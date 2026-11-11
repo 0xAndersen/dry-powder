@@ -61,11 +61,5 @@ export function leverageSteps(max: number): number[] {
 /** Amount presets in whole collateral units. */
 export const AMOUNT_STEPS = [10, 25, 50, 100, 250] as const;
 
-/** "0.9%" for small moves, "12%" for big ones. */
-export function movePct(fraction: number): string {
-  const pct = fraction * 100;
-  if (pct >= 10) return `${pct.toFixed(0)}%`;
-  if (pct >= 1) return `${pct.toFixed(1)}%`;
-  if (pct >= 0.1) return `${pct.toFixed(2)}%`;
-  return `${pct.toFixed(3)}%`;
-}
+// Kept beside the band maths (math.ts has no imports, so tests load it directly); re-exported for Simple's callers.
+export { bandTermsLine, movePct } from "./math";

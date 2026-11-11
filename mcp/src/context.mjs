@@ -151,6 +151,10 @@ export class Context {
       const settled = m.settlementPrice !== 0n;
       return {
         id: v.id, symbol: m.symbol, enabled: m.enabled, maxLeverage: Number(m.maxLeverage),
+        // v3.3 (absent from an older lens): the guardian's cap for new risk now, the leverage bands, the position cap.
+        maxLeverageNow: Number(v.maxLeverageNow ?? m.maxLeverage),
+        bands: (v.bands ?? []).map((b) => ({ maxLeverage: Number(b.maxLeverage), liquidationThresholdBps: Number(b.liquidationThresholdBps), profitShareBps: Number(b.profitShareBps), minHold: Number(b.minHold) })),
+        maxPositionSize: m.maxPositionSize ?? 0n,
         kind: Number(m.expiry) ? "dated future" : m.quoteFeedId !== ZERO32 ? "cross" : m.invert ? "inverted" : "perpetual",
         feeModel: Number(m.feeMode) === 1 ? "upside" : "standard",
         expiry: Number(m.expiry) || 0, settled, settlementPrice: settled ? m.settlementPrice : 0n,

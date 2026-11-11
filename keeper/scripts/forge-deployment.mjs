@@ -69,7 +69,7 @@ const deployment = {
   explorerUrl: "https://explorer.testnet.arc.io",
   appUrl: env.APP_URL || `https://${owner.toLowerCase()}.github.io/${repo}/`,
   deployedAt: prev?.engine?.toLowerCase() === f.perpEngine.toLowerCase() ? prev.deployedAt : new Date().toISOString(),
-  version: "v3.2",
+  version: "v3.3",
   collateral: f.collateral,
   engine: f.perpEngine,
   ...(f.perpEngineExt && !/^0x0{40}$/.test(f.perpEngineExt) ? { engineExt: f.perpEngineExt } : {}),
@@ -87,6 +87,8 @@ const deployment = {
   ...(f.prizeDistributor && !/^0x0{40}$/.test(f.prizeDistributor) ? { prizeDistributor: f.prizeDistributor } : {}),
   publisher: roles.publisher,
   keeper: roles.keeper,
+  // v3.3: the key that may cap Turbo leverage for up to an hour at a time (Deploy.s.sol sets it to the keeper).
+  ...(f.guardian && !/^0x0{40}$/.test(f.guardian) ? { guardian: f.guardian } : {}),
   deployer: roles.deployer,
   markets: f.marketSymbols.map((symbol, i) => ({ symbol, id: f.marketIds[i] })),
 };

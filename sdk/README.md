@@ -1,9 +1,9 @@
 # @dry-powder/sdk
 
 TypeScript SDK for [Dry Powder](https://0xandersen.github.io/dry-powder/trade/), the open, risk-first perps venue
-on Arc (USDC gas). Markets, worst-case quotes, keeper-filled orders up to 5000x on euro Turbo (no fee
-unless you win), stops, good-til-time orders, on-chain strategies, and agent accounts that let a bot trade but
-never withdraw. Built on [viem](https://viem.sh). Version 0.4 targets protocol v3.2 deployments.
+on Arc (USDC gas). Markets, worst-case quotes, keeper-filled orders up to 5000x in Turbo (no fee unless you
+win), stops, good-til-time orders, on-chain strategies, and agent accounts that let a bot trade but never
+withdraw. Built on [viem](https://viem.sh). This version targets protocol v3.3 deployments (leverage bands).
 
 ```bash
 npm install @dry-powder/sdk viem      # or, from this repo: cd sdk && npm ci && npm run build
@@ -29,10 +29,20 @@ await dp.close("BTC"); // above 100x this is a keeper Close order
 
 ## Turbo: up to 5000x, no fee unless you win
 
-`BTC-USD-TURBO`, `ETH-USD-TURBO` (1000x), `EUR-USD-TURBO` (5000x) and `XAU-USD-TURBO` (2500x) charge nothing to open or
-close and fill at the oracle mid. A winning close pays the house a share of its profit (`profitShareBps`, 20%;
-19% with a referrer); a loss costs the margin and nothing more. They trade through keeper orders only, which
-`open()` and `close()` place.
+`BTC-USD-TURBO` and `ETH-USD-TURBO` (priced by leverage band up to 5000x), `EUR-USD-TURBO` (5000x) and
+`XAU-USD-TURBO` (2500x) charge nothing to open or close and fill at the oracle mid. A winning close pays the house
+a share of its profit (20% up to 1000x; 5% less with a referrer); a loss costs the margin and nothing more. They
+trade through keeper orders only, which `open()` and `close()` place.
+
+Leverage bands (v3.3): a market may price leverage by band (`market.bands`, lowest first). On BTC Turbo, up to
+1000x / 2000x / 3000x / 5000x, a position is liquidated at a loss of 90% / 90% / 80% / 80% of margin, the house
+keeps 20% / 26% / 26% / 42% of a win (ETH: 20% / 29% / 31% / 48%), and it cannot be closed for 5 / 10 / 10 / 10 s
+after it fills (liquidation does not wait). A position keeps the terms of its band (`position.terms`,
+`position.holdUntil`; an addition takes the stricter of its own and the merged position's band) and `quote()`
+prices on them (`q.terms`, the risk numbers, the fee note). `market.maxLeverageNow` is what a new trade may take
+now: the guardian can cap it for up to an hour, and a band above `market.maxLeverage` is listed but not open yet
+(BTC and ETH Turbo open at 2000x until the owner opens their 3000x and 5000x bands). `market.maxPositionSize` caps
+one position's notional ($5M in Turbo).
 
 ```ts
 const q = await dp.quote({ market: "EUR-TURBO", side: "long", margin: usd(10), leverage: 5000 });
@@ -117,9 +127,9 @@ See [`docs/wallet-sdk.md`](../docs/wallet-sdk.md) for what each bundle contains,
 
 | Rule | Value |
 | --- | --- |
-| Leverage | BTC, ETH 1000x; SOL, EUR, gold 500x; BTC future 250x; JPY, ETH-BTC 100x; Turbo EUR 5000x, gold 2500x, BTC and ETH 1000x |
+| Leverage | BTC, ETH 1000x; SOL, EUR, gold 500x; BTC future 250x; JPY, ETH-BTC 100x; Turbo EUR 5000x, gold 2500x, BTC and ETH by band to 5000x (2000x until the top bands open) |
 | Keeper orders | Above 100x and in every Turbo market; they always fill at a price published after the order |
-| Liquidation | When losses plus funding reach 90% of margin. You can never lose more than margin plus fees |
+| Liquidation | When losses plus funding reach 90% of margin, or the position's band threshold (80% above 2000x in BTC and ETH Turbo). You can never lose more than margin plus fees |
 | Fees | Standard: 5 bp of size plus a skew surcharge, capped at 10% of margin per side. Turbo: none; a share of a win |
 | Profit cap | 10x margin per position |
 | Margin out | What stays covers the loss at the exit price plus the initial margin at min(market max, 100x) |

@@ -11,6 +11,7 @@ import {PerpEngine} from "../src/PerpEngine.sol";
 import {IEngine} from "../src/interfaces/IEngine.sol";
 import {RewardToken} from "../src/RewardToken.sol";
 import {
+    LeverageBand,
     LimitParams,
     Market,
     MarketConfig,
@@ -449,6 +450,14 @@ contract InvariantTest is Base {
 
     function setUp() public override {
         super.setUp();
+        // v3.3: BTC is banded, so its opens, increases, margin changes, closes and liquidations run on per-position
+        // terms (thresholds 90/85/80%, holds of 0/1/2 s), next to markets on the default terms.
+        LeverageBand[] memory bands = new LeverageBand[](3);
+        bands[0] = LeverageBand(10, 9_000, 2_000, 0);
+        bands[1] = LeverageBand(50, 8_500, 2_500, 1);
+        bands[2] = LeverageBand(100, 8_000, 3_000, 2);
+        vm.prank(owner);
+        engine.setLeverageBands(BTC, bands);
         actors = [alice, bob, carol];
         bytes32[] memory ids = new bytes32[](4);
         ids[0] = BTC;
@@ -528,6 +537,32 @@ contract InvariantTest is Base {
             assertGe(p.size, p.margin);
             assertLe(p.size, p.margin * 100);
             assertGt(p.entryPrice, 0);
+        }
+    }
+
+    /// @dev v3.3: a position holds terms at least as strict as the band of its leverage now (`ceil(size / margin)`):
+    ///      increases and margin removal re-band to the stricter, while margin top-ups and partial closes only lower
+    ///      leverage. Positions in markets without bands carry no terms and are priced on the defaults.
+    function invariant_positionTermsAtLeastTheirBand() public view {
+        PositionView[] memory ps = lens.getPositions(0, type(uint256).max);
+        LeverageBand[] memory bands = engine.getLeverageBands(BTC);
+        for (uint256 i; i < ps.length; ++i) {
+            Position memory p = ps[i].position;
+            assertEq(ps[i].liquidationThresholdBps, p.liquidationThresholdBps == 0 ? 9_000 : p.liquidationThresholdBps);
+            assertEq(ps[i].holdUntil, uint256(p.openedAt) + p.minHold);
+            if (p.priceId != BTC) {
+                assertEq(p.liquidationThresholdBps, 0);
+                assertEq(p.profitShareBps, 0);
+                assertEq(p.minHold, 0);
+                continue;
+            }
+            uint256 leverage = (p.size + p.margin - 1) / p.margin;
+            uint256 b;
+            while (b < bands.length - 1 && bands[b].maxLeverage < leverage) ++b;
+            assertGt(p.liquidationThresholdBps, 0);
+            assertLe(p.liquidationThresholdBps, bands[b].liquidationThresholdBps, "threshold looser than its band");
+            assertGe(p.profitShareBps, bands[b].profitShareBps, "share lower than its band");
+            assertGe(p.minHold, bands[b].minHold, "hold shorter than its band");
         }
     }
 
@@ -665,6 +700,7 @@ contract InvariantTest is Base {
         invariant_claimableSumsToTotal();
         invariant_marketCountersMatchPositions();
         invariant_orderLinksAreConsistent();
+        invariant_positionTermsAtLeastTheirBand();
         invariant_stakerYieldIsBacked();
         invariant_vaultValuation();
         invariant_ghosts();

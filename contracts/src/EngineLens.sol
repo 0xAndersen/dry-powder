@@ -3,7 +3,7 @@ pragma solidity 0.8.28;
 
 import {PositionMath} from "./libraries/PositionMath.sol";
 import {IEngine} from "./interfaces/IEngine.sol";
-import {Market, OraclePrice, Order, Position, PositionView, PriceStatus} from "./Types.sol";
+import {LeverageBand, Market, OraclePrice, Order, Position, PositionView, PriceStatus} from "./Types.sol";
 
 /// @title EngineLens
 /// @notice Read-only aggregation over the engine for front-ends and keepers. Holds no state and no funds; it
@@ -19,6 +19,10 @@ contract EngineLens {
         bool hasPrice; // false when the oracle has no usable price right now (stale, closed market, ...)
         // The usable price; when hasPrice is false, the last price the oracle holds (zero if none).
         OraclePrice price;
+        // v3.3: the leverage bands (lowest first; empty: default terms), and the leverage cap for new risk right now
+        // (the market's maximum, or the guardian's lower cap while it lasts: `market.guardLeverage`, `guardUntil`).
+        LeverageBand[] bands;
+        uint256 maxLeverageNow;
     }
 
     error PositionNotFound();
@@ -27,14 +31,19 @@ contract EngineLens {
         engine = engine_;
     }
 
-    /// @notice Every listed market with its configuration, open interest, funding rate and current price.
+    /// @notice Every listed market with its configuration, open interest, funding rate, current price, leverage bands
+    ///         and leverage cap for new risk.
     function getMarkets() external view returns (MarketView[] memory out) {
         bytes32[] memory ids = engine.getMarketIds();
         out = new MarketView[](ids.length);
         for (uint256 i; i < ids.length; ++i) {
             out[i].id = ids[i];
-            out[i].market = engine.getMarket(ids[i]);
+            Market memory m = engine.getMarket(ids[i]);
+            out[i].market = m;
             out[i].fundingRate = engine.fundingRate(ids[i]);
+            out[i].bands = engine.getLeverageBands(ids[i]);
+            out[i].maxLeverageNow =
+                PositionMath.maxLeverageAt(m.maxLeverage, m.guardLeverage, m.guardUntil, block.timestamp);
             try engine.getPrice(ids[i]) returns (OraclePrice memory px) {
                 out[i].hasPrice = true;
                 out[i].price = px;
@@ -55,8 +64,9 @@ contract EngineLens {
     function getPositions(uint256 offset, uint256 limit) external view returns (PositionView[] memory out) {
         bytes32[] memory keys = engine.positionKeys(offset, limit);
         out = new PositionView[](keys.length);
+        uint256 share = engine.profitShareBps();
         for (uint256 i; i < keys.length; ++i) {
-            out[i] = _view(keys[i], engine.getPositionByKey(keys[i]));
+            out[i] = _view(keys[i], engine.getPositionByKey(keys[i]), share);
         }
     }
 
@@ -65,9 +75,10 @@ contract EngineLens {
         bytes32[] memory ids = engine.getMarketIds();
         PositionView[] memory tmp = new PositionView[](ids.length);
         uint256 count;
+        uint256 share = engine.profitShareBps();
         for (uint256 i; i < ids.length; ++i) {
             Position memory pos = engine.getPosition(trader, ids[i]);
-            if (pos.trader != address(0)) tmp[count++] = _view(engine.positionKey(trader, ids[i]), pos);
+            if (pos.trader != address(0)) tmp[count++] = _view(engine.positionKey(trader, ids[i]), pos, share);
         }
         out = new PositionView[](count);
         for (uint256 i; i < count; ++i) {
@@ -78,7 +89,8 @@ contract EngineLens {
     /// @notice Values a position at an arbitrary `price` (18 decimals).
     /// @return pnl Price PnL minus funding owed, before the close fee and the profit cap.
     /// @return fundingOwed Funding the position owes (negative: is owed).
-    /// @return liquidationPrice Mid price at or below (long) / at or above (short) which it is liquidatable.
+    /// @return liquidationPrice Mid price at or below (long) / at or above (short) which it is liquidatable, at its
+    ///         own threshold (its band's, or 90%).
     /// @return liquidatable Whether it would be liquidatable at `price`.
     function getPositionState(bytes32 key, uint256 price)
         external
@@ -123,11 +135,19 @@ contract EngineLens {
         }
     }
 
-    function _view(bytes32 key, Position memory pos) private view returns (PositionView memory v) {
+    /// @dev `defaultShare` is the engine's `profitShareBps`, which applies to a position without a band of its own.
+    function _view(bytes32 key, Position memory pos, uint256 defaultShare)
+        private
+        view
+        returns (PositionView memory v)
+    {
         int256 index = engine.currentFundingIndex(pos.priceId);
         v.key = key;
         v.position = pos;
         v.fundingOwed = PositionMath.fundingOwed(pos, index);
         v.liquidationPrice = PositionMath.liquidationPrice(pos, index);
+        v.liquidationThresholdBps = PositionMath.liquidationThreshold(pos);
+        v.profitShareBps = PositionMath.profitShare(pos, defaultShare);
+        v.holdUntil = uint256(pos.openedAt) + pos.minHold;
     }
 }

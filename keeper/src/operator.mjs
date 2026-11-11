@@ -43,6 +43,8 @@ const BENIGN = new Set([
   "MarginTooLow", "MarketOiCapExceeded", "VaultOiCapExceeded", "MarketExpired", "PositionNotFound", "EpochNotOver",
   "MarketAlreadySettled", "PriceBeforeExpiry", "MarketNotExpired", "MarketNotSettled", "OracleConfidenceTooWide",
   "OraclePriceUnavailable", "OrderHasExpired", "NothingToCancel", "OrdersOnly",
+  // v3.3: an exit inside its position's minimum hold, an increase past the market's position cap.
+  "HoldNotOver", "PositionTooLarge",
 ]);
 
 // Selector -> error name, for reverts viem reports only by signature.
@@ -80,8 +82,14 @@ export const fillsAtMid = (m) => Number(m?.market?.feeMode ?? 0) === 1;
 /** True when order `o` can no longer execute at chain time `now` (Order.expiresAt, 0 = never). */
 export const isExpired = (o, now) => Number(o.expiresAt ?? 0n) !== 0 && now > Number(o.expiresAt);
 /** Lens liquidation price (PositionMath.liquidationPrice): a long at or below it, a short at or above it.
- *  Zero means a long no price can liquidate, or a short every price does; both fall out of the comparison. */
+ *  Zero means a long no price can liquidate, or a short every price does; both fall out of the comparison.
+ *  Since v3.3 the lens prices it at the position's own threshold (its leverage band's: 80% above 2000x in BTC and
+ *  ETH Turbo), so detection needs nothing else. */
 export const isLiquidatable = (isLong, lp, mid) => (isLong ? mid <= lp : mid >= lp);
+/** v3.3: true while lens position view `v` is inside its minimum hold at chain time `now` (whole seconds): its
+ *  close orders, take-profits and stop-losses would revert HoldNotOver, so they wait on the book. Liquidation never
+ *  waits. */
+export const inHold = (v, now) => now < Number(v?.holdUntil ?? 0n);
 
 /** True when moving a stop from `current` to `next` is too small a step to be worth a transaction. */
 export const trailStepTooSmall = (current, next, stepBps = 10) => {
@@ -490,6 +498,26 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
   const crossing = new Map(); // "liq:<key>" | "o:<id>" -> when the keeper first saw it due (ms)
   const inflight = new Set();
 
+  // v3.3: the earliest end of a minimum hold an exit waits for. Chain time turns with the wall clock's seconds
+  // (clock()), so the urgent path runs again just after the turn of the second in which it reaches `holdUntil`; a
+  // wake-up that comes early (the chain's clock behind) finds the exit still held and sets the next one.
+  let holdTimer = null;
+  let holdWakeAt = Infinity;
+  function holdEnds(holdUntil) {
+    if (stopping) return;
+    const t = Date.now();
+    const at = (Math.floor(t / 1000) + Math.max(1, holdUntil - clock().chainNow)) * 1000 + 5;
+    if (at >= holdWakeAt) return;
+    clearTimeout(holdTimer);
+    holdWakeAt = at;
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      holdWakeAt = Infinity;
+      scheduleUrgent();
+    }, at - t);
+    holdTimer.unref?.();
+  }
+
   /** Can order `x` fill now in market `m` at price `p` stamped `pt`? Mirrors PerpEngine.executeOrder's checks. */
   function fillable(x, m, p, pt, chainNow, liqKeys) {
     if (isExpired(x, chainNow)) return false; // swept by the slow loop instead
@@ -501,6 +529,13 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
       if (pos && pos.position.isLong !== x.isLong) return false;
       if (Number(m.market.expiry) && chainNow >= Number(m.market.expiry)) return false;
     } else if (!pos || liqKeys.has(pos.key.toLowerCase()) || inflight.has(`liq:${pos.key.toLowerCase()}`)) return false;
+    else if (inHold(pos, chainNow)) {
+      // v3.3: an exit (close, take-profit, stop-loss) inside its position's minimum hold reverts HoldNotOver, and
+      // fills go out unsimulated: it is not due until the hold ends, and the book is checked again the second it
+      // does. Liquidations never come through here.
+      holdEnds(Number(pos.holdUntil));
+      return false;
+    }
     if (m.market.settlementPrice === 0n) {
       if (pt < Number(x.createdAt)) return false;
       if (pos && pt <= Number(pos.position.openedAt)) return false;
@@ -920,8 +955,9 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     const markets = [...guarded.values()];
     if (markets.length === 0) return;
     const hot = hotReasons({ markets, signals, lastMove, feedSeenAt, latency: latency.summary(undefined, g.latencyWindowS * 1000), lastTickAt, now: t, latencyP95Ms: g.latencyP95Ms, latencyMin: g.latencyMin, stallMs: g.stallMs });
-    for (const action of guardCtl.plan({ markets, hot, chainNow: clock().chainNow })) {
-      const call = action.kind === "arm" ? guardCalls.arm(action.m.id, action.cap, action.until) : guardCalls.clear(action.m.id);
+    const chainNow = clock().chainNow;
+    for (const action of guardCtl.plan({ markets, hot, chainNow })) {
+      const call = action.kind === "arm" ? guardCalls.arm(action.m.id, action.cap, action.until, chainNow) : guardCalls.clear(action.m.id);
       const run = (async () => {
         const r = await send(guardian ?? keeper, engine, GUARD_ABI, call.functionName, call.args, null, { priority: PRIORITY.liquidation });
         guardCtl.done(action, Boolean(r));
@@ -1442,6 +1478,7 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     clearInterval(sampler);
     clearTimeout(retryTimer);
     clearTimeout(urgentRetry);
+    clearTimeout(holdTimer);
     prices?.stop?.();
     await Promise.race([Promise.allSettled([...jobs, publishing].filter(Boolean)), new Promise((r) => setTimeout(r, waitMs))]);
   }
