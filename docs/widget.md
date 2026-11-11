@@ -61,7 +61,7 @@ The page can be framed directly; the frame then keeps whatever height you give i
 <iframe
   src="https://0xandersen.github.io/dry-powder/embed/?market=BTC-USD-TURBO&ref=0xYourAddress"
   allow="publickey-credentials-get *; publickey-credentials-create *; clipboard-write"
-  style="display:block;width:100%;max-width:520px;height:780px;border:0;color-scheme:light dark"
+  style="display:block;width:100%;max-width:520px;height:960px;border:0;color-scheme:light dark"
   title="Dry Powder: trade BTC-USD-TURBO"></iframe>
 ```
 
@@ -102,7 +102,9 @@ widget as in the app.
 
 The page around the card is transparent and the card has its own rounded border, so it sits on any background. Give
 the containing element the width you want: the card is designed for 320 to 520 px and centres itself in a wider
-frame. Its height follows its content (about 700 to 800 px, more while a sign-in sheet is open); `widget.js` sets it.
+frame. Its height follows its content and `widget.js` sets it: about 900 to 950 px at 420 px wide, about 1,200 px
+while the visitor holds a trade in that market (its card, with **Cash out**, shows above the form), and more while a
+sign-in sheet is open.
 
 `widget.js` also sets the frame's `color-scheme` to match the card's (`light dark` without a theme). If you frame the
 page yourself, do the same: a browser paints an opaque background behind a frame whose colour scheme differs from

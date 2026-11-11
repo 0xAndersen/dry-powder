@@ -181,7 +181,6 @@ function EmbedTrade({ instrument, wanted, fullApp }: { instrument: Instrument; w
   const injected = useInjectedWallet();
   const [panel, setPanel] = useState<null | "sign-in" | "instant">(null);
   const [funds, setFunds] = useState<FundsTab | null>(null);
-  const [placed, setPlaced] = useState<string | null>(null);
 
   // The trader's own limits (daily loss, cool-off), read from its history only when one is set.
   const limited = preferences.dailyLossLimit !== null || preferences.coolOffMinutes !== null;
@@ -305,12 +304,8 @@ function EmbedTrade({ instrument, wanted, fullApp }: { instrument: Instrument; w
         </p>
       ) : null}
 
-      <SimpleTradeAction trade={trade} gate={gate} referrer={referrer} onPlaced={setPlaced} onSetUpInstant={() => setPanel("instant")} />
-      {placed && !held ? (
-        <p className="text-center text-xs text-muted" role="status" data-testid="embed-placed">
-          {placed} It shows here once a keeper fills it.
-        </p>
-      ) : null}
+      {/* The status line under the button confirms the order; the trade's own card appears above once it fills. */}
+      <SimpleTradeAction trade={trade} gate={gate} referrer={referrer} onPlaced={() => undefined} onSetUpInstant={() => setPanel("instant")} />
 
       <PoweredBy href={fullApp}>
         {wallet.connected && wallet.address ? (

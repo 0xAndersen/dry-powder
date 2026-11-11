@@ -148,7 +148,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
     if (dir === null) return "Choose up or down";
     if (margin === 0n) return "Choose an amount";
     if (margin < params.minMargin) return `Put in at least ${fmtUsdc(params.minMargin, 0)} ${sym}`;
-    if (opposite) return `You already have a ${position!.position.isLong ? "up" : "down"} trade here: cash it out first`;
+    if (opposite) return `You already have ${position!.position.isLong ? "an up" : "a down"} trade here: cash it out first`;
     if (full) return "Too big for this market right now: try less";
     if (view.canTrade && balance === undefined) return "Loading your balance";
     return null;
