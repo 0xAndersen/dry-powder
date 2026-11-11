@@ -25,9 +25,11 @@ grep -q "ready:" "$LOGS/stack.log" || { cat "$LOGS/stack.log"; exit 1; }
 
 KEEPER_WS_URL=""
 if [ "${KEEPER_WS:-0}" = "1" ]; then KEEPER_WS_URL="ws://127.0.0.1:${KRAKEN_PORT:-8647}/v2"; fi
+# The local engine accepts prices at most 3 s old (10 s on testnet) and the UI steps read live prices, so reader
+# pushes keep a 5 bp threshold here (the keeper's default is 10 bp, for gas).
 ( cd ../keeper && DEPLOYMENT=../frontend/e2e/.state/addresses.json RPC_URL=http://127.0.0.1:${ANVIL_PORT:-8645} CHAIN_ID=31337 \
   KRAKEN_URL=http://127.0.0.1:${KRAKEN_PORT:-8647} KRAKEN_WS_URL=$KEEPER_WS_URL PUBLISHER_KEY=$BOT_KEY KEEPER_KEY=$BOT_KEY MIN_FEE_GWEI=2 STALE_FEED_MS=4000 \
-  HEARTBEAT_SECONDS=60 SETTLE_EPOCHS=0 SETTLE_MARKET_DELAY_SECONDS=20 exec node src/main.mjs ) > "$LOGS/keeper.log" 2>&1 &
+  HEARTBEAT_SECONDS=60 MOVE_BPS=${KEEPER_MOVE_BPS:-5} SETTLE_EPOCHS=0 SETTLE_MARKET_DELAY_SECONDS=20 exec node src/main.mjs ) > "$LOGS/keeper.log" 2>&1 &
 KEEPER=$!
 sleep 30
 status=0

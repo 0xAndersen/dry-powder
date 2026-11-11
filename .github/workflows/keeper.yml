@@ -64,7 +64,8 @@ jobs:
           RUN_SECONDS: "20400"
           HANDOFF_SECONDS: "19800"
           HEARTBEAT_SECONDS: ${{ vars.KEEPER_HEARTBEAT_SECONDS || '60' }}
-          MOVE_BPS: ${{ vars.KEEPER_MOVE_BPS || '5' }}
+          MOVE_BPS: ${{ vars.KEEPER_MOVE_BPS || '10' }}
+          IDLE_HEARTBEAT_SECONDS: ${{ vars.KEEPER_IDLE_HEARTBEAT_SECONDS || '1800' }}
           PORT: "8080"
         run: |
           ../.github/scripts/keeper-status.sh &

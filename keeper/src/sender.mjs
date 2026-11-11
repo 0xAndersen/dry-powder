@@ -95,6 +95,17 @@ export function makeSender({ pub, chainId, fees, receiptPollMs = 250, urgentPoll
     if (!lanes.has(k)) lanes.set(k, makeLane());
     return lanes.get(k);
   };
+  // Gas paid per account over the last hour: [{ t, wei }] (gas used times the price the receipt says was paid).
+  const spent = new Map();
+  const noteSpend = (address, r) => {
+    const price = r.effectiveGasPrice ?? 0n;
+    if (!price) return;
+    const k = address.toLowerCase();
+    const list = spent.get(k) ?? spent.set(k, []).get(k);
+    const t = now();
+    list.push({ t, wei: r.gasUsed * price });
+    while (list.length && t - list[0].t > 3_600_000) list.shift();
+  };
 
   /** Takes the lane, signs `tx` with the next nonce and broadcasts it. */
   async function submit(wallet, lane, tx, priority) {
@@ -104,7 +115,7 @@ export function makeSender({ pub, chainId, fees, receiptPollMs = 250, urgentPoll
       for (let attempt = 0; ; attempt += 1) {
         if (lane.nonce === null) lane.nonce = await pub.getTransactionCount({ address, blockTag: "pending" });
         const nonce = lane.nonce;
-        const serializedTransaction = await wallet.account.signTransaction({ chainId, type: "eip1559", nonce, value: 0n, ...(await fees()), ...tx });
+        const serializedTransaction = await wallet.account.signTransaction({ chainId, type: "eip1559", nonce, value: 0n, ...(await fees(priority)), ...tx });
         try {
           const hash = await pub.sendRawTransaction({ serializedTransaction });
           lane.nonce = nonce + 1;
@@ -178,11 +189,12 @@ export function makeSender({ pub, chainId, fees, receiptPollMs = 250, urgentPoll
    * Throws on a revert (simulated or on-chain; `data.errorName` names it when it can be named). Returns null in a
    * dry run, else { receipt, hash, gas, sentAt, confirmedAt }. `onSent` runs once it is broadcast.
    */
-  async function send(wallet, { address, abi, functionName, args, priority = PRIORITY.other, dryRun = false, onSent, gas: fixedGas }) {
+  async function send(wallet, { address, abi, functionName, args, priority = PRIORITY.other, dryRun = false, onSent, gas: fixedGas, estimateOnly = false }) {
     let gas = fixedGas;
     if (gas === undefined || dryRun) {
       const [sim, est] = await Promise.allSettled([
-        pub.simulateContract({ account: wallet.account, address, abi, functionName, args }),
+        // `estimateOnly`: eth_estimateGas alone (it fails exactly when the call would revert): one call, not two.
+        estimateOnly ? null : pub.simulateContract({ account: wallet.account, address, abi, functionName, args }),
         // By address, not the local account, as eth_estimateGas from the sender.
         pub.estimateContractGas({ account: wallet.account.address, address, abi, functionName, args }),
       ]);
@@ -194,9 +206,20 @@ export function makeSender({ pub, chainId, fees, receiptPollMs = 250, urgentPoll
     const lane = laneOf(wallet.account.address);
     lane.inFlight += 1;
     try {
-      const sent = await submit(wallet, lane, { to: address, data: encodeFunctionData({ abi, functionName, args }), gas }, priority);
+      const data = encodeFunctionData({ abi, functionName, args });
+      let sent;
+      try {
+        sent = await submit(wallet, lane, { to: address, data, gas }, priority);
+      } catch (e) {
+        // A fixed limit the balance cannot cover (an account holds gas x max fee for each transaction it sends):
+        // estimate the real need and try once more, a round trip later rather than not at all.
+        if (fixedGas === undefined || !/insufficient funds/i.test(text(e))) throw e;
+        gas = withHeadroom(await pub.estimateContractGas({ account: wallet.account.address, address, abi, functionName, args }));
+        sent = await submit(wallet, lane, { to: address, data, gas }, priority);
+      }
       onSent?.(sent);
       const r = await receipt(lane, sent, priority <= PRIORITY.fill);
+      noteSpend(wallet.account.address, r);
       const confirmedAt = now();
       if (r.status !== "success") {
         if (r.gasUsed * 100n >= gas * 99n) {
@@ -233,6 +256,7 @@ export function makeSender({ pub, chainId, fees, receiptPollMs = 250, urgentPoll
     try {
       const sent = await submit(wallet, lane, { to, value, gas: 21_000n }, priority);
       const r = await receipt(lane, sent);
+      noteSpend(wallet.account.address, r);
       if (r.status !== "success") throw new Error(`transfer reverted: ${sent.hash}`);
       return { receipt: r, hash: sent.hash, sentAt: sent.sentAt, confirmedAt: now() };
     } finally {
@@ -243,6 +267,11 @@ export function makeSender({ pub, chainId, fees, receiptPollMs = 250, urgentPoll
   return {
     send,
     transfer,
+    /** Gas paid (wei) by `address` over the last `withinMs` (at most an hour). */
+    spent(address, withinMs = 3_600_000) {
+      const t = now();
+      return (spent.get(address.toLowerCase()) ?? []).filter((x) => t - x.t <= withinMs).reduce((a, x) => a + x.wei, 0n);
+    },
     status: () => Object.fromEntries([...lanes].map(([a, l]) => [a, { nonce: l.nonce, sent: l.sent, inFlight: l.inFlight, queued: l.queued(), awaitingReceipt: l.pending.length, resyncs: l.resyncs }])),
   };
 }

@@ -118,13 +118,18 @@ const marketMoveBps = Object.fromEntries(
     .map(([k, v]) => [k, Number(v)]),
 );
 const opts = {
+  // Reader pushes (updatePriceFeeds on its own) follow demand; fills and liquidations carry their own price. A market
+  // with open interest or orders is pushed on a MOVE_BPS move (Turbo: TURBO_MOVE_BPS, any market: MARKET_MOVE_BPS)
+  // or after HEARTBEAT_SECONDS; one with nothing open only every IDLE_HEARTBEAT_SECONDS. The app opens every trade
+  // as a keeper order, so readers are all a push serves.
   heartbeatSeconds: num("HEARTBEAT_SECONDS", 60),
-  // A 5 bp move republishes: a wider threshold leaves direct (<=100x) trades a stale price to trade against.
-  moveBps: num("MOVE_BPS", 5),
-  // Turbo (Upside) markets: their fills and liquidations carry their own prices, so this only keeps readers (the
-  // app, trigger validation, margin removal) close to the market. MARKET_MOVE_BPS overrides any market by symbol.
-  turboMoveBps: num("TURBO_MOVE_BPS", 1),
+  idleHeartbeatSeconds: num("IDLE_HEARTBEAT_SECONDS", 1_800),
+  moveBps: num("MOVE_BPS", 10),
+  turboMoveBps: env.TURBO_MOVE_BPS ? Number(env.TURBO_MOVE_BPS) : undefined,
   marketMoveBps,
+  // A reader push offers the lowest tip; the price paid never drops under MIN_PRICE_GWEI (Arc: 20).
+  pushPriorityFeeGwei: num("PUSH_PRIORITY_FEE_GWEI", 0),
+  runwayWarnDays: num("RUNWAY_WARN_DAYS", 2),
   // The book (positions, orders, markets) is re-read on every engine event and at least this often.
   bookRefreshMs: num("BOOK_REFRESH_MS", 5_000),
   // Settlement, add-on pokes, expiry sweeps, vault epochs and gas top-ups.
@@ -236,7 +241,13 @@ const sponsor = sponsorOn
 // The sponsor runs inside the keeper's slow loop, after its gas top-ups: both send from the funder's key.
 // The guard's calls are guardian-only: GUARDIAN_KEY, or the keeper's key when the deployment made it the guardian.
 const guardian = opts.guard.enabled && env.GUARDIAN_KEY ? wallet(env.GUARDIAN_KEY) : null;
-const op = makeOperator({ pub, publisher, keeper, funder, guardian, chainId: a.chainId, addresses: a, kraken, opts, log, background: sponsor ? [{ name: "sponsor", everyMs: 30_000, run: () => sponsor.tick() }] : [] });
+// Gas trouble (runway under RUNWAY_WARN_DAYS, a key that cannot pay for its next transaction): one log line and one
+// annotation when it starts.
+const warn = (msg) => {
+  log("gas", msg);
+  annotate("warning", msg);
+};
+const op = makeOperator({ pub, publisher, keeper, funder, guardian, chainId: a.chainId, addresses: a, kraken, opts, log, warn, background: sponsor ? [{ name: "sponsor", everyMs: 30_000, run: () => sponsor.tick() }] : [] });
 const actual = await pub.getChainId().catch((e) => { throw fatal(`no RPC reachable (${rpcUrls.join(", ")}): ${e?.shortMessage ?? e?.message ?? e}`); });
 if (actual !== a.chainId) throw fatal(`RPC is chain ${actual}, expected ${a.chainId}`);
 annotate("notice", `keeper started (${executorOnly ? "executor only" : "publisher + keeper"}): publisher ${publisher?.account.address ?? "none"}, keeper ${keeper.account.address}`);

@@ -1,7 +1,7 @@
 // A stand-in for the chain the operator talks to: the lens and engine reads it makes, simulation and estimation,
 // and raw transactions, which it decodes (function, arguments, the price updates they carry, nonce, gas) and
 // answers with receipts at once. Strict about nonces, so a test fails if two transactions ever share one.
-import { decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeEventTopics, keccak256, parseTransaction, zeroHash } from "viem";
+import { decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeEventTopics, keccak256, parseTransaction, recoverTransactionAddress, zeroHash } from "viem";
 import { perpEngineAbi, publisherOracleAbi } from "../../src/abi.mjs";
 import { FEEDS } from "../../src/feeds.mjs";
 import { GUARD_ABI } from "../../src/guard.mjs";
@@ -44,7 +44,8 @@ export function orderOf({ id, market, trader, orderType, isLong = true, trigger,
 }
 
 export function fakeChain({ markets = [], positions = [], orders = [], prices = {} } = {}) {
-  const st = { markets, positions, orders, sent: [], nonce: 0, block: 100n, prices: new Map(), receipts: new Map(), logs: [], reject: null, onSend: null, liquidatable: () => true };
+  // `nonces` and `balances` map a lower-case address to its next nonce (default 0) and native balance (1,000).
+  const st = { markets, positions, orders, sent: [], nonces: new Map(), block: 100n, prices: new Map(), receipts: new Map(), logs: [], reject: null, onSend: null, liquidatable: () => true, balances: new Map(), gasPrice: 21_000_000_000n };
   const now = () => Math.floor(Date.now() / 1000);
   for (const [key, { price, publishTime = now() }] of Object.entries(prices)) {
     const f = feed(key);
@@ -104,20 +105,30 @@ export function fakeChain({ markets = [], positions = [], orders = [], prices = 
       check(p);
       return 100_000n;
     },
-    async getTransactionCount() {
-      return st.nonce;
+    async getTransactionCount({ address }) {
+      return st.nonces.get(address.toLowerCase()) ?? 0;
     },
     async sendRawTransaction({ serializedTransaction }) {
       const tx = parseTransaction(serializedTransaction);
+      const from = (await recoverTransactionAddress({ serializedTransaction })).toLowerCase();
       // viem leaves nonce 0 (RLP-empty) undefined.
       tx.nonce ??= 0;
-      if (tx.nonce !== st.nonce) throw new Error(`nonce too low: next nonce ${st.nonce}, tx nonce ${tx.nonce}`);
-      st.nonce += 1;
+      const next = st.nonces.get(from) ?? 0;
+      if (tx.nonce !== next) throw new Error(`nonce too low: next nonce ${next}, tx nonce ${tx.nonce}`);
+      st.nonces.set(from, next + 1);
       st.block += 1n;
       const hash = keccak256(serializedTransaction);
+      if (!tx.data || tx.data === "0x") {
+        // A plain transfer (a gas top-up).
+        const rec = { functionName: "transfer", from, to: tx.to, value: tx.value ?? 0n, nonce: tx.nonce, at: Date.now(), updates: [] };
+        st.sent.push(rec);
+        st.receipts.set(hash, { status: "success", gasUsed: 21_000n, effectiveGasPrice: st.gasPrice, logs: [], blockNumber: st.block, transactionHash: hash });
+        st.onSend?.(rec);
+        return hash;
+      }
       const abi = tx.to.toLowerCase() === ADDR.oracle ? publisherOracleAbi : [...perpEngineAbi, ...GUARD_ABI];
       const { functionName, args } = decodeFunctionData({ abi, data: tx.data });
-      const rec = { functionName, args, nonce: tx.nonce, at: Date.now(), gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas, updates: [] };
+      const rec = { functionName, args, from, nonce: tx.nonce, at: Date.now(), gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas ?? 0n, updates: [] };
       const carried = functionName === "updatePriceFeeds" ? args[0] : ["liquidateBatch", "executeOrder", "settleMarket"].includes(functionName) ? args[1] : [];
       for (const u of carried) {
         const [id, price, conf, expo, publishTime] = decodeAbiParameters(UPDATE_TYPES, u);
@@ -139,7 +150,7 @@ export function fakeChain({ markets = [], positions = [], orders = [], prices = 
         }
       }
       st.sent.push(rec);
-      st.receipts.set(hash, { status: "success", gasUsed: 90_000n, logs, blockNumber: st.block, transactionHash: hash });
+      st.receipts.set(hash, { status: "success", gasUsed: 90_000n, effectiveGasPrice: st.gasPrice, logs, blockNumber: st.block, transactionHash: hash });
       st.onSend?.(rec);
       return hash;
     },
@@ -148,8 +159,8 @@ export function fakeChain({ markets = [], positions = [], orders = [], prices = 
       if (!r) throw new Error("receipt not found");
       return r;
     },
-    async getBalance() {
-      return 10n ** 21n;
+    async getBalance({ address }) {
+      return st.balances.get(address.toLowerCase()) ?? 10n ** 21n;
     },
   };
   return { pub, st };

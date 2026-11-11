@@ -205,16 +205,22 @@ const push = (map, k, v) => {
 };
 const short = (e) => String(e?.shortMessage ?? e?.message ?? e).split("\n")[0].slice(0, 240);
 
-export function makeOperator({ pub, publisher, keeper, funder, guardian = null, chainId, addresses, kraken, opts, log, background = [] }) {
+export function makeOperator({ pub, publisher, keeper, funder, guardian = null, chainId, addresses, kraken, opts, log, warn = (msg) => log("gas", msg), background = [] }) {
   const { engine, lens, vault, oracle } = addresses;
   // The combined price source (the median of the venues); unused by an executor, which signs nothing.
   const prices = publisher ? kraken : null;
   const stats = { ticks: 0, pushes: 0, feedsPushed: 0, executed: 0, liquidated: 0, settledMarkets: 0, settledPositions: 0, epochs: 0, topUps: 0, benign: {}, errors: {}, wideFeeds: {}, lastError: null };
   const o = {
+    // Reader pushes (updatePriceFeeds on its own) only serve the app and explorers, so they follow demand: a market
+    // with open interest or orders gets a push on a move of moveBps (Turbo: turboMoveBps, per market:
+    // marketMoveBps) or after heartbeatSeconds; one with nothing open only every idleHeartbeatSeconds.
     heartbeatSeconds: 60,
-    moveBps: 5,
+    idleHeartbeatSeconds: 1_800,
+    moveBps: 10,
     turboMoveBps: undefined,
     marketMoveBps: {},
+    // The tip a reader push offers (gwei); liquidations, fills and the rest offer priorityFeeGwei.
+    pushPriorityFeeGwei: 0,
     batchSize: 20,
     bookRefreshMs: 5_000,
     slowTickMs: 3_000,
@@ -265,7 +271,6 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
   const tickRate = makeRate();
   const publishRate = makeRate();
   const localChain = chainId === 31337;
-  let lastTopUp = 0;
   let maxConfBps = 50n;
   // The engine's price age limit for reads without an update (add-on pokes read the stored price).
   let maxPriceAge = 10;
@@ -293,15 +298,17 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     if (Date.now() - head.seenAt > (localChain ? 250 : 1_500)) noteHead(await pub.getBlock().catch(() => null));
     return clock();
   };
-  async function fees() {
+  const gwei = (x) => BigInt(Math.round(Number(x) * 1e9));
+  /** EIP-1559 fees: max(2 base + tip, MIN_FEE_GWEI), tip by priority (the lowest for reader pushes). */
+  async function fees(priority = PRIORITY.other) {
     if (head.baseFee === null || Date.now() - head.seenAt > 3_000) noteHead(await pub.getBlock());
     const base = head.baseFee ?? 20n * GWEI;
-    const minPrice = BigInt(o.minPriceGwei ?? 0) * GWEI;
-    let tip = BigInt(o.priorityFeeGwei ?? 1) * GWEI;
+    const minPrice = gwei(o.minPriceGwei ?? 0);
+    let tip = gwei(priority === PRIORITY.publish ? (o.pushPriorityFeeGwei ?? 0) : (o.priorityFeeGwei ?? 1));
     // The price actually paid is base + tip: keep that at the chain's minimum too.
     if (base + tip < minPrice) tip = minPrice - base;
     let max = base * 2n + tip;
-    const floor = BigInt(o.minFeeGwei ?? 25) * GWEI;
+    const floor = gwei(o.minFeeGwei ?? 25);
     if (max < floor) max = floor;
     if (max < minPrice) max = minPrice;
     return { maxFeePerGas: max, maxPriorityFeePerGas: tip };
@@ -319,10 +326,10 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
 
   /** Simulate, then send and wait. Returns { receipt, sentAt, confirmedAt }, or null when the call would revert
    *  benignly, failed, or is a dry run. */
-  async function send(wallet, address, abi, functionName, args, id, { priority = PRIORITY.other, onSent, gas } = {}) {
+  async function send(wallet, address, abi, functionName, args, id, { priority = PRIORITY.other, onSent, gas, estimateOnly } = {}) {
     if (id && !ready(id)) return null;
     try {
-      const r = await sender.send(wallet, { address, abi: [...abi, ...ERRORS], functionName, args, priority, dryRun: o.dryRun, onSent, gas });
+      const r = await sender.send(wallet, { address, abi: [...abi, ...ERRORS], functionName, args, priority, dryRun: o.dryRun, onSent, gas, estimateOnly });
       if (!r) {
         log("dry-run", functionName, JSON.stringify(args, (_, v) => (typeof v === "bigint" ? String(v) : v)).slice(0, 160));
         return null;
@@ -597,7 +604,7 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     // Items whose feeds are all fresh go as planned. The others go now only if they are due at the reused price
     // too (a market order is; a stop just crossed is not), and otherwise wait for the turn of the second.
     let waiting = 0;
-    const ready = (items, dueAt) =>
+    const goNow = (items, dueAt) =>
       items.filter((it) => {
         if ((it.p.legs ?? []).every((l) => fresh(l.f))) return true;
         const legs = legsNow(it);
@@ -617,19 +624,31 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     };
     // Liquidations first, in batches; then each fill on a position not being liquidated.
     const liqKeys = new Set(liqs.map((x) => x.v.key.toLowerCase()));
-    const liqNow = ready(liqs, (it, p) => isLiquidatable(it.v.position.isLong, it.v.liquidationPrice, p.px.mid));
-    const fillsNow = ready(fills, (it, p) => fillable(it.x, it.m, p, Math.min(...p.legs.map((l) => l.pt)), c.chainNow, liqKeys));
+    const liqNow = goNow(liqs, (it, p) => isLiquidatable(it.v.position.isLong, it.v.liquidationPrice, p.px.mid));
+    const fillsNow = goNow(fills, (it, p) => fillable(it.x, it.m, p, Math.min(...p.legs.map((l) => l.pt)), c.chainNow, liqKeys));
+    // Claimed before the first await below, so a run started by the next quote cannot send them a second time;
+    // whatever this run does not hand to fire() is released at the end.
+    const claimed = new Set([...liqNow, ...fillsNow].map((it) => it.cid));
+    for (const id of claimed) inflight.add(id);
+    const go = (job) => {
+      for (const id of job.ids) claimed.delete(id);
+      fire(job);
+    };
     const fixed = (n) => (o.urgentPresimulate ? undefined : BigInt(n));
-    for (let i = 0; i < liqNow.length; i += o.batchSize) {
-      const batch = liqNow.slice(i, i + o.batchSize);
-      const upd = await updatesOf(batch);
-      fire({ kind: "liquidation", ids: batch.map((x) => x.cid), functionName: "liquidateBatch", args: [batch.map((x) => x.v.key), upd.data], legs: upd.legs, priority: PRIORITY.liquidation, gas: fixed(o.urgentGasLiquidation + o.urgentGasPerKey * batch.length) });
-    }
-    for (const f of fillsNow) {
-      const pos = book.posBy.get(f.x.trader.toLowerCase() + f.x.priceId.toLowerCase());
-      if (pos && liqKeys.has(pos.key.toLowerCase()) && f.x.orderType !== 0 && f.x.orderType !== 4) continue;
-      const upd = await updatesOf([f]);
-      fire({ kind: "fill", ids: [f.cid], orderId: f.x.id, functionName: "executeOrder", args: [f.x.id, upd.data], legs: upd.legs, priority: PRIORITY.fill, gas: fixed(o.urgentGasFill) });
+    try {
+      for (let i = 0; i < liqNow.length; i += o.batchSize) {
+        const batch = liqNow.slice(i, i + o.batchSize);
+        const upd = await updatesOf(batch);
+        go({ kind: "liquidation", ids: batch.map((x) => x.cid), functionName: "liquidateBatch", args: [batch.map((x) => x.v.key), upd.data], legs: upd.legs, priority: PRIORITY.liquidation, gas: fixed(o.urgentGasLiquidation + o.urgentGasPerKey * batch.length) });
+      }
+      for (const f of fillsNow) {
+        const pos = book.posBy.get(f.x.trader.toLowerCase() + f.x.priceId.toLowerCase());
+        if (pos && liqKeys.has(pos.key.toLowerCase()) && f.x.orderType !== 0 && f.x.orderType !== 4) continue;
+        const upd = await updatesOf([f]);
+        go({ kind: "fill", ids: [f.cid], orderId: f.x.id, functionName: "executeOrder", args: [f.x.id, upd.data], legs: upd.legs, priority: PRIORITY.fill, gas: fixed(o.urgentGasFill) });
+      }
+    } finally {
+      for (const id of claimed) inflight.delete(id);
     }
     if (waiting > 0 && !urgentRetry) {
       stats.waitedForSecond = (stats.waitedForSecond ?? 0) + waiting;
@@ -724,8 +743,15 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
   let retryTimer = null;
   const forced = new Set();
 
-  /** Feeds to push now: past the heartbeat, on a market that moved past its threshold, or `force`d; only feeds with
-   *  a usable quote. */
+  /** A market readers are watching: open interest, a position or an order in it. */
+  const activeMarket = (m) => {
+    const id = m.id.toLowerCase();
+    return BigInt(m.market.longOi ?? 0n) > 0n || BigInt(m.market.shortOi ?? 0n) > 0n || (book.posByMarket.get(id)?.length ?? 0) > 0 || (book.ordByMarket.get(id)?.length ?? 0) > 0;
+  };
+
+  /** Feeds to push now (for readers; liquidations and fills carry their own): the feeds of active markets past the
+   *  heartbeat or on a market that moved past its threshold, any feed past the idle heartbeat, and the feeds in
+   *  `force`d; only feeds with a usable quote. */
   function dueFeeds(chainNow, markets, heartbeat = true) {
     const out = new Set();
     const live = new Map();
@@ -737,13 +763,16 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
       return live.get(f.key);
     };
     if (heartbeat) {
+      const active = new Set();
+      for (const m of book.markets) if (m.market.settlementPrice === 0n && activeMarket(m)) for (const f of feedsOf(m)) active.add(f.key);
       for (const f of FEEDS) {
         const cur = published.get(f.key);
-        if ((!cur || chainNow - cur.publishTime >= o.heartbeatSeconds) && liveMid(f)) out.add(f.key);
+        const every = active.has(f.key) ? o.heartbeatSeconds : o.idleHeartbeatSeconds;
+        if ((!cur || chainNow - cur.publishTime >= every) && liveMid(f)) out.add(f.key);
       }
     }
     for (const m of markets) {
-      if (m.market.settlementPrice !== 0n) continue;
+      if (m.market.settlementPrice !== 0n || !activeMarket(m)) continue;
       const feeds = feedsOf(m);
       if (feeds.length === 0) continue;
       const now = marketMid(m, feeds.map(liveMid));
@@ -794,6 +823,7 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     let landed = () => {};
     const r = await send(publisher, oracle, publisherOracleAbi, "updatePriceFeeds", [updates.map((u) => u.data)], null, {
       priority: PRIORITY.publish,
+      estimateOnly: true,
       onSent: () => {
         for (const u of updates) {
           noteSigned(u.f.key, pt);
@@ -948,6 +978,10 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
   async function slowWork() {
     if (Date.now() - lastRisk > 60_000) await refreshRisk();
     await topUp();
+    if (Date.now() - lastBalances >= (o.balanceEveryMs ?? 60_000)) {
+      await sampleBalances();
+      await checkGas();
+    }
     const view = book;
     if (view) {
       const chainNow = clock().chainNow;
@@ -1213,19 +1247,115 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     }
   }
 
+  // ─── gas: balances, spend, runway ───
+  const roles = [["publisher", publisher], ["keeper", keeper], ["guardian", guardian], ["funder", funder]].filter(([, w]) => w);
+  const balances = new Map(); // address -> [{ t, wei }], a sample a minute over the last hour
+  const toppedUp = []; // [{ t, wei }]
+  const startedAt = Date.now();
+  let lastBalances = 0;
+  let nextTopUpAt = 0;
+  let funderShort = false;
+  const warned = new Set();
+  const usd = (wei) => Number((Number(wei) / 1e18).toFixed(6));
+  const latestBalance = (address) => balances.get(address.toLowerCase())?.at(-1)?.wei ?? null;
+
+  async function sampleBalances() {
+    lastBalances = Date.now();
+    for (const a of new Set(roles.map(([, w]) => w.account.address.toLowerCase()))) {
+      const wei = await pub.getBalance({ address: a });
+      const list = balances.get(a) ?? balances.set(a, []).get(a);
+      const t = Date.now();
+      list.push({ t, wei });
+      while (list.length > 1 && t - list[0].t > 3_660_000) list.shift();
+    }
+  }
+
+  /** Native balance per role, gas spent over the last hour (scaled up while the keeper has run for less), and the
+   *  days of gas left at that rate; the max-fee budget one push and one liquidation need. */
+  async function gasReport() {
+    const t = Date.now();
+    const window = Math.max(60_000, Math.min(3_600_000, t - startedAt));
+    const perHour = (wei) => (wei * 3_600_000n) / BigInt(window);
+    const out = { roles: {}, total: null, pushNeedUsdc: null, liquidationNeedUsdc: null };
+    const counted = new Set();
+    let total = 0n;
+    let spend = 0n;
+    for (const [role, w] of roles) {
+      const a = w.account.address.toLowerCase();
+      const bal = latestBalance(a);
+      let own = sender.spent(a);
+      if (role === "funder") {
+        // The funder's outflow by balance (top-ups, the gas sponsor's transfers and its own gas), less the top-ups,
+        // which stay in the venue's keys.
+        const list = balances.get(a) ?? [];
+        const drop = list.length > 1 ? list[0].wei - list.at(-1).wei : 0n;
+        const inside = toppedUp.filter((x) => t - x.t <= 3_600_000).reduce((s, x) => s + x.wei, 0n);
+        if (drop - inside > own) own = drop - inside;
+      }
+      const rate = perHour(own);
+      out.roles[role] = { address: w.account.address, balanceUsdc: bal === null ? null : usd(bal), spend1hUsdc: usd(rate), runwayDays: bal !== null && rate > 0n ? Number(((Number(bal) / Number(rate)) / 24).toFixed(2)) : null };
+      if (counted.has(a)) continue;
+      counted.add(a);
+      if (bal !== null) total += bal;
+      spend += rate;
+    }
+    out.total = { balanceUsdc: usd(total), spend1hUsdc: usd(spend), runwayDays: spend > 0n ? Number(((Number(total) / Number(spend)) / 24).toFixed(2)) : null };
+    const push = (await fees(PRIORITY.publish)).maxFeePerGas;
+    const urgent = (await fees(PRIORITY.liquidation)).maxFeePerGas;
+    out.pushNeedUsdc = usd(withHeadroom(23_900n + 20_900n * BigInt(FEEDS.length)) * push);
+    out.liquidationNeedUsdc = usd(BigInt(o.urgentGasLiquidation + o.urgentGasPerKey) * urgent);
+    return out;
+  }
+  let lastGas = null;
+
+  /** One clear warning line when a condition starts (gas for under 2 days, a key that cannot pay for its next
+   *  transaction), and again only after it has cleared. */
+  async function checkGas() {
+    const r = await gasReport();
+    lastGas = r;
+    const conditions = [];
+    // Only once there is an hour's worth of spend to go by, or 10 minutes of it.
+    if (Date.now() - startedAt >= (o.runwayAfterMs ?? 600_000) && r.total.runwayDays !== null && r.total.runwayDays < (o.runwayWarnDays ?? 2)) conditions.push(["runway", `gas runway ${r.total.runwayDays} days: ${r.total.balanceUsdc} USDC across the venue's keys at ${r.total.spend1hUsdc} USDC an hour`]);
+    if (r.roles.publisher?.balanceUsdc !== null && r.roles.publisher?.balanceUsdc < r.pushNeedUsdc) conditions.push(["publisher", `publisher ${r.roles.publisher.address} holds ${r.roles.publisher.balanceUsdc} USDC, under the ${r.pushNeedUsdc} USDC one push needs`]);
+    if (r.roles.keeper?.balanceUsdc !== null && r.roles.keeper?.balanceUsdc < r.liquidationNeedUsdc) conditions.push(["keeper", `keeper ${r.roles.keeper.address} holds ${r.roles.keeper.balanceUsdc} USDC, under the ${r.liquidationNeedUsdc} USDC one liquidation needs`]);
+    const now = new Set(conditions.map(([k]) => k));
+    for (const [k, msg] of conditions) {
+      if (warned.has(k)) continue;
+      warned.add(k);
+      warn(`WARNING ${msg}`);
+    }
+    for (const k of [...warned]) if (!now.has(k)) warned.delete(k);
+  }
+
   async function topUp() {
-    if (!funder || Date.now() - lastTopUp < 300_000) return;
-    lastTopUp = Date.now();
+    if (!funder || Date.now() < nextTopUpAt) return;
+    nextTopUpAt = Date.now() + 300_000;
     const min = parseEther(String(o.minGas ?? 1));
     const amount = parseEther(String(o.topUp ?? 3));
-    for (const w of [publisher, keeper].filter(Boolean)) {
-      if (w.account.address.toLowerCase() === funder.account.address.toLowerCase()) continue;
-      const bal = await pub.getBalance({ address: w.account.address });
+    const self = funder.account.address.toLowerCase();
+    for (const a of new Set([publisher, keeper, guardian].filter(Boolean).map((w) => w.account.address.toLowerCase()))) {
+      if (a === self) continue;
+      const bal = await pub.getBalance({ address: a });
       if (bal >= min) continue;
+      const own = await pub.getBalance({ address: self });
+      if (own < amount + parseEther("0.01")) {
+        // The funder itself is short: counted and said once, then a look every 30 minutes instead of every 5.
+        if (!funderShort) {
+          funderShort = true;
+          count(stats.errors, "topUp");
+          stats.lastError = `topUp: the funder ${funder.account.address} holds ${usd(own)} USDC, less than a top-up of ${o.topUp ?? 3}`;
+          warn(`WARNING ${stats.lastError}`);
+        }
+        nextTopUpAt = Date.now() + 1_800_000;
+        return;
+      }
+      funderShort = false;
       try {
-        await sender.transfer(funder, w.account.address, amount);
+        await sender.transfer(funder, a, amount);
         stats.topUps += 1;
-        log("gas", `topped up ${w.account.address} with ${o.topUp ?? 3} USDC`);
+        toppedUp.push({ t: Date.now(), wei: amount });
+        while (toppedUp.length && Date.now() - toppedUp[0].t > 3_600_000) toppedUp.shift();
+        log("gas", `topped up ${a} with ${o.topUp ?? 3} USDC`);
       } catch (e) {
         count(stats.errors, "topUp");
         stats.lastError = `topUp: ${short(e)}`;
@@ -1346,6 +1476,8 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
         : null,
       streams: prices?.status?.() ?? null,
       lanes: sender.status(),
+      // Native balance per role key, gas spent over the last hour and days of runway (refreshed every minute).
+      gas: lastGas,
       gasUsed: Object.fromEntries(Object.entries(gasUsed).map(([k, v]) => [k, { n: v.n, avg: Math.round(v.sum / v.n), max: Math.round(v.max) }])),
       book: book ? { positions: book.positions.length, orders: book.orders.length, ageMs: t - book.at } : null,
     };

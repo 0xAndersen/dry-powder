@@ -17,20 +17,22 @@ const trader = "0x00000000000000000000000000000000000000aa";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pct = (xs, p) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.ceil(p * xs.length) - 1)];
 
-async function setup({ markets, positions = [], orders = [], prices, opts = {} }) {
+async function setup({ markets, positions = [], orders = [], prices, opts = {}, funder = null, warn = () => {}, balances = {} }) {
   const ws = await krakenWs();
   const chain = fakeChain({ markets, positions, orders, prices });
+  for (const [a, wei] of Object.entries(balances)) chain.st.balances.set(a.toLowerCase(), wei);
   const venue = makeKraken({ restUrl: "http://127.0.0.1:9", wsUrl: ws.url });
   const op = makeOperator({
     pub: chain.pub,
     publisher: wallet,
     keeper: wallet,
-    funder: null,
+    funder,
     chainId: 31337,
     addresses: ADDR,
     kraken: makeMedianSource([venue]),
     opts: { minFeeGwei: 2, receiptPollMs: 5, urgentPollMs: 2, bookRefreshMs: 600_000, slowTickMs: 3_600_000, settleEpochs: false, heartbeatSeconds: 60, moveBps: 5, turboMoveBps: 1, ...opts },
     log: () => {},
+    warn,
   });
   await op.start();
   await waitFor(() => ws.subscribed(), 3_000, "subscription");
@@ -60,6 +62,7 @@ test("a price through a liquidation price liquidates at once, the price in the s
     assert.deepEqual(rec.args[0], [pos.key]);
     assert.deepEqual(rec.updates.map((u) => [u.key, u.price]), [["BTC", 99_900]], "the crossing price rides along");
     assert.equal(rec.gas, 800_000n, "broadcast at once at the fixed limit, no simulation round trip");
+    assert.equal(rec.maxPriorityFeePerGas, 10n ** 9n, "liquidations keep the full tip");
     assert.ok(rec.at - t0 < 250, `reacted in ${rec.at - t0} ms`);
     await waitFor(() => op.health().latency.liquidation.n === 1, 2_000, "latency sample");
     const h = op.health();
@@ -161,6 +164,21 @@ test("within the second a feed already used: a market order fills at once on the
   }
 });
 
+test("quotes in quick succession never send the same order twice", async () => {
+  const btc = marketView({ symbol: "BTC-USD", key: "BTC", price: 100_000 });
+  const orders = Array.from({ length: 8 }, (_, i) => orderOf({ id: 20 + i, market: btc, trader: `0x${(0xd0 + i).toString(16).padStart(40, "0")}`, orderType: 0, trigger: 100_500 }));
+  const { ws, st, close } = await setup({ markets: [btc], orders, prices: { BTC: { price: 100_000, publishTime: Math.floor(Date.now() / 1000) - 5 } } });
+  try {
+    for (let i = 0; i < 5; i += 1) ws.push("BTC", 100_000 + i, 100_002 + i);
+    await waitFor(() => st.sent.filter((s) => s.functionName === "executeOrder").length >= 8, 3_000, "eight fills");
+    await sleep(300);
+    const ids = st.sent.filter((s) => s.functionName === "executeOrder").map((s) => Number(s.args[0]));
+    assert.deepEqual(ids.sort((a, b) => a - b), [20, 21, 22, 23, 24, 25, 26, 27], "each order once");
+  } finally {
+    await close();
+  }
+});
+
 test("a take-profit fills the moment the price reaches it, and not before", async () => {
   const btc = marketView({ symbol: "BTC-USD", key: "BTC", price: 100_000 });
   const pos = positionView({ market: btc, trader, entry: 100_000, margin: 1_000, size: 10_000, lp: 91_000 });
@@ -201,10 +219,13 @@ test("the fast loop catches what no quote announces: an order placed already thr
   }
 });
 
+// A position far from its liquidation price: what makes a market one that readers watch.
+const holding = (market, entry, who = "0x00000000000000000000000000000000000000ee") => positionView({ market, trader: who, entry, margin: 1_000, size: 2_000, lp: entry / 2 });
+
 test("publish thresholds are per market: 1 bp moves a Turbo feed, a Standard one waits for 5 bp", async () => {
   const turbo = marketView({ symbol: "BTC-USD-TURBO", key: "BTC", turbo: true, price: 100_000 });
   const eth = marketView({ symbol: "ETH-USD", key: "ETH", price: 4_000 });
-  const { ws, st, close } = await setup({ markets: [turbo, eth], prices: { BTC: { price: 100_000 }, ETH: { price: 4_000 } } });
+  const { ws, st, close } = await setup({ markets: [turbo, eth], positions: [holding(turbo, 100_000), holding(eth, 4_000)], prices: { BTC: { price: 100_000 }, ETH: { price: 4_000 } } });
   const pushes = () => st.sent.filter((s) => s.functionName === "updatePriceFeeds").map((s) => s.updates.map((u) => u.key).join("+"));
   try {
     ws.push("BTC", 100_000.5, 100_000.5); // 0.05 bp
@@ -224,9 +245,140 @@ test("publish thresholds are per market: 1 bp moves a Turbo feed, a Standard one
   }
 });
 
+test("an idle venue (no positions, no orders) pushes each feed at most once per IDLE_HEARTBEAT_SECONDS, whatever the price does", async () => {
+  const btc = marketView({ symbol: "BTC-USD", key: "BTC", price: 100_000 });
+  const eth = marketView({ symbol: "ETH-USD", key: "ETH", price: 4_000 });
+  const old = Math.floor(Date.now() / 1000) - 30;
+  const { ws, st, op, close } = await setup({ markets: [btc, eth], prices: { BTC: { price: 100_000, publishTime: old }, ETH: { price: 4_000, publishTime: old } }, opts: { heartbeatSeconds: 1, idleHeartbeatSeconds: 2, moveBps: 10, turboMoveBps: undefined } });
+  try {
+    const started = Date.now();
+    for (let i = 0; Date.now() - started < 5_500; i += 1) {
+      // 50 bp swings every 250 ms, far past any move threshold, and the fast loop running.
+      const k = i % 2 ? 1.005 : 0.995;
+      ws.push("BTC", 100_000 * k, 100_000 * k);
+      ws.push("ETH", 4_000 * k, 4_000 * k);
+      await op.tick();
+      await sleep(250);
+    }
+    const pushes = st.sent.filter((s) => s.functionName === "updatePriceFeeds");
+    for (const key of ["BTC", "ETH"]) {
+      const times = pushes.flatMap((p) => p.updates.filter((u) => u.key === key).map((u) => u.publishTime));
+      assert.ok(times.length >= 2 && times.length <= 3, `${key} pushed ${times.length} times in 5.5 s (${times.join(", ")})`);
+      for (let j = 1; j < times.length; j += 1) assert.ok(times[j] - times[j - 1] >= 2, `${key} pushed again too soon (${times.join(", ")})`);
+    }
+    assert.ok(pushes.every((p) => p.maxPriorityFeePerGas === 0n), "reader pushes offer no tip");
+  } finally {
+    await close();
+  }
+});
+
+test("a market with an open position is pushed on the heartbeat and on a MOVE_BPS move", async () => {
+  const btc = marketView({ symbol: "BTC-USD", key: "BTC", price: 100_000 });
+  const now = Math.floor(Date.now() / 1000);
+  const { ws, st, op, close } = await setup({ markets: [btc], positions: [holding(btc, 100_000)], prices: { BTC: { price: 100_000, publishTime: now } }, opts: { heartbeatSeconds: 3, idleHeartbeatSeconds: 1_800, moveBps: 10, turboMoveBps: undefined } });
+  const pushes = () => st.sent.filter((s) => s.functionName === "updatePriceFeeds");
+  try {
+    ws.push("BTC", 100_020, 100_020); // 2 bp: under the threshold
+    await op.tick();
+    await sleep(300);
+    assert.equal(pushes().length, 0, "neither a move nor the heartbeat yet");
+    await waitFor(async () => (await op.tick(), pushes().length === 1), 6_000, "the heartbeat push");
+    assert.ok(pushes()[0].updates[0].publishTime - now >= 3, "60 s in production, 3 s here");
+    // 11 bp from the price just pushed: pushed at once (or at the turn of the second the last push used).
+    const sent = nextSend(st, "updatePriceFeeds");
+    ws.push("BTC", 100_130, 100_130);
+    assert.equal((await sent).updates[0].price, 100_130);
+  } finally {
+    await close();
+  }
+});
+
+test("status: native balance per key, the hour's gas spend, the runway, and one warning line per condition", async () => {
+  const eth = marketView({ symbol: "ETH-USD", key: "ETH", price: 4_000 });
+  const warnings = [];
+  const { ws, st, op, close } = await setup({
+    markets: [eth],
+    positions: [holding(eth, 4_000)],
+    prices: { ETH: { price: 4_000, publishTime: Math.floor(Date.now() / 1000) - 61 } },
+    opts: { slowTickMs: 100, balanceEveryMs: 100, runwayAfterMs: 0 },
+    warn: (m) => warnings.push(m),
+    balances: { [account.address]: 10n ** 14n }, // 0.0001 USDC
+  });
+  try {
+    ws.push("ETH", 4_000, 4_000);
+    await sleep(50);
+    await op.tick(); // the heartbeat push
+    await waitFor(() => st.sent.some((s) => s.functionName === "updatePriceFeeds"), 2_000, "push");
+    await waitFor(async () => (await op.tick(), await sleep(120), op.health().gas?.roles.publisher.spend1hUsdc > 0), 3_000, "spend measured");
+    const g = op.health().gas;
+    assert.equal(g.roles.publisher.balanceUsdc, 0.0001);
+    assert.equal(g.roles.keeper.address, account.address);
+    assert.ok(g.total.spend1hUsdc > 0 && g.total.runwayDays < 2, JSON.stringify(g.total));
+    assert.ok(g.pushNeedUsdc > 0.0001, "the max-fee budget of one push");
+    for (let i = 0; i < 5; i += 1) {
+      await op.tick();
+      await sleep(120);
+    }
+    assert.equal(warnings.filter((w) => /under the .* one push needs/.test(w)).length, 1, warnings.join(" | "));
+    assert.equal(warnings.filter((w) => /gas runway/.test(w)).length, 1);
+    assert.equal(warnings.filter((w) => /one liquidation needs/.test(w)).length, 1);
+  } finally {
+    await close();
+  }
+});
+
+test("top-ups: a funder short of a top-up is counted and said once, then left alone for 30 minutes", async () => {
+  // Anvil's development account #1 as the funder (local chains only).
+  const funderAccount = privateKeyToAccount("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d");
+  const eth = marketView({ symbol: "ETH-USD", key: "ETH", price: 4_000 });
+  const warnings = [];
+  const { st, op, close } = await setup({
+    markets: [eth],
+    prices: { ETH: { price: 4_000 } },
+    funder: { account: funderAccount },
+    opts: { slowTickMs: 50, balanceEveryMs: 3_600_000, minGas: 1, topUp: 3 },
+    warn: (m) => warnings.push(m),
+    balances: { [account.address]: 5n * 10n ** 17n, [funderAccount.address]: 2n * 10n ** 18n }, // 0.5 and 2 USDC
+  });
+  const transfers = () => st.sent.filter((s) => s.functionName === "transfer");
+  try {
+    for (let i = 0; i < 6; i += 1) {
+      await op.tick();
+      await sleep(80);
+    }
+    assert.equal(transfers().length, 0);
+    assert.equal(op.stats.errors.topUp, 1, "counted once");
+    assert.equal(warnings.filter((w) => /less than a top-up/.test(w)).length, 1);
+    st.balances.set(funderAccount.address.toLowerCase(), 10n ** 21n);
+    for (let i = 0; i < 4; i += 1) {
+      await op.tick();
+      await sleep(80);
+    }
+    assert.equal(transfers().length, 0, "the next look is 30 minutes away");
+  } finally {
+    await close();
+  }
+});
+
+test("top-ups: a funded funder tops a key under MIN_GAS_USDC up through its own lane", async () => {
+  const funderAccount = privateKeyToAccount("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d");
+  const eth = marketView({ symbol: "ETH-USD", key: "ETH", price: 4_000 });
+  const { st, op, close } = await setup({ markets: [eth], prices: { ETH: { price: 4_000 } }, funder: { account: funderAccount }, opts: { slowTickMs: 50, minGas: 1, topUp: 3 }, balances: { [account.address]: 5n * 10n ** 17n } });
+  try {
+    await waitFor(async () => (await op.tick(), await sleep(60), st.sent.some((s) => s.functionName === "transfer")), 3_000, "a top-up");
+    const t = st.sent.find((s) => s.functionName === "transfer");
+    assert.equal(t.to.toLowerCase(), account.address.toLowerCase());
+    assert.equal(t.value, 3n * 10n ** 18n);
+    assert.equal(t.from, funderAccount.address.toLowerCase());
+    await waitFor(() => op.stats.topUps === 1, 2_000, "counted");
+  } finally {
+    await close();
+  }
+});
+
 test("a per-market override wins over the Turbo default", async () => {
   const turbo = marketView({ symbol: "BTC-USD-TURBO", key: "BTC", turbo: true, price: 100_000 });
-  const { ws, st, close } = await setup({ markets: [turbo], prices: { BTC: { price: 100_000 } }, opts: { marketMoveBps: { "BTC-USD-TURBO": 3 } } });
+  const { ws, st, close } = await setup({ markets: [turbo], positions: [holding(turbo, 100_000)], prices: { BTC: { price: 100_000 } }, opts: { marketMoveBps: { "BTC-USD-TURBO": 3 } } });
   try {
     ws.push("BTC", 100_020, 100_020); // +2 bp: under the override
     await sleep(250);
@@ -240,7 +392,7 @@ test("a per-market override wins over the Turbo default", async () => {
 
 test("heartbeat: a feed older than HEARTBEAT_SECONDS is pushed on the next pass of the fast loop", async () => {
   const eth = marketView({ symbol: "ETH-USD", key: "ETH", price: 4_000 });
-  const { ws, st, op, close } = await setup({ markets: [eth], prices: { ETH: { price: 4_000, publishTime: Math.floor(Date.now() / 1000) - 61 } } });
+  const { ws, st, op, close } = await setup({ markets: [eth], positions: [holding(eth, 4_000)], prices: { ETH: { price: 4_000, publishTime: Math.floor(Date.now() / 1000) - 61 } } });
   try {
     ws.push("ETH", 4_000, 4_000);
     await sleep(50);
@@ -271,10 +423,10 @@ test("one lane: a liquidation and a fill due together go out on consecutive nonc
     assert.deepEqual(st.sent.map((s) => s.nonce), [0, 1]);
     assert.deepEqual(st.sent.map((s) => s.functionName), ["liquidateBatch", "executeOrder"]);
     assert.ok(st.sent.every((s) => s.updates[0]?.price === 99_900), "both carry the price: no separate push");
-    // The next move past the Turbo threshold is pushed as usual.
+    // The next move past the threshold of a market still open (the short on BTC-USD: 5 bp) is pushed as usual.
     const push = nextSend(st, "updatePriceFeeds");
-    ws.push("BTC", 99_880, 99_880);
-    assert.equal((await push).updates[0].price, 99_880);
+    ws.push("BTC", 99_840, 99_840);
+    assert.equal((await push).updates[0].price, 99_840);
     assert.equal(st.sent.at(-1).nonce, 2);
   } finally {
     await close();
@@ -330,17 +482,19 @@ test("guard: a 12 bp jump in one second caps new opens on the 5000x Turbo market
 
 test("sender: concurrent sends take consecutive nonces; a nonce taken elsewhere is re-read and retried", async () => {
   const { pub, st } = fakeChain();
-  st.nonce = 5;
+  const me = account.address.toLowerCase();
+  st.nonces.set(me, 5);
   const sender = makeSender({ pub, chainId: 31337, fees: async () => ({ maxFeePerGas: 10n ** 10n, maxPriorityFeePerGas: 10n ** 9n }), receiptPollMs: 5 });
   const call = (id) => sender.send(wallet, { address: ADDR.engine, abi: (await_abi), functionName: "executeOrder", args: [BigInt(id), []], gas: 100_000n });
   const results = await Promise.all([1, 2, 3, 4].map(call));
   assert.deepEqual(st.sent.map((s) => s.nonce), [5, 6, 7, 8]);
   assert.ok(results.every((r) => r.receipt.status === "success"));
   // Another process sends with this key: the chain's next nonce moves on without the sender knowing.
-  st.nonce += 2;
+  st.nonces.set(me, st.nonces.get(me) + 2);
   const r = await call(9);
   assert.equal(r.receipt.status, "success");
   assert.equal(st.sent.at(-1).nonce, 11);
   assert.equal(Object.values(sender.status())[0].resyncs, 1);
+  assert.equal(sender.spent(me), 5n * 90_000n * 21_000_000_000n, "the gas the five receipts say was paid");
 });
 const { perpEngineAbi: await_abi } = await import("../src/abi.mjs");
