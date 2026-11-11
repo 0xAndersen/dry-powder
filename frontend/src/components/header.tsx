@@ -9,6 +9,7 @@ import { useApp } from "@/components/providers";
 import { HelpButton } from "@/components/help-sheet";
 import { StatusSheet } from "@/components/status-sheet";
 import { SettingsButton } from "@/components/settings-sheet";
+import { NetworkToggle } from "@/components/network/network-toggle";
 import { ModeSwitch } from "@/components/simple/mode-switch";
 import { WalletButton } from "@/components/wallet-button";
 import { useKeeperStatus } from "@/hooks/use-keeper-status";
@@ -228,6 +229,7 @@ export function Header() {
             </span>
           ) : null}
           <NetworkStatus />
+          <NetworkToggle />
           <ModeSwitch current="advanced" className="hidden sm:inline-grid" />
           <WatchControl />
           <HelpButton className="hidden sm:inline-flex" />

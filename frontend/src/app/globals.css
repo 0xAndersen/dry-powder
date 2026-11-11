@@ -1554,3 +1554,83 @@
     font-size: 1.1875rem;
   }
 }
+
+/* ─────────────────────────────── Practice and Live ───────────────────────────────
+   Practice dollars wear one calm mark wherever money shows: a dashed violet pill with a hollow coin. Violet because
+   every other hue already means something here (blue acts, green and red are up, down, profit and loss, amber and
+   orange are risk). Live wears no mark: it is the real thing. */
+:root {
+  --color-practice: #b6a3ff;
+}
+
+:root[data-ui="simple"] {
+  --color-practice: #6a4fd6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-ui="simple"]:not([data-theme="light"]) {
+    --color-practice: #b6a3ff;
+  }
+}
+
+:root[data-ui="simple"][data-theme="dark"] {
+  --color-practice: #b6a3ff;
+}
+
+@layer components {
+  .practice-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    height: 1.25rem;
+    padding: 0 0.5rem;
+    border: 1px dashed color-mix(in srgb, var(--color-practice) 65%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-practice) 9%, transparent);
+    color: var(--color-practice);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+
+  .practice-mark::before {
+    content: "";
+    width: 0.45rem;
+    height: 0.45rem;
+    border: 1.5px solid currentColor;
+    border-radius: 999px;
+    flex: none;
+  }
+
+  .practice-mark[data-compact] {
+    width: 1.25rem;
+    padding: 0;
+    justify-content: center;
+  }
+
+  /* The Practice | Live toggle: the mode switch's shape; Practice selected wears the practice colour. */
+  .net-switch > button[data-net="practice"][aria-pressed="true"] {
+    background: color-mix(in srgb, var(--color-practice) 16%, transparent);
+    color: var(--color-practice);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-practice) 60%, transparent);
+  }
+
+  .net-switch > button[data-locked] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    color: var(--color-faint);
+  }
+
+  /* One line in the trade sheet when the next step needs gas. */
+  .gas-line {
+    padding: 0.55rem 0.75rem;
+    border: 1px solid color-mix(in srgb, var(--color-warn) 45%, var(--color-line));
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--color-warn) 7%, transparent);
+    font-size: 0.8125rem;
+    color: var(--color-text);
+  }
+}

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Address } from "viem";
 import { AppLink } from "@/components/app-link";
+import { PracticeMark } from "@/components/network/practice-mark";
 import { Challenges } from "@/components/portfolio/challenges";
 import { ReferralCard } from "@/components/referral/referral";
 import { PnlCalendar } from "@/components/portfolio/pnl-calendar";
@@ -433,7 +434,9 @@ function Heading({ children }: { children?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-3 px-1 pt-2">
       <div>
-        <h1 className="wide text-xl font-semibold leading-tight sm:text-2xl">Portfolio</h1>
+        <h1 className="flex flex-wrap items-center gap-2 wide text-xl font-semibold leading-tight sm:text-2xl">
+          Portfolio <PracticeMark />
+        </h1>
         <p className="mt-1 text-[0.8125rem] text-muted">Performance, open risk and a journal of every closed trade.</p>
       </div>
       {children}

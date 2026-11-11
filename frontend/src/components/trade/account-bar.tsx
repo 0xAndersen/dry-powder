@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { InstantTradingChip } from "@/components/instant-trading";
+import { PracticeMark } from "@/components/network/practice-mark";
 import { RiskSheet } from "@/components/trade/risk-sheet";
 import { useApp } from "@/components/providers";
 import { TxStatus } from "@/components/tx-status";
@@ -67,6 +68,7 @@ export function AccountBar({ view, account, loading }: { view: AccountView; acco
           {view.watching ? <span className="watch-badge">Watching</span> : null}
           {view.instant ? <span className="tag" data-tone="accent" title="Orders go out from your trading account, signed by this browser's key">Trading account</span> : null}
           <span className="num text-[0.8125rem] text-muted">{shortAddress(view.address)}</span>
+          <PracticeMark />
         </div>
         <dl className="order-3 grid w-full grid-cols-3 gap-x-5 gap-y-2 sm:grid-cols-6 lg:order-none lg:w-auto lg:flex-1">
           <Cell label={`${sym} balance`}>{account ? fmtUsdc(account.balance) : dash}</Cell>
