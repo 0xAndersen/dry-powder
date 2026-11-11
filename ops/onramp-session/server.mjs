@@ -12,16 +12,29 @@ import { createHandler } from "./handler.mjs";
 
 const MAX_BODY_BYTES = 4_096;
 
-/** The buyer's IP: the first X-Forwarded-For hop behind a trusted proxy, else the socket's peer. */
-export function clientIpOf(req, trustProxy) {
-  const forwarded = trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0]?.trim() : "";
-  const ip = forwarded || req.socket.remoteAddress || "";
+/**
+ * The buyer's IP. Behind `trustedHops` proxies (TRUST_PROXY), each of which appends the address it saw to
+ * X-Forwarded-For, the buyer is that many entries from the right; everything to the left came from the buyer and
+ * can say anything, so reading the leftmost entry would let anyone pick a fresh rate-limit bucket per request.
+ * With no trusted proxy, the socket's peer.
+ */
+export function clientIpOf(req, trustedHops = 0) {
+  let ip = "";
+  if (trustedHops > 0) {
+    const hops = String(req.headers["x-forwarded-for"] ?? "")
+      .split(",")
+      .map((h) => h.trim())
+      .filter(Boolean);
+    if (hops.length >= trustedHops) ip = hops[hops.length - trustedHops];
+  }
+  if (!ip) ip = req.socket?.remoteAddress || "";
   return ip.startsWith("::ffff:") ? ip.slice(7) : ip;
 }
 
 export function startServer({ env = process.env, port = Number(env.PORT ?? 8789), host = env.HOST ?? "127.0.0.1", deps = {} } = {}) {
   const handle = createHandler(env, deps);
-  const trustProxy = env.TRUST_PROXY === "1";
+  // TRUST_PROXY: how many proxies in front append to X-Forwarded-For (0: none; 1: one reverse proxy or tunnel).
+  const trustProxy = Math.max(0, Math.floor(Number(env.TRUST_PROXY ?? 0)) || 0);
   const server = http.createServer(async (req, res) => {
     try {
       const chunks = [];

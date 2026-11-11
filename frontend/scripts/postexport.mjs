@@ -69,7 +69,7 @@ writeFileSync(
 <script>
 // Unknown paths can be any depth below the app, so find the app root from a known page name when there is one.
 (function () {
-  var m = location.pathname.match(/^(.*?\\/)(trade|markets|portfolio|activity|leaderboard|trader|house|agents|simple|charts|solvency|embed)(\\.html)?$/);
+  var m = location.pathname.match(/^(.*?\\/)(trade|markets|portfolio|activity|leaderboard|trader|house|agents|simple|charts|solvency|embed|review)(\\.html)?$/);
   if (m) { location.replace(m[1] + m[2] + "/" + location.search); return; }
 })();
 </script>

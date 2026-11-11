@@ -10,6 +10,8 @@ import { SettingsSheet } from "@/components/settings-sheet";
 import { ModeChooser } from "@/components/simple/mode-chooser";
 import { ModeSwitch } from "@/components/simple/mode-switch";
 import { ReferralPrompt } from "@/components/referral/referral";
+import { MoneyPanelRetention } from "@/components/retention/money-panel";
+import { TodayCard } from "@/components/retention/today-card";
 import { PositionCard } from "@/components/simple/position-card";
 import { TradeSheet } from "@/components/simple/trade-sheet";
 import { ShareSheet } from "@/components/social/share-sheet";
@@ -222,6 +224,8 @@ export function SimpleScreen() {
           </section>
         ) : null}
 
+        {view.canTrade ? <TodayCard feed={feed} /> : null}
+
         <section aria-labelledby="simple-markets">
           <h2 id="simple-markets" className="sr-only">
             Markets
@@ -341,6 +345,7 @@ export function SimpleScreen() {
                 History and results
               </AppLink>
             </div>
+            <MoneyPanelRetention />
             {tx.state.phase !== "idle" ? <TxStatus state={tx.state} onDismiss={tx.reset} /> : null}
           </div>
         </Sheet>

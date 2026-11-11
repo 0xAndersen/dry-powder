@@ -52,6 +52,12 @@ The mock Kraken server has two extra endpoints for tests. `GET /control/freeze?f
 from being published on-chain while the tape keeps moving, which is how the "awaiting price" state is produced.
 `GET /control/move?feed=SOL&pct=-0.4` shifts a feed's price at once, to push it through a stop-loss or an alert.
 
+It also speaks Kraken's WS v2 ticker channel at `ws://127.0.0.1:8647/v2`: the top of book on every price step and
+right after a `/control/move`, a heartbeat every second, nothing for a frozen feed (REST and the stream freeze at
+the same values). `e2e/with-keeper.sh` runs the production keeper on REST; `KEEPER_WS=1 e2e/with-keeper.sh` runs it
+on this stream, as it runs on the exchanges' streams in production. Either way the script ends with the keeper's
+own measure of its speed (crossing-to-execution p50/p95 for liquidations and fills).
+
 ## Record a demo video
 
 ```sh
