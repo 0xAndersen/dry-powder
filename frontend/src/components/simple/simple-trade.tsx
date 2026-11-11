@@ -35,6 +35,16 @@ export type SimpleTradeStart = { dir?: "up" | "down" | null; amount?: number | n
 
 const isPreset = (amount: number) => (AMOUNT_STEPS as readonly number[]).includes(amount);
 
+/** The wallet said no (EIP-1193 code 4001), anywhere in the error's cause chain. */
+function rejectedInWallet(error: unknown): boolean {
+  let current = error as { code?: unknown; name?: unknown; cause?: unknown } | null | undefined;
+  for (let depth = 0; current && typeof current === "object" && depth < 10; depth += 1) {
+    if (current.code === 4001 || current.name === "UserRejectedRequestError") return true;
+    current = current.cause as typeof current;
+  }
+  return false;
+}
+
 /**
  * One market, one decision: up or down, how much, how much leverage. Everything the trade can do is worked out here
  * before the button: what you put in, what each 1% is worth, the most you can win, how far the price can go against
@@ -174,7 +184,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
             await submitSetReferrer(ctx, referrer, "Link your referrer");
           } catch (error) {
             unlinked = true;
-            if ((error as { code?: unknown; name?: string })?.code === 4001 || (error as { name?: string })?.name === "UserRejectedRequestError") {
+            if (rejectedInWallet(error)) {
               const stored = referralStore.get();
               if (stored) referralStore.set({ ...stored, dismissed: true });
             }
@@ -254,11 +264,11 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
         </p>
         <div className={`grid gap-2 ${compact ? "grid-cols-3 min-[380px]:grid-cols-6" : "grid-cols-3 sm:grid-cols-6"}`} role="group" aria-labelledby={`${ids}-amount`}>
           {AMOUNT_STEPS.map((a) => (
-            <button key={a} type="button" className="s-choice s-num" aria-pressed={amountPick === a} onClick={() => setAmountPick(a)}>
+            <button key={a} type="button" className={`s-choice s-num ${compact ? "h-10" : ""}`} aria-pressed={amountPick === a} onClick={() => setAmountPick(a)}>
               {a}
             </button>
           ))}
-          <button type="button" className="s-choice" aria-pressed={amountPick === "other"} onClick={() => setAmountPick("other")}>
+          <button type="button" className={`s-choice ${compact ? "h-10" : ""}`} aria-pressed={amountPick === "other"} onClick={() => setAmountPick("other")}>
             Other
           </button>
         </div>
@@ -287,12 +297,13 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
         </div>
         <div className="grid grid-cols-5 gap-2" role="group" aria-labelledby={`${ids}-lev`}>
           {steps.map((x) => (
-            <button key={x} type="button" className="s-choice s-num" aria-pressed={lev === x} onClick={() => setLev(x)} data-testid={`simple-lev-${x}`}>
+            <button key={x} type="button" className={`s-choice s-num ${compact ? "h-10" : ""}`} aria-pressed={lev === x} onClick={() => setLev(x)} data-testid={`simple-lev-${x}`}>
               {x}x
             </button>
           ))}
         </div>
-        <p className="mt-2 text-xs text-muted">{levNote}</p>
+        {/* The widget leaves the sentence out: "Each 1% up is worth" below says the same in numbers. */}
+        {compact ? null : <p className="mt-2 text-xs text-muted">{levNote}</p>}
       </div>
 
       <div className="rounded-[14px] border border-line bg-raised p-3.5">

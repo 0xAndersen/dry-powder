@@ -9,6 +9,8 @@ fees every trader it brings pays, for good.
 <script src="https://0xandersen.github.io/dry-powder/widget.js" async></script>
 ```
 
+The app writes this code for you, your address filled in: **Portfolio → Refer traders → Copy widget code**.
+
 The script turns every element with `data-dry-powder` into an iframe of the app's `embed/` page and keeps the frame
 as tall as the card. It is plain JavaScript (about 4 KB, no dependencies, no build step) and works with any number of
 widgets on a page. A working page: [`examples/widget.html`](../examples/widget.html).
@@ -113,14 +115,18 @@ The widget is a separate origin inside your page. The browser keeps the two apar
 The page **can**:
 
 - choose the market, the starting side and amount, the theme, and the referrer;
-- see that the frame loaded, and the card's height (the only message the widget sends);
-- size, move or remove the frame.
+- see that the frame loaded, and the card's height (the only message the widget sends). The height follows what the
+  card shows, so a page can tell a few states apart: signed in or not, whether the visitor holds a trade in this
+  market (its card shows above the form), whether a sign-in sheet is open;
+- size, move, cover or remove the frame.
 
 The page **cannot**:
 
-- read anything inside the card: the visitor's address, balance, positions, what they type or choose;
-- trade, sign, approve or connect a wallet for the visitor. Every transaction is confirmed by the visitor in their
-  wallet (or in the passkey wallet's own approval step inside the card), after the card has shown what it can cost;
+- read anything inside the card: the visitor's address, balance, amounts, what they type or choose;
+- trade, sign, approve or connect a wallet by itself. Every trade is confirmed by the visitor, after the card has shown
+  what it can cost: in a browser wallet's own window, which no page can draw over, or, with the passkey wallet or
+  instant trading, inside the card. A page can draw over a frame and try to steer clicks into it, so treat instant
+  trading in a widget as you would anywhere: its key's caps (leverage and margin per order) are the limit;
 - point the card at other contracts. The app accepts deployment overrides in its address (`?engine=`, `?rpc=` and
   the others); the widget ignores them, so the card always trades the deployment its own origin is configured for;
 - send the card instructions. It acts on nothing a page posts to it.

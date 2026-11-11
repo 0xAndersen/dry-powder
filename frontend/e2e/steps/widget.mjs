@@ -1,8 +1,9 @@
 // The trade widget end to end. The embed page on its own: BTC-USD's price, a small trade from the test wallet that
-// links the builder's referral on the way, the fill and the referral on-chain, then a cash-out from the widget. Then
-// widget.js on another site's page (a routed localhost page, so a different site from the app): it frames the embed
-// route on its own origin and path, sizes the frame from the card's height as it changes, ignores a forged height
-// message, offers the passkey wallet and the full app when no browser wallet reaches the frame, and mounts by hand.
+// links the builder's referral on the way, the fill and the referral on-chain, then a cash-out from the widget. Then a
+// builder copies their widget code from Portfolio and it goes on another site's page (a routed localhost page, so a
+// different site from the app): widget.js frames the embed route on its own origin and path, sizes the frame from the
+// card's height as it changes, ignores a forged height message, offers the passkey wallet and the full app when no
+// browser wallet reaches the frame, and mounts one by hand.
 import { randomBytes } from "node:crypto";
 import { getAddress } from "viem";
 import { walletScript } from "../browser.mjs";
@@ -100,21 +101,51 @@ export default async function run({ step, read, shot, addresses, pub, browser, W
     }
   });
 
-  await step("widget: widget.js on another site frames embed/ next to itself, sizes it to the card, ignores forged heights, offers a passkey and the full app", async () => {
+  await step("widget: a builder copies their widget code from Portfolio; on another site it frames embed/ next to widget.js, follows the card's height, ignores forged heights, offers a passkey and the full app", async () => {
+    // The builder: any address, signed in on Portfolio (reads only), copies the code from Refer traders.
     const builder = fresh();
+    const desk = await browser.newContext({ viewport: { width: 1280, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
+    await desk.addInitScript(walletScript(builder));
+    let snippet;
+    try {
+      const d = await desk.newPage();
+      await d.goto(`${WEB_URL}/portfolio/`);
+      const connect = d.getByRole("button", { name: "Connect wallet", exact: true });
+      await connect.first().waitFor({ timeout: 20_000 });
+      await connect.first().click();
+      await d.getByTestId("referral-card").waitFor({ timeout: 20_000 });
+      await d.bringToFront();
+      await d.getByTestId("referral-widget-copy").click();
+      await d.getByTestId("referral-widget-copy").getByText("Copied").waitFor({ timeout: 5_000 });
+      snippet = await d.evaluate(() => navigator.clipboard.readText());
+    } finally {
+      await desk.close();
+    }
+    const code = `<div data-dry-powder data-market="BTC-USD-TURBO" data-ref="${builder}"></div>\n<script src="${WEB_URL}/widget.js" async></script>`;
+    if (snippet !== code) throw new Error(`the copied widget code is: ${snippet}`);
+
+    // The code as pasted into a page of another site, with a fallback link inside the element (mounting replaces it).
     const host = "http://localhost/widget-host/";
+    const pasted = snippet.replace("></div>", `><a href="${WEB_URL}/">Trade on Dry Powder</a></div>`);
     const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>A site that embeds Dry Powder</title></head>
 <body style="margin:0;padding:24px;background:#efe9dd;font:16px/1.4 system-ui,sans-serif">
 <h1 style="font-size:20px">Today's markets</h1>
-<div id="first" data-dry-powder data-market="BTC-USD-TURBO" data-side="up" data-amount="25" data-ref="${builder}" style="max-width:420px"><a href="${WEB_URL}/">Trade on Dry Powder</a></div>
+<div id="first" style="max-width:420px">${pasted}</div>
 <div id="second" style="max-width:420px;margin-top:24px"></div>
-<script src="${WEB_URL}/widget.js" async></script>
 </body></html>`;
     // No wallet extension here: the frame offers the passkey wallet and the full app instead.
     const context = await browser.newContext({ viewport: { width: 1000, height: 1200 } });
     await context.route(`${host}**`, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: html }));
     const p = await context.newPage();
     const errors = watchErrors(p);
+    // Chrome's Local Network Access treats a routed page as public, and a public page may not load from loopback (the
+    // app here is on 127.0.0.1) unless the visitor allows it. A real host page and the real app are both public; let
+    // this host through. Each Chromium knows one of these names; the others are refused, which is fine.
+    const cdp = await context.newCDPSession(p);
+    const { targetInfo } = await cdp.send("Target.getTargetInfo");
+    for (const name of ["loopback-network", "local-network-access", "local-network"]) {
+      await cdp.send("Browser.setPermission", { permission: { name }, setting: "granted", origin: new URL(host).origin, browserContextId: targetInfo.browserContextId }).catch(() => {});
+    }
     try {
       await p.goto(host);
       const iframe = p.locator("#first iframe");
@@ -123,7 +154,7 @@ export default async function run({ step, read, shot, addresses, pub, browser, W
       const expected = new URL(`${WEB_URL}/embed/`);
       if (src.origin !== expected.origin || src.pathname !== expected.pathname) throw new Error(`the frame loads ${src}, not the embed route next to widget.js (${expected})`);
       const params = Object.fromEntries(src.searchParams);
-      if (params.market !== "BTC-USD-TURBO" || params.side !== "up" || params.amount !== "25" || params.ref !== builder) throw new Error(`frame parameters ${JSON.stringify(params)}`);
+      if (JSON.stringify(params) !== JSON.stringify({ market: "BTC-USD-TURBO", ref: builder })) throw new Error(`frame parameters ${JSON.stringify(params)}`);
       const allow = await iframe.getAttribute("allow");
       if (allow !== "publickey-credentials-get *; publickey-credentials-create *; clipboard-write") throw new Error(`allow="${allow}"`);
       if ((await p.locator("#first a").count()) !== 0) throw new Error("the fallback link was left in place");
@@ -132,8 +163,6 @@ export default async function run({ step, read, shot, addresses, pub, browser, W
       await frame.getByTestId("embed").waitFor({ timeout: 20_000 });
       await frame.waitForFunction(() => /\d/.test(document.querySelector('[data-testid="simple-price"]')?.textContent ?? ""), null, { timeout: 20_000 });
       await frame.getByTestId("simple-turbo-fee").waitFor({ timeout: 10_000 });
-      if ((await frame.getByTestId("simple-up").getAttribute("aria-pressed")) !== "true") throw new Error("side=up did not start the card on Up");
-      if ((await frame.getByRole("button", { name: "25", exact: true }).getAttribute("aria-pressed")) !== "true") throw new Error("amount=25 did not start the card on 25");
       await frame.getByTestId("embed-no-wallet").waitFor({ timeout: 10_000 });
       await frame.getByTestId("embed-passkey").waitFor();
       const open = new URL(await frame.getByTestId("embed-open-app").getAttribute("href"));
@@ -160,18 +189,21 @@ export default async function run({ step, read, shot, addresses, pub, browser, W
       const after = await p.evaluate(() => document.querySelector("#first iframe").getBoundingClientRect().height);
       if (Math.abs(after - h.frame) > 1) throw new Error(`a forged height message resized the frame to ${after}`);
 
-      // Mounted by hand, dark.
+      // Mounted by hand: dark, starting on Down with 25.
       await p.evaluate(() => {
-        window.DryPowderWidget.mount(document.getElementById("second"), { market: "ETH-USD", theme: "dark" });
+        window.DryPowderWidget.mount(document.getElementById("second"), { market: "ETH-USD", side: "down", amount: 25, theme: "dark" });
       });
       const second = await (await p.locator("#second iframe").elementHandle()).contentFrame();
       await second.getByTestId("embed").waitFor({ timeout: 20_000 });
       const theme = await second.evaluate(() => document.documentElement.dataset.theme);
       if (theme !== "dark") throw new Error(`theme=dark gave data-theme=${theme}`);
+      await second.getByTestId("simple-down").waitFor({ timeout: 20_000 });
+      if ((await second.getByTestId("simple-down").getAttribute("aria-pressed")) !== "true") throw new Error("side=down did not start the card on Down");
+      if ((await second.getByRole("button", { name: "25", exact: true }).getAttribute("aria-pressed")) !== "true") throw new Error("amount=25 did not start the card on 25");
       await p.waitForFunction(() => document.querySelector("#second iframe").style.height !== "640px", null, { timeout: 10_000 });
       await shot(p, "52-widget-host");
       if (errors.length > 0) throw new Error(`page errors: ${errors.join(" / ")}`);
-      return `frame ${h.frame} px for a ${h.card} px card (grew from ${before}); forged message ignored; passkey and full app offered; dark mount by hand`;
+      return `code copied from Portfolio; frame ${h.frame} px for a ${h.card} px card (grew from ${before}); forged message ignored; passkey and full app offered; dark mount by hand`;
     } finally {
       await context.close();
     }

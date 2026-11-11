@@ -83,13 +83,12 @@
       </div>
     </main>
 
-    <script src="https://0xandersen.github.io/dry-powder/widget.js" async></script>
     <script>
-      // widget.js loads asynchronously: mount once it is there.
-      (function mountEther() {
-        if (!window.DryPowderWidget) return setTimeout(mountEther, 50);
+      // Runs once widget.js has loaded (it loads asynchronously, below).
+      function mountEther() {
         window.DryPowderWidget.mount(document.getElementById("ether"), { market: "ETH-USD", theme: "dark" });
-      })();
+      }
     </script>
+    <script src="https://0xandersen.github.io/dry-powder/widget.js" async onload="mountEther()"></script>
   </body>
 </html>
