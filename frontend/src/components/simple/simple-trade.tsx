@@ -4,6 +4,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useConnect, useReadContract } from "wagmi";
 import type { Address } from "viem";
+import { GuardedPlace } from "@/components/frame-guard";
 import { useApp } from "@/components/providers";
 import { Fuse } from "@/components/simple/fuse";
 import { TxStatus } from "@/components/tx-status";
@@ -408,12 +409,15 @@ export function SimpleTradeAction({
   onSetUpInstant,
   gate,
   referrer,
+  guarded,
 }: {
   trade: SimpleTrade;
   onPlaced: (message: string) => void;
   onSetUpInstant?: () => void;
   gate?: ReactNode;
   referrer?: Address | null;
+  /** In another site's frame: an instant trade (no wallet window) needs a deliberate second click (lib/framing.ts). */
+  guarded?: boolean;
 }) {
   const { view, wallet, trading, tx, connecting, connectors, signIn, getPractice, place, cfg, sym, blocking, needsFunds, required, dir, margin, lev } = trade;
 
@@ -431,6 +435,18 @@ export function SimpleTradeAction({
       <button type="button" className="s-go" onClick={getPractice} disabled={tx.busy} data-testid="simple-get-practice">
         {tx.busy ? "Adding…" : `Get ${fmtUsdc(TEST_MINT_AMOUNT, 0)} practice ${sym} to trade`}
       </button>
+    );
+  } else if (guarded && view.instant) {
+    const order = `${dir === "up" ? "Up" : "Down"} with ${fmtUsdc(margin)} at ${lev}x`;
+    action = (
+      <GuardedPlace
+        label={blocking ?? (needsFunds ? `Not enough ${sym}: ${fmtUsdc(required!)} needed` : order)}
+        confirmLabel={order}
+        dir={blocking || needsFunds ? undefined : dir ?? undefined}
+        disabled={blocking !== null || needsFunds}
+        busy={tx.busy}
+        onPlace={() => place({ onPlaced, referrer })}
+      />
     );
   } else {
     action = (

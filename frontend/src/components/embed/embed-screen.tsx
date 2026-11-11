@@ -22,6 +22,7 @@ import { useRiskLimits } from "@/hooks/use-risk-limits";
 import { useTx } from "@/hooks/use-tx";
 import { useAccountView, useWallet } from "@/hooks/use-wallet";
 import { fullAppUrl, heightMessage, readEmbedParams, type EmbedParams } from "@/lib/embed";
+import { framing } from "@/lib/framing";
 import { UserFacingError, humanizeError } from "@/lib/errors";
 import { closeFlow } from "@/lib/flows";
 import { fmtBps, shortAddress } from "@/lib/format";
@@ -180,6 +181,8 @@ function EmbedTrade({ instrument, wanted, fullApp }: { instrument: Instrument; w
   const { disconnect } = useDisconnect();
   const injected = useInjectedWallet();
   const [panel, setPanel] = useState<null | "sign-in" | "instant">(null);
+  // In another site's frame, instant trades take a deliberate second click (lib/framing.ts: clickjacking).
+  const [framed] = useState(() => framing() === "cross-origin");
   const [funds, setFunds] = useState<FundsTab | null>(null);
 
   // The trader's own limits (daily loss, cool-off), read from its history only when one is set.
@@ -305,7 +308,7 @@ function EmbedTrade({ instrument, wanted, fullApp }: { instrument: Instrument; w
       ) : null}
 
       {/* The status line under the button confirms the order; the trade's own card appears above once it fills. */}
-      <SimpleTradeAction trade={trade} gate={gate} referrer={referrer} onPlaced={() => undefined} onSetUpInstant={() => setPanel("instant")} />
+      <SimpleTradeAction trade={trade} gate={gate} referrer={referrer} guarded={framed} onPlaced={() => undefined} onSetUpInstant={() => setPanel("instant")} />
 
       <PoweredBy href={fullApp}>
         {wallet.connected && wallet.address ? (
