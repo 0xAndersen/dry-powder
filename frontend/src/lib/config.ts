@@ -42,6 +42,8 @@ export type RuntimeConfig = {
   onrampSessionUrl: string | null;
   /** Card payments through Ramp Network (USDC on Base, then CCTP to Arc): its publishable host key; null hides it. */
   rampHostApiKey: string | null;
+  /** The one-signature set-up relay (ops/setup-relay, docs/sign-to-trade.md); null: the hosted keeper's, if any. */
+  setupRelayUrl: string | null;
   /** Query parameters that replaced a configured value. Shown in the UI so a crafted link is visible. */
   overrides: string[];
 };
@@ -75,6 +77,8 @@ export const CONFIG_KEYS = [
   // Card payments: never from the URL, so a crafted link cannot send a trader to another payment server.
   { env: "ONRAMP_SESSION_URL", json: "onrampSessionUrl", query: null },
   { env: "RAMP_HOST_API_KEY", json: "rampHostApiKey", query: null },
+  // The set-up relay: never from the URL either, so a crafted link cannot route a trader's signature elsewhere.
+  { env: "SETUP_RELAY_URL", json: "setupRelayUrl", query: null },
 ] as const;
 
 export type ConfigEnvName = (typeof CONFIG_KEYS)[number]["env"];
@@ -229,6 +233,13 @@ export function readRuntimeConfig(raw: RawConfig, overrides: string[] = []): Run
     if (secure) onrampSessionUrl = rawSession;
     else problems.push(`ONRAMP_SESSION_URL must be an https URL (got "${rawSession}")`);
   }
+  // The set-up relay (docs/sign-to-trade.md): optional; https, or http on this machine.
+  const rawRelay = value("SETUP_RELAY_URL").replace(/\/+$/, "");
+  let setupRelayUrl: string | null = null;
+  if (rawRelay) {
+    if (/^https:\/\/[^\s?#]+$/i.test(rawRelay) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/[^\s?#]*)?$/i.test(rawRelay)) setupRelayUrl = rawRelay;
+    else problems.push(`SETUP_RELAY_URL must be an https URL (got "${rawRelay}")`);
+  }
   const rawRamp = value("RAMP_HOST_API_KEY");
   if (rawRamp && !/^[\w.-]{8,200}$/.test(rawRamp)) problems.push("RAMP_HOST_API_KEY does not look like a Ramp host API key");
 
@@ -260,6 +271,7 @@ export function readRuntimeConfig(raw: RawConfig, overrides: string[] = []): Run
       deployedAt,
       onrampSessionUrl,
       rampHostApiKey: rawRamp || null,
+      setupRelayUrl,
       overrides,
     },
   };

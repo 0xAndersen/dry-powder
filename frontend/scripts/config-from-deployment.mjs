@@ -31,6 +31,8 @@ const config = {
   // Card payments (docs/card-payments.md): the session server (ops/onramp-session) and Ramp's publishable key.
   ...(d.onrampSessionUrl ? { onrampSessionUrl: d.onrampSessionUrl } : {}),
   ...(d.rampHostApiKey ? { rampHostApiKey: d.rampHostApiKey } : {}),
+  // The one-signature set-up relay (ops/setup-relay, docs/sign-to-trade.md); without it the app asks the hosted keeper.
+  ...(d.setupRelayUrl ? { setupRelayUrl: d.setupRelayUrl } : {}),
 };
 writeFileSync(dest, JSON.stringify(config, null, 2) + "\n");
 console.log(`wrote ${dest}`);

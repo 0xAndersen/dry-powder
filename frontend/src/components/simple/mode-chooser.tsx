@@ -1,6 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import { PracticeStart } from "@/components/onboarding/sign-to-trade";
 import { Sheet } from "@/components/ui/sheet";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { hrefFor, stickyQuery } from "@/lib/nav";
@@ -31,6 +32,10 @@ export function ModeChooser() {
   };
   return (
     <Sheet title="How do you want to trade?" description="You can switch any time at the top of the screen." onClose={() => setMode("simple")} testId="mode-chooser">
+      {/* Practice deployments: straight in, in Simple mode (docs/sign-to-trade.md). */}
+      <div className="mb-3 empty:hidden">
+        <PracticeStart placement="chooser" onStart={() => setMode("simple")} />
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {OPTIONS.map((o) => (
           <button
