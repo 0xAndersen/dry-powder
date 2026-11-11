@@ -136,14 +136,15 @@ export function moveBpsFor(m, { moveBps = 5, turboMoveBps = moveBps, marketMoveB
 }
 
 /**
- * Publish time for an update signed now: the chain's clock (never more than a second ahead of it, so never past the
- * oracle's two-second allowance), and strictly after `newest`, the latest publish time the oracle holds or will
- * hold for the feeds involved, when that is possible: an update that is not newer is ignored by the oracle, and the
- * transaction would then run on the older price.
+ * Publish time for an update signed now: the chain's clock, never more than a second ahead of it (so never past the
+ * oracle's two-second allowance). With `ahead` (liquidations and fills) it is also strictly after `newest`, the
+ * latest publish time the oracle holds or will hold for the feeds involved, when that is possible: an update that is
+ * not newer is ignored by the oracle, and the action would run on the older price. Plain pushes never take that
+ * second ahead, so it stays free for the next liquidation.
  */
-export function stampTime(chainNow, wallSec, newest = 0) {
+export function stampTime(chainNow, wallSec, newest = 0, ahead = true) {
   let pt = Math.max(chainNow, Math.min(wallSec, chainNow + 1));
-  if (pt <= newest) pt = Math.min(newest + 1, chainNow + 1);
+  if (ahead && pt <= newest) pt = Math.min(newest + 1, chainNow + 1);
   return pt;
 }
 
@@ -280,12 +281,13 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     head.baseFee = b.baseFeePerGas ?? null;
     head.seenAt = Date.now();
   };
-  // Chain time now: the last block's timestamp plus the whole seconds since it was read, and never before what the
-  // book shows has happened (a position opened, an order placed).
+  // Chain time now: the last block's timestamp plus the turns of the second since it was read (block timestamps
+  // follow the clock, so this never runs ahead of the next block), and never before what the book shows has
+  // happened (a position opened, an order placed).
   const clock = () => {
     const wall = Date.now();
-    const elapsed = head.seenAt ? Math.max(0, Math.floor((wall - head.seenAt) / 1000)) : 0;
-    return { chainNow: Math.max(head.timestamp + elapsed, book?.maxTs ?? 0), wallSec: Math.floor(wall / 1000) };
+    const turns = head.seenAt ? Math.max(0, Math.floor(wall / 1000) - Math.floor(head.seenAt / 1000)) : 0;
+    return { chainNow: Math.max(head.timestamp + turns, book?.maxTs ?? 0), wallSec: Math.floor(wall / 1000) };
   };
   const clockForStamp = async () => {
     if (Date.now() - head.seenAt > (localChain ? 250 : 1_500)) noteHead(await pub.getBlock().catch(() => null));
@@ -376,6 +378,13 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     if (!cur || publishTime > cur.publishTime) published.set(key, { publishTime, mid });
   };
   const noteSigned = (key, pt) => signedAt.set(key, Math.max(signedAt.get(key) ?? 0, pt));
+  // The newest update broadcast per feed, signed bytes included ({ pt, data, leg }): an action that cannot take a
+  // newer price this second can still run on this one, carrying it again so it is in place whichever lands first.
+  const lastSigned = new Map();
+  const noteBroadcast = (leg, pt, data) => {
+    const cur = lastSigned.get(leg.f.key);
+    if (!cur || pt >= cur.pt) lastSigned.set(leg.f.key, { pt, data, leg });
+  };
   const newestFor = (feeds) => feeds.reduce((n, f) => Math.max(n, published.get(f.key)?.publishTime ?? 0, signedAt.get(f.key) ?? 0), 0);
 
   async function readAll() {
@@ -551,38 +560,84 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     });
   }
 
+  let urgentRetry = null;
   async function runUrgent() {
     if (!book || stopping) return;
     const c = await clockForStamp();
     const { liqs, fills } = due(book.markets);
     if (liqs.length === 0 && fills.length === 0) return;
-    // One publish time for everything signed in this run, strictly after what the oracle holds for those feeds.
-    const legsByFeed = new Map();
-    for (const it of [...liqs, ...fills]) for (const l of it.p.legs ?? []) legsByFeed.set(l.f.key, l);
-    const pt = stampTime(c.chainNow, c.wallSec, newestFor([...legsByFeed.values()].map((l) => l.f)));
+    // Each feed's update is stamped strictly after what the oracle holds or will hold for it, at most a second
+    // ahead of the chain. A feed that already used that second this second cannot take a newer price until the
+    // clock turns: its items wait for the turn (sent now, they would run on the older price and fail).
+    const ptOf = new Map();
+    const stampOf = (f) => {
+      if (!ptOf.has(f.key)) ptOf.set(f.key, stampTime(c.chainNow, c.wallSec, newestFor([f])));
+      return ptOf.get(f.key);
+    };
+    const fresh = (f) => stampOf(f) > newestFor([f]);
     const signed = new Map();
-    const sign = async (l) => {
-      if (!signed.has(l.f.key)) signed.set(l.f.key, signUpdate(publisher.account, chainId, oracle, l.f, l.price, l.conf, pt));
+    const sign = (l) => {
+      if (!signed.has(l.f.key)) signed.set(l.f.key, signUpdate(publisher.account, chainId, oracle, l.f, l.price, l.conf, stampOf(l.f)));
       return signed.get(l.f.key);
     };
+    // The legs an item runs on now: a fresh price where the feed can take one, else the newest one broadcast (null
+    // when there is none to reuse).
+    const legsNow = (it) => {
+      const out = [];
+      for (const l of it.p.legs ?? []) {
+        if (fresh(l.f)) out.push({ ...l, pt: stampOf(l.f) });
+        else {
+          const s = lastSigned.get(l.f.key);
+          if (!s || s.pt < newestFor([l.f])) return null;
+          out.push({ ...s.leg, pt: s.pt, data: s.data });
+        }
+      }
+      return out;
+    };
+    // Items whose feeds are all fresh go as planned. The others go now only if they are due at the reused price
+    // too (a market order is; a stop just crossed is not), and otherwise wait for the turn of the second.
+    let waiting = 0;
+    const ready = (items, dueAt) =>
+      items.filter((it) => {
+        if ((it.p.legs ?? []).every((l) => fresh(l.f))) return true;
+        const legs = legsNow(it);
+        if (legs && dueAt(it, { px: marketPx(it.m, legs), legs })) {
+          it.p = { ...it.p, legs };
+          return true;
+        }
+        waiting += 1;
+        return false;
+      });
     const updatesOf = async (items) => {
       const legs = new Map();
-      for (const it of items) for (const l of it.p.legs ?? []) legs.set(l.f.key, l);
-      return { legs: [...legs.values()], data: await Promise.all([...legs.values()].map(sign)) };
+      for (const it of items) for (const l of it.p.legs ?? []) legs.set(l.f.key, l.data ? l : { ...l, pt: stampOf(l.f) });
+      const list = [...legs.values()];
+      await Promise.all(list.map(async (l) => (l.data ??= await sign(l))));
+      return { legs: list, data: list.map((l) => l.data) };
     };
     // Liquidations first, in batches; then each fill on a position not being liquidated.
     const liqKeys = new Set(liqs.map((x) => x.v.key.toLowerCase()));
+    const liqNow = ready(liqs, (it, p) => isLiquidatable(it.v.position.isLong, it.v.liquidationPrice, p.px.mid));
+    const fillsNow = ready(fills, (it, p) => fillable(it.x, it.m, p, Math.min(...p.legs.map((l) => l.pt)), c.chainNow, liqKeys));
     const fixed = (n) => (o.urgentPresimulate ? undefined : BigInt(n));
-    for (let i = 0; i < liqs.length; i += o.batchSize) {
-      const batch = liqs.slice(i, i + o.batchSize);
+    for (let i = 0; i < liqNow.length; i += o.batchSize) {
+      const batch = liqNow.slice(i, i + o.batchSize);
       const upd = await updatesOf(batch);
-      fire({ kind: "liquidation", ids: batch.map((x) => x.cid), functionName: "liquidateBatch", args: [batch.map((x) => x.v.key), upd.data], legs: upd.legs, pt, priority: PRIORITY.liquidation, gas: fixed(o.urgentGasLiquidation + o.urgentGasPerKey * batch.length) });
+      fire({ kind: "liquidation", ids: batch.map((x) => x.cid), functionName: "liquidateBatch", args: [batch.map((x) => x.v.key), upd.data], legs: upd.legs, priority: PRIORITY.liquidation, gas: fixed(o.urgentGasLiquidation + o.urgentGasPerKey * batch.length) });
     }
-    for (const f of fills) {
+    for (const f of fillsNow) {
       const pos = book.posBy.get(f.x.trader.toLowerCase() + f.x.priceId.toLowerCase());
       if (pos && liqKeys.has(pos.key.toLowerCase()) && f.x.orderType !== 0 && f.x.orderType !== 4) continue;
       const upd = await updatesOf([f]);
-      fire({ kind: "fill", ids: [f.cid], orderId: f.x.id, functionName: "executeOrder", args: [f.x.id, upd.data], legs: upd.legs, pt, priority: PRIORITY.fill, gas: fixed(o.urgentGasFill) });
+      fire({ kind: "fill", ids: [f.cid], orderId: f.x.id, functionName: "executeOrder", args: [f.x.id, upd.data], legs: upd.legs, priority: PRIORITY.fill, gas: fixed(o.urgentGasFill) });
+    }
+    if (waiting > 0 && !urgentRetry) {
+      stats.waitedForSecond = (stats.waitedForSecond ?? 0) + waiting;
+      urgentRetry = setTimeout(() => {
+        urgentRetry = null;
+        scheduleUrgent();
+      }, 1_010 - (Date.now() % 1_000));
+      urgentRetry.unref?.();
     }
   }
 
@@ -606,7 +661,10 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
           gas: job.gas,
           onSent: () => {
             letGo();
-            for (const l of job.legs) noteSigned(l.f.key, job.pt);
+            for (const l of job.legs) {
+              noteSigned(l.f.key, l.pt);
+              noteBroadcast(l, l.pt, l.data);
+            }
             landed = flying(job.legs);
           },
         });
@@ -627,16 +685,21 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
           done.add(job.ids[0]);
           stats.executed += 1;
         }
+        const took = [];
         for (const id of job.ids) {
           const at = crossing.get(id);
           if (done.has(id)) {
-            if (at !== undefined) latency.record(job.kind, r.confirmedAt - at, r.sentAt - at);
+            if (at !== undefined) {
+              latency.record(job.kind, r.confirmedAt - at, r.sentAt - at);
+              took.push(`${r.sentAt - at}/${r.confirmedAt - at}`);
+            }
             crossing.delete(id);
             backoff.delete(id);
           } else defer(id); // in the batch, but it did not qualify on-chain (margin added, closed, funding)
         }
+        if (job.kind === "liquidation" && done.size) log("liquidate", `${done.size} at ${job.legs.map((l) => `${l.f.key} ${l.midF}`).join(", ") || "the stored price"}: crossing to broadcast/receipt ${took.join(" ")} ms`);
         // The transaction carried these prices: the oracle holds them now (unless something newer landed first).
-        for (const l of job.legs) notePublished(l.f.key, job.pt, l.midF);
+        for (const l of job.legs) notePublished(l.f.key, l.pt, l.midF);
         // Out of the book until the next refresh shows what changed.
         const gone = new Set([...done].filter((id) => id.startsWith("liq:")).map((id) => id.slice(4)));
         if (gone.size > 0) {
@@ -700,7 +763,7 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     forced.clear();
     if (want.size === 0) return false;
     const feeds = FEEDS.filter((f) => want.has(f.key));
-    const pt = stampTime(c.chainNow, c.wallSec, newestFor(feeds));
+    const pt = stampTime(c.chainNow, c.wallSec, newestFor(feeds), false);
     const updates = [];
     let later = false;
     for (const f of feeds) {
@@ -718,7 +781,7 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
         later = true;
         continue;
       }
-      updates.push({ f, mid, data: await signUpdate(publisher.account, chainId, oracle, f, price, conf, pt) });
+      updates.push({ f, mid, price, conf, data: await signUpdate(publisher.account, chainId, oracle, f, price, conf, pt) });
     }
     if (later && !retryTimer) {
       retryTimer = setTimeout(() => {
@@ -732,7 +795,10 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     const r = await send(publisher, oracle, publisherOracleAbi, "updatePriceFeeds", [updates.map((u) => u.data)], null, {
       priority: PRIORITY.publish,
       onSent: () => {
-        for (const u of updates) noteSigned(u.f.key, pt);
+        for (const u of updates) {
+          noteSigned(u.f.key, pt);
+          noteBroadcast({ ...legOf(u.f, u.price, u.conf), midF: u.mid }, pt, u.data);
+        }
         landed = flying(updates.map((u) => ({ f: u.f, midF: u.mid })));
       },
     });
@@ -1238,6 +1304,7 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     stopping = true;
     clearInterval(sampler);
     clearTimeout(retryTimer);
+    clearTimeout(urgentRetry);
     prices?.stop?.();
     await Promise.race([Promise.allSettled([...jobs, publishing].filter(Boolean)), new Promise((r) => setTimeout(r, waitMs))]);
   }

@@ -72,11 +72,11 @@ test("a price through a liquidation price liquidates at once, the price in the s
   }
 });
 
-test("reaction time over 20 crossings: price update in, liquidation broadcast and confirmed", async () => {
+test("reaction time: crossings a second or more apart are each acted on at once", async () => {
   const turbo = marketView({ symbol: "BTC-USD-TURBO", key: "BTC", turbo: true, price: 100_000 });
-  const traders = Array.from({ length: 20 }, (_, i) => `0x${(0xb0 + i).toString(16).padStart(40, "0")}`);
+  const traders = Array.from({ length: 10 }, (_, i) => `0x${(0xb0 + i).toString(16).padStart(40, "0")}`);
   const positions = traders.map((t, i) => positionView({ market: turbo, trader: t, entry: 100_000, margin: 100, size: 100_000, lp: 99_990 - 5 * i }));
-  const { ws, st, op, close } = await setup({ markets: [turbo], positions, prices: { BTC: { price: 100_000 } } });
+  const { ws, st, op, close } = await setup({ markets: [turbo], positions, prices: { BTC: { price: 100_000, publishTime: Math.floor(Date.now() / 1000) - 5 } } });
   try {
     ws.push("BTC", 100_000, 100_000);
     await sleep(100);
@@ -88,14 +88,74 @@ test("reaction time over 20 crossings: price update in, liquidation broadcast an
       const rec = await sent;
       assert.deepEqual(rec.args[0], [positions[i].key], `only the position just crossed (${i})`);
       reaction.push(rec.at - t0);
-      await sleep(20);
+      await sleep(1_000 + Math.random() * 100);
     }
-    await waitFor(() => op.health().latency.liquidation.n === 20, 3_000, "20 samples");
+    await waitFor(() => op.health().latency.liquidation.n === 10, 3_000, "10 samples");
     const l = op.health().latency.liquidation;
     console.log(`# quote -> liquidateBatch broadcast: p50 ${pct(reaction, 0.5)} ms, p95 ${pct(reaction, 0.95)} ms, max ${Math.max(...reaction)} ms; crossing -> receipt (keeper's own measure): p50 ${l.p50Ms} ms, p95 ${l.p95Ms} ms`);
     assert.ok(pct(reaction, 0.95) < 100, `p95 ${pct(reaction, 0.95)} ms`);
     assert.ok(l.p95Ms < 200);
     assert.equal(new Set(st.sent.map((s) => s.nonce)).size, st.sent.length, "no nonce used twice");
+    const stamps = st.sent.filter((s) => s.functionName === "liquidateBatch").map((s) => s.updates[0].publishTime);
+    assert.ok(stamps.every((p, i) => i === 0 || p > stamps[i - 1]), "each carried a strictly newer price");
+  } finally {
+    await close();
+  }
+});
+
+test("a burst on one feed: the oracle takes one new price a second, so later crossings go at the turn of the second", async () => {
+  const turbo = marketView({ symbol: "BTC-USD-TURBO", key: "BTC", turbo: true, price: 100_000 });
+  const traders = Array.from({ length: 4 }, (_, i) => `0x${(0xc0 + i).toString(16).padStart(40, "0")}`);
+  const positions = traders.map((t, i) => positionView({ market: turbo, trader: t, entry: 100_000, margin: 100, size: 100_000, lp: 99_990 - 5 * i }));
+  const { ws, st, op, close } = await setup({ markets: [turbo], positions, prices: { BTC: { price: 100_000, publishTime: Math.floor(Date.now() / 1000) - 5 } } });
+  try {
+    ws.push("BTC", 100_000, 100_000);
+    await sleep(100);
+    // Four crossings 30 ms apart, each through one more liquidation price.
+    const pushedAt = [];
+    for (let i = 0; i < 4; i += 1) {
+      pushedAt.push(ws.push("BTC", 99_990 - 5 * i - 1, 99_990 - 5 * i - 1));
+      await sleep(30);
+    }
+    await waitFor(() => op.stats.liquidated === 4, 4_000, "all four liquidated");
+    const liqs = st.sent.filter((s) => s.functionName === "liquidateBatch");
+    const stamps = liqs.map((s) => s.updates[0].publishTime);
+    assert.ok(stamps.every((p, i) => i === 0 || p > stamps[i - 1]), `strictly newer each time (${stamps.join(", ")})`);
+    assert.ok(liqs[0].at - pushedAt[0] < 100, "the first goes at once");
+    const last = liqs.at(-1).at - pushedAt.at(-1);
+    assert.ok(last < 2_100, `the last within two turns of the second (${last} ms)`);
+    assert.ok((op.stats.waitedForSecond ?? 0) >= 1);
+  } finally {
+    await close();
+  }
+});
+
+test("within the second a feed already used: a market order fills at once on the price broadcast, a newer crossing waits for the turn", async () => {
+  const turbo = marketView({ symbol: "BTC-USD-TURBO", key: "BTC", turbo: true, price: 100_000 });
+  const a = positionView({ market: turbo, trader, entry: 100_000, margin: 100, size: 100_000, lp: 99_910 });
+  const b = positionView({ market: turbo, trader: "0x00000000000000000000000000000000000000cc", entry: 100_000, margin: 100, size: 100_000, lp: 99_895 });
+  // Start just after the turn of a second, with the oracle holding a price stamped this very second.
+  while (Date.now() % 1_000 > 30) await sleep(5);
+  const { ws, st, op, close } = await setup({ markets: [turbo], positions: [a, b], prices: { BTC: { price: 100_000, publishTime: Math.floor(Date.now() / 1000) } } });
+  try {
+    const first = nextSend(st, "liquidateBatch");
+    ws.push("BTC", 99_900, 99_900); // through A only; stamped a second ahead (the oracle holds this second)
+    const liqA = await first;
+    assert.deepEqual(liqA.args[0], [a.key]);
+    // The same second: B is crossed by a newer quote, and a market buy appears.
+    st.orders.push(orderOf({ id: 11, market: turbo, trader: "0x00000000000000000000000000000000000000dd", orderType: 0, trigger: 100_500 }));
+    st.block += 1n;
+    st.logs.push({ address: ADDR.engine });
+    const fill = nextSend(st, "executeOrder");
+    ws.push("BTC", 99_890, 99_890);
+    await op.tick();
+    const rec = await fill;
+    assert.equal(rec.args[1][0], liqA.args[1][0], "the market order carries the very update the liquidation did");
+    assert.equal(st.sent.filter((s) => s.functionName === "liquidateBatch").length, 1, "B waits: at 99,900 it is not liquidatable");
+    const second = await nextSend(st, "liquidateBatch", 2_000);
+    assert.deepEqual(second.args[0], [b.key]);
+    assert.ok(second.updates[0].publishTime > liqA.updates[0].publishTime);
+    assert.equal(second.updates[0].price, 99_890);
   } finally {
     await close();
   }

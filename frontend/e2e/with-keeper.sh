@@ -2,8 +2,11 @@
 # Whole-system check with the production keeper: local chain + contracts + mock Kraken + scripted traders,
 # with keeper/src/main.mjs (not the test bot) publishing prices and executing, then the UI run.
 # The dated market settles 20 s after expiry so the UI can show the expired state; epoch settlement is left to the UI here (the test clicks "Settle epoch"); the keeper does it in production.
+# The keeper polls the mock's REST ticker; KEEPER_WS=1 streams from the mock's Kraken WS v2 ticker instead (REST
+# stays its fallback), as the production keeper does from the exchanges.
 #
 #   frontend/e2e/with-keeper.sh            # from the repo root; needs anvil, forge build, npm ci in frontend + keeper
+#   KEEPER_WS=1 frontend/e2e/with-keeper.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 LOGS=${LOGS:-e2e/out}
@@ -20,8 +23,10 @@ trap cleanup EXIT
 for _ in $(seq 1 60); do grep -q "ready:" "$LOGS/stack.log" && break; sleep 2; done
 grep -q "ready:" "$LOGS/stack.log" || { cat "$LOGS/stack.log"; exit 1; }
 
+KEEPER_WS_URL=""
+if [ "${KEEPER_WS:-0}" = "1" ]; then KEEPER_WS_URL="ws://127.0.0.1:${KRAKEN_PORT:-8647}/v2"; fi
 ( cd ../keeper && DEPLOYMENT=../frontend/e2e/.state/addresses.json RPC_URL=http://127.0.0.1:${ANVIL_PORT:-8645} CHAIN_ID=31337 \
-  KRAKEN_URL=http://127.0.0.1:${KRAKEN_PORT:-8647} PUBLISHER_KEY=$BOT_KEY KEEPER_KEY=$BOT_KEY MIN_FEE_GWEI=2 STALE_FEED_MS=4000 \
+  KRAKEN_URL=http://127.0.0.1:${KRAKEN_PORT:-8647} KRAKEN_WS_URL=$KEEPER_WS_URL PUBLISHER_KEY=$BOT_KEY KEEPER_KEY=$BOT_KEY MIN_FEE_GWEI=2 STALE_FEED_MS=4000 \
   HEARTBEAT_SECONDS=60 SETTLE_EPOCHS=0 SETTLE_MARKET_DELAY_SECONDS=20 exec node src/main.mjs ) > "$LOGS/keeper.log" 2>&1 &
 KEEPER=$!
 sleep 30
@@ -39,3 +44,5 @@ if [ -d ../sdk/node_modules ]; then (cd ../sdk && npm run build >/dev/null && RP
 # The MCP server, driven through a real MCP client from an agent account on the same chain.
 if [ -d ../mcp/node_modules ]; then (cd ../mcp && RPC_URL=http://127.0.0.1:${ANVIL_PORT:-8645} KRAKEN_URL=http://127.0.0.1:${KRAKEN_PORT:-8647} node test/smoke.mjs 2>&1 | tail -40) || { [ -n "${GITHUB_ACTIONS:-}" ] && echo "::error::MCP smoke test failed"; exit 1; }; fi
 grep -q '"errors":{}' <(tail -1 "$LOGS/keeper.log") || echo "keeper reported errors: $(tail -1 "$LOGS/keeper.log")"
+# The keeper's own measure of its speed: crossing-to-execution [p50, p95, n] in ms, events per minute, price source.
+echo "keeper speed: $(grep '\[status\]' "$LOGS/keeper.log" | tail -1 | grep -o '"latencyMs".*' | cut -c1-400)"

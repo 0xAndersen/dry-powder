@@ -127,9 +127,12 @@ export function fakeChain({ markets = [], positions = [], orders = [], prices = 
         if (!cur || publishTime > cur.publishTime) st.prices.set(id.toLowerCase(), { price, conf, expo, publishTime });
       }
       const logs = [];
+      // As the engine does: an executed order and a liquidated position are gone.
+      if (functionName === "executeOrder") st.orders = st.orders.filter((o) => o.id !== args[0]);
       if (functionName === "liquidateBatch") {
         for (const key of args[0]) {
           if (!st.liquidatable(key)) continue;
+          st.positions = st.positions.filter((v) => v.key !== key);
           const topics = encodeEventTopics({ abi: perpEngineAbi, eventName: "PositionLiquidated", args: { key, trader: "0x0000000000000000000000000000000000000001", liquidator: "0x0000000000000000000000000000000000000002" } });
           const data = encodeAbiParameters(["bytes32", "uint256", "uint256", "uint256", "uint256"].map((type) => ({ type })), [zeroHash, 1n, 1n, 1n, 1n]);
           logs.push({ address: ADDR.engine, topics, data, blockNumber: st.block, logIndex: logs.length, transactionHash: hash, transactionIndex: 0, blockHash: zeroHash, removed: false });
