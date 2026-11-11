@@ -24,7 +24,8 @@ import { parseEther, parseEventLogs, toFunctionSelector } from "viem";
 import * as ABIS from "./abi.mjs";
 import { engineLensAbi, houseVaultAbi, perpEngineAbi, publisherOracleAbi } from "./abi.mjs";
 import { FEEDS, FEED_BY_ID, quoteToPrice, signUpdate } from "./feeds.mjs";
-import { makeLatency, makeRate } from "./metrics.mjs";
+import { GUARD_ABI, NORMAL_VOL, guardCalls, hotReasons, makeGuardController, makeVolSignal } from "./guard.mjs";
+import { makeLatency, makeNoiseMeter, makeRate } from "./metrics.mjs";
 import { PRIORITY, makeGate, makeSender, withHeadroom } from "./sender.mjs";
 
 export { withHeadroom };
@@ -203,7 +204,7 @@ const push = (map, k, v) => {
 };
 const short = (e) => String(e?.shortMessage ?? e?.message ?? e).split("\n")[0].slice(0, 240);
 
-export function makeOperator({ pub, publisher, keeper, funder, chainId, addresses, kraken, opts, log, background = [] }) {
+export function makeOperator({ pub, publisher, keeper, funder, guardian = null, chainId, addresses, kraken, opts, log, background = [] }) {
   const { engine, lens, vault, oracle } = addresses;
   // The combined price source (the median of the venues); unused by an executor, which signs nothing.
   const prices = publisher ? kraken : null;
@@ -222,9 +223,35 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
     settleMarketDelaySeconds: 0,
     settlePositionsDelaySeconds: 600,
     settleEpochs: true,
+    // Liquidations and fills go out without a simulation round trip, at these gas limits (only the gas used is
+    // paid); `urgentPresimulate` simulates and estimates them first instead, as everything else is.
+    urgentPresimulate: false,
+    urgentGasFill: 2_000_000,
+    urgentGasLiquidation: 500_000,
+    urgentGasPerKey: 300_000,
+    // Arc drops transactions priced under 20 gwei without a word: never offer less.
+    minPriceGwei: chainId === 5042002 ? 20 : 0,
     ...opts,
   };
   if (o.turboMoveBps === undefined) o.turboMoveBps = o.moveBps;
+  const g = {
+    enabled: false,
+    markets: ["BTC-USD-TURBO", "ETH-USD-TURBO"],
+    cap: 1000,
+    theta: 2,
+    jumpSigmas: 6,
+    halfLifeS: 30,
+    cooldownS: 60,
+    holdS: 3_000,
+    rearmS: 600,
+    latencyP95Ms: 1_000,
+    latencyMin: 3,
+    latencyWindowS: 600,
+    stallMs: 5_000,
+    etaBp: 0.5,
+    normalVol: NORMAL_VOL,
+    ...(o.guard ?? {}),
+  };
   const backoff = new Map(); // id -> [count, until]
   const ready = (id) => !backoff.has(id) || Date.now() >= backoff.get(id)[1];
   const defer = (id) => {
@@ -267,20 +294,33 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
   async function fees() {
     if (head.baseFee === null || Date.now() - head.seenAt > 3_000) noteHead(await pub.getBlock());
     const base = head.baseFee ?? 20n * GWEI;
-    const tip = BigInt(o.priorityFeeGwei ?? 1) * GWEI;
+    const minPrice = BigInt(o.minPriceGwei ?? 0) * GWEI;
+    let tip = BigInt(o.priorityFeeGwei ?? 1) * GWEI;
+    // The price actually paid is base + tip: keep that at the chain's minimum too.
+    if (base + tip < minPrice) tip = minPrice - base;
     let max = base * 2n + tip;
     const floor = BigInt(o.minFeeGwei ?? 25) * GWEI;
     if (max < floor) max = floor;
+    if (max < minPrice) max = minPrice;
     return { maxFeePerGas: max, maxPriorityFeePerGas: tip };
   }
-  const sender = makeSender({ pub, chainId, fees, receiptPollMs: o.receiptPollMs });
+  const sender = makeSender({ pub, chainId, fees, receiptPollMs: o.receiptPollMs, urgentPollMs: o.urgentPollMs ?? Math.min(100, o.receiptPollMs) });
+  // Gas actually used, per function (what the urgent limits must cover).
+  const gasUsed = {};
+  const noteGas = (fn, r, per = 1) => {
+    const x = (gasUsed[fn] ??= { n: 0, max: 0, sum: 0 });
+    const used = Number(r.receipt.gasUsed) / per;
+    x.n += 1;
+    x.sum += used;
+    x.max = Math.max(x.max, used);
+  };
 
   /** Simulate, then send and wait. Returns { receipt, sentAt, confirmedAt }, or null when the call would revert
    *  benignly, failed, or is a dry run. */
-  async function send(wallet, address, abi, functionName, args, id, { priority = PRIORITY.other, onSent } = {}) {
+  async function send(wallet, address, abi, functionName, args, id, { priority = PRIORITY.other, onSent, gas } = {}) {
     if (id && !ready(id)) return null;
     try {
-      const r = await sender.send(wallet, { address, abi: [...abi, ...ERRORS], functionName, args, priority, dryRun: o.dryRun, onSent });
+      const r = await sender.send(wallet, { address, abi: [...abi, ...ERRORS], functionName, args, priority, dryRun: o.dryRun, onSent, gas });
       if (!r) {
         log("dry-run", functionName, JSON.stringify(args, (_, v) => (typeof v === "bigint" ? String(v) : v)).slice(0, 160));
         return null;
@@ -312,6 +352,25 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
   // the latest publish time we have broadcast per feed (confirmed or not).
   const published = new Map();
   const signedAt = new Map();
+  // Prices broadcast and not yet confirmed, per feed ({ mid, n }): the move check counts them as published, so a
+  // liquidation carrying a price is not followed by a push of the same price.
+  const inFlightMid = new Map();
+  const flying = (legs) => {
+    for (const l of legs) {
+      const cur = inFlightMid.get(l.f.key);
+      inFlightMid.set(l.f.key, { mid: l.midF, n: (cur?.n ?? 0) + 1 });
+    }
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      for (const l of legs) {
+        const cur = inFlightMid.get(l.f.key);
+        if (!cur || cur.n <= 1) inFlightMid.delete(l.f.key);
+        else cur.n -= 1;
+      }
+    };
+  };
   const notePublished = (key, publishTime, mid) => {
     const cur = published.get(key);
     if (!cur || publishTime > cur.publishTime) published.set(key, { publishTime, mid });
@@ -513,16 +572,17 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
     };
     // Liquidations first, in batches; then each fill on a position not being liquidated.
     const liqKeys = new Set(liqs.map((x) => x.v.key.toLowerCase()));
+    const fixed = (n) => (o.urgentPresimulate ? undefined : BigInt(n));
     for (let i = 0; i < liqs.length; i += o.batchSize) {
       const batch = liqs.slice(i, i + o.batchSize);
       const upd = await updatesOf(batch);
-      fire({ kind: "liquidation", ids: batch.map((x) => x.cid), functionName: "liquidateBatch", args: [batch.map((x) => x.v.key), upd.data], legs: upd.legs, pt, priority: PRIORITY.liquidation });
+      fire({ kind: "liquidation", ids: batch.map((x) => x.cid), functionName: "liquidateBatch", args: [batch.map((x) => x.v.key), upd.data], legs: upd.legs, pt, priority: PRIORITY.liquidation, gas: fixed(o.urgentGasLiquidation + o.urgentGasPerKey * batch.length) });
     }
     for (const f of fills) {
       const pos = book.posBy.get(f.x.trader.toLowerCase() + f.x.priceId.toLowerCase());
       if (pos && liqKeys.has(pos.key.toLowerCase()) && f.x.orderType !== 0 && f.x.orderType !== 4) continue;
       const upd = await updatesOf([f]);
-      fire({ kind: "fill", ids: [f.cid], orderId: f.x.id, functionName: "executeOrder", args: [f.x.id, upd.data], legs: upd.legs, pt, priority: PRIORITY.fill });
+      fire({ kind: "fill", ids: [f.cid], orderId: f.x.id, functionName: "executeOrder", args: [f.x.id, upd.data], legs: upd.legs, pt, priority: PRIORITY.fill, gas: fixed(o.urgentGasFill) });
     }
   }
 
@@ -537,21 +597,26 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
         if (held) urgentGate.release();
         held = false;
       };
+      let landed = () => {};
       try {
         await urgentGate.acquire();
         held = true;
         const r = await send(keeper, engine, perpEngineAbi, job.functionName, job.args, null, {
           priority: job.priority,
+          gas: job.gas,
           onSent: () => {
             letGo();
             for (const l of job.legs) noteSigned(l.f.key, job.pt);
+            landed = flying(job.legs);
           },
         });
         letGo();
+        landed();
         if (!r) {
           for (const id of job.ids) defer(id);
           return;
         }
+        noteGas(job.functionName, r);
         const done = new Set();
         if (job.kind === "liquidation") {
           for (const ev of parseEventLogs({ abi: perpEngineAbi, logs: r.receipt.logs, eventName: "PositionLiquidated" })) {
@@ -582,6 +647,7 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
         bookDirty = true;
       } finally {
         letGo();
+        landed();
         for (const id of job.ids) inflight.delete(id);
       }
     })();
@@ -592,6 +658,7 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
   // ─── price pushes ───
   let publishing = null;
   let publishAgain = false;
+  let retryTimer = null;
   const forced = new Set();
 
   /** Feeds to push now: past the heartbeat, on a market that moved past its threshold, or `force`d; only feeds with
@@ -618,7 +685,7 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
       if (feeds.length === 0) continue;
       const now = marketMid(m, feeds.map(liveMid));
       if (!now) continue;
-      const then = marketMid(m, feeds.map((f) => published.get(f.key)?.mid));
+      const then = marketMid(m, feeds.map((f) => inFlightMid.get(f.key)?.mid ?? published.get(f.key)?.mid));
       const moved = then ? Math.abs(now / then - 1) * 1e4 : Infinity;
       if (moved >= moveBpsFor(m, o)) for (const f of feeds) out.add(f.key);
     }
@@ -635,6 +702,7 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
     const feeds = FEEDS.filter((f) => want.has(f.key));
     const pt = stampTime(c.chainNow, c.wallSec, newestFor(feeds));
     const updates = [];
+    let later = false;
     for (const f of feeds) {
       const q = prices.quote(f);
       if (!q) continue;
@@ -644,18 +712,33 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
         count(stats.wideFeeds, f.key);
         continue;
       }
-      // The oracle keeps a price at least as new: nothing to gain this second.
-      if (pt <= Math.max(published.get(f.key)?.publishTime ?? 0, signedAt.get(f.key) ?? 0)) continue;
+      // The oracle holds a price stamped this second already (a liquidation or fill just carried one): a push now
+      // would be ignored, so it goes out at the turn of the second.
+      if (pt <= Math.max(published.get(f.key)?.publishTime ?? 0, signedAt.get(f.key) ?? 0)) {
+        later = true;
+        continue;
+      }
       updates.push({ f, mid, data: await signUpdate(publisher.account, chainId, oracle, f, price, conf, pt) });
     }
+    if (later && !retryTimer) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        requestPublish();
+      }, 1_020 - (Date.now() % 1_000));
+      retryTimer.unref?.();
+    }
     if (updates.length === 0) return false;
+    let landed = () => {};
     const r = await send(publisher, oracle, publisherOracleAbi, "updatePriceFeeds", [updates.map((u) => u.data)], null, {
       priority: PRIORITY.publish,
       onSent: () => {
         for (const u of updates) noteSigned(u.f.key, pt);
+        landed = flying(updates.map((u) => ({ f: u.f, midF: u.mid })));
       },
     });
+    landed();
     if (!r) return false;
+    noteGas("updatePriceFeeds", r);
     for (const u of updates) notePublished(u.f.key, pt, u.mid);
     stats.pushes += 1;
     stats.feedsPushed += updates.length;
@@ -696,9 +779,67 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
     const markets = book.feedMarkets.get(key);
     if (!markets) return;
     const d = due(markets);
-    if (d.liqs.length || d.fills.length) scheduleUrgent();
+    // A liquidation or fill carries this price on-chain itself: no push for it, and the lane stays free for it.
+    if (d.liqs.length || d.fills.length) {
+      scheduleUrgent();
+      return;
+    }
     if (publishing) publishAgain = publishAgain || dueFeeds(clock().chainNow, markets, false).size > 0;
     else if (prices.ok() && dueFeeds(clock().chainNow, markets, false).size > 0) requestPublish();
+  }
+
+  // ─── every second: the median's noise, the volatility signal and the guard ───
+  const noise = makeNoiseMeter();
+  const signals = new Map(Object.entries(g.normalVol).map(([k, v]) => [k, makeVolSignal({ annualVol: v, etaBp: g.etaBp, halfLifeS: g.halfLifeS, theta: g.theta, jumpSigmas: g.jumpSigmas })]));
+  const lastMove = new Map();
+  const feedSeenAt = new Map();
+  const guardCtl = g.enabled && prices ? makeGuardController({ cap: g.cap, holdS: g.holdS, rearmS: g.rearmS, cooldownS: g.cooldownS }) : null;
+  // Markets seen listed above the cap stay guarded (an armed cap must be cleared even if the engine reports it).
+  const guarded = new Map();
+  let lastTickAt = Date.now();
+  let sampler = null;
+
+  function sampleSecond() {
+    const t = Date.now();
+    for (const f of FEEDS) {
+      const q = prices.quote(f);
+      const mid = q ? (q.bid + q.ask) / 2 : null;
+      noise.sample(f.key, mid, t);
+      if (mid) feedSeenAt.set(f.key, t);
+      const sig = signals.get(f.key);
+      if (sig) lastMove.set(f.key, sig.sample(mid, t));
+    }
+    if (guardCtl && book) runGuard(t);
+  }
+
+  function runGuard(t) {
+    for (const sym of g.markets) {
+      const m = book.markets.find((x) => x.market.symbol === sym);
+      const f = m && FEED_BY_ID.get(m.market.feedId.toLowerCase());
+      if (!m || !f || m.market.settlementPrice !== 0n) continue;
+      if (Number(m.market.maxLeverage) > g.cap) guarded.set(m.id, { id: m.id, symbol: sym, feed: f.key });
+    }
+    const markets = [...guarded.values()];
+    if (markets.length === 0) return;
+    const hot = hotReasons({ markets, signals, lastMove, feedSeenAt, latency: latency.summary(undefined, g.latencyWindowS * 1000), lastTickAt, now: t, latencyP95Ms: g.latencyP95Ms, latencyMin: g.latencyMin, stallMs: g.stallMs });
+    for (const action of guardCtl.plan({ markets, hot, chainNow: clock().chainNow })) {
+      const call = action.kind === "arm" ? guardCalls.arm(action.m.id, action.cap, action.until) : guardCalls.clear(action.m.id);
+      const run = (async () => {
+        const r = await send(guardian ?? keeper, engine, GUARD_ABI, call.functionName, call.args, null, { priority: PRIORITY.liquidation });
+        guardCtl.done(action, Boolean(r));
+        if (!r) return;
+        stats.guard ??= { armed: 0, cleared: 0 };
+        if (action.kind === "arm") {
+          stats.guard.armed += 1;
+          log("guard", `new opens on ${action.m.symbol} capped at ${action.cap}x until ${action.until} (${action.reasons.join(", ")})`);
+        } else {
+          stats.guard.cleared += 1;
+          log("guard", `cap on ${action.m.symbol} cleared`);
+        }
+      })();
+      jobs.add(run);
+      run.finally(() => jobs.delete(run));
+    }
   }
 
   // ─── the slow loop: settlement, add-ons, expiry sweeps, epochs, gas ───
@@ -1033,6 +1174,11 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
       prices.onUpdate?.((key) => onFeed(key));
       prices.start?.();
       prices.maybePoll?.();
+      const t = Date.now();
+      for (const f of FEEDS) feedSeenAt.set(f.key, t);
+      lastTickAt = t;
+      sampler = setInterval(sampleSecond, 1_000);
+      sampler.unref?.();
     }
     await refreshRisk();
     try {
@@ -1083,12 +1229,15 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
     if (d.liqs.length || d.fills.length) scheduleUrgent();
     if (prices?.ok() && dueFeeds(Number(block.timestamp), book.markets).size > 0) requestPublish();
     maybeSlow();
+    lastTickAt = Date.now();
     return { chainNow: Number(block.timestamp), positions: book.positions.length, orders: book.orders.length };
   }
 
   /** Closes the streams and waits (up to `waitMs`) for transactions already on their way. */
   async function stop(waitMs = 10_000) {
     stopping = true;
+    clearInterval(sampler);
+    clearTimeout(retryTimer);
     prices?.stop?.();
     await Promise.race([Promise.allSettled([...jobs, publishing].filter(Boolean)), new Promise((r) => setTimeout(r, waitMs))]);
   }
@@ -1116,8 +1265,21 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
       slowThresholdMs: o.slowP95Ms,
       rates: { ticksPerMin: tickRate.count(), publishesPerMin: publishRate.count() },
       feeds,
+      // The median's 1 s microstructure noise per feed over the last hour (bp); the 5000x bands need <= 0.5 bp.
+      noise: prices ? Object.fromEntries(FEEDS.map((f) => [f.key, noise.estimate(f.key)])) : null,
+      guard: prices
+        ? {
+            enabled: Boolean(guardCtl),
+            cap: g.cap,
+            markets: guardCtl?.status() ?? {},
+            signals: Object.fromEntries([...signals].map(([k, s]) => [k, s.state()])),
+            latencyP95Ms: latency.summary(undefined, g.latencyWindowS * 1000).p95Ms,
+            lastTickAgoMs: t - lastTickAt,
+          }
+        : null,
       streams: prices?.status?.() ?? null,
       lanes: sender.status(),
+      gasUsed: Object.fromEntries(Object.entries(gasUsed).map(([k, v]) => [k, { n: v.n, avg: Math.round(v.sum / v.n), max: Math.round(v.max) }])),
       book: book ? { positions: book.positions.length, orders: book.orders.length, ageMs: t - book.at } : null,
     };
   }

@@ -88,7 +88,7 @@ export function makeGate(n) {
  * @param {number} o.chainId
  * @param {() => Promise<{ maxFeePerGas: bigint, maxPriorityFeePerGas: bigint }>} o.fees
  */
-export function makeSender({ pub, chainId, fees, receiptPollMs = 250, receiptTimeoutMs = 60_000, now = Date.now }) {
+export function makeSender({ pub, chainId, fees, receiptPollMs = 250, urgentPollMs = Math.min(100, receiptPollMs), receiptTimeoutMs = 60_000, now = Date.now }) {
   const lanes = new Map();
   const laneOf = (address) => {
     const k = address.toLowerCase();
@@ -155,16 +155,17 @@ export function makeSender({ pub, chainId, fees, receiptPollMs = 250, receiptTim
           p.reject(new Error(`no receipt for ${p.hash} after ${receiptTimeoutMs} ms`));
           continue;
         }
-        await sleep(receiptPollMs);
+        // Faster while a liquidation or a fill waits: the receipt is how its latency is measured.
+        await sleep(lane.pending.some((x) => x.urgent) ? urgentPollMs : receiptPollMs);
       }
     } finally {
       lane.polling = false;
     }
   }
 
-  const receipt = (lane, sent) =>
+  const receipt = (lane, sent, urgent = false) =>
     new Promise((resolve, reject) => {
-      lane.pending.push({ hash: sent.hash, nonce: sent.nonce, until: now() + receiptTimeoutMs, resolve, reject });
+      lane.pending.push({ hash: sent.hash, nonce: sent.nonce, until: now() + receiptTimeoutMs, urgent, resolve, reject });
       lane.pending.sort((a, b) => a.nonce - b.nonce);
       if (!lane.polling) poll(lane);
     });
@@ -172,25 +173,30 @@ export function makeSender({ pub, chainId, fees, receiptPollMs = 250, receiptTim
   /**
    * Simulates `functionName` on `address` (which names any revert), estimates its gas, then broadcasts it through
    * the sender's lane and waits for the receipt. `abi` should include every error the call can raise.
+   * With `gas` given it skips both and broadcasts at once with that limit (the urgent path: a round trip saved is
+   * a quarter of an Arc block; a lost race then costs the gas of a revert instead of nothing).
    * Throws on a revert (simulated or on-chain; `data.errorName` names it when it can be named). Returns null in a
    * dry run, else { receipt, hash, gas, sentAt, confirmedAt }. `onSent` runs once it is broadcast.
    */
-  async function send(wallet, { address, abi, functionName, args, priority = PRIORITY.other, dryRun = false, onSent }) {
-    const [sim, est] = await Promise.allSettled([
-      pub.simulateContract({ account: wallet.account, address, abi, functionName, args }),
-      // By address, not the local account, as eth_estimateGas from the sender.
-      pub.estimateContractGas({ account: wallet.account.address, address, abi, functionName, args }),
-    ]);
-    if (sim.status === "rejected") throw sim.reason;
-    if (est.status === "rejected") throw est.reason;
-    if (dryRun) return null;
-    const gas = withHeadroom(est.value);
+  async function send(wallet, { address, abi, functionName, args, priority = PRIORITY.other, dryRun = false, onSent, gas: fixedGas }) {
+    let gas = fixedGas;
+    if (gas === undefined || dryRun) {
+      const [sim, est] = await Promise.allSettled([
+        pub.simulateContract({ account: wallet.account, address, abi, functionName, args }),
+        // By address, not the local account, as eth_estimateGas from the sender.
+        pub.estimateContractGas({ account: wallet.account.address, address, abi, functionName, args }),
+      ]);
+      if (sim.status === "rejected") throw sim.reason;
+      if (est.status === "rejected") throw est.reason;
+      if (dryRun) return null;
+      gas = withHeadroom(est.value);
+    }
     const lane = laneOf(wallet.account.address);
     lane.inFlight += 1;
     try {
       const sent = await submit(wallet, lane, { to: address, data: encodeFunctionData({ abi, functionName, args }), gas }, priority);
       onSent?.(sent);
-      const r = await receipt(lane, sent);
+      const r = await receipt(lane, sent, priority <= PRIORITY.fill);
       const confirmedAt = now();
       if (r.status !== "success") {
         if (r.gasUsed * 100n >= gas * 99n) {

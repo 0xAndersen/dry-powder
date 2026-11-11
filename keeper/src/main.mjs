@@ -130,8 +130,35 @@ const opts = {
   // Settlement, add-on pokes, expiry sweeps, vault epochs and gas top-ups.
   slowTickMs: num("SLOW_TICK_MS", 3_000),
   receiptPollMs: num("RECEIPT_POLL_MS", a.chainId === 31337 ? 50 : 250),
+  urgentPollMs: num("URGENT_RECEIPT_POLL_MS", a.chainId === 31337 ? 25 : 100),
   urgentConcurrency: num("URGENT_CONCURRENCY", 6),
+  // Liquidations and fills are broadcast without a simulation first (URGENT_PRESIMULATE=1 restores it), at fixed
+  // gas limits: a lost race then costs the gas of a revert, and the action lands a round trip sooner.
+  urgentPresimulate: ["1", "true"].includes(String(env.URGENT_PRESIMULATE ?? "0")),
+  urgentGasFill: num("URGENT_GAS_FILL", 2_000_000),
+  urgentGasLiquidation: num("URGENT_GAS_LIQUIDATION", 500_000),
+  urgentGasPerKey: num("URGENT_GAS_PER_KEY", 300_000),
+  minPriceGwei: num("MIN_PRICE_GWEI", a.chainId === 5042002 ? 20 : 0),
   slowP95Ms: num("SLOW_P95_MS", 2_000),
+  // Volatility guard (GUARD=1): caps new opens on the Turbo BTC and ETH markets while prices, or the keeper, are
+  // too fast for the leverage they list. See guard.mjs.
+  guard: {
+    enabled: ["1", "true", "on"].includes(String(env.GUARD ?? "0").toLowerCase()),
+    markets: String(env.GUARD_MARKETS || "BTC-USD-TURBO,ETH-USD-TURBO").split(/[\s,]+/).filter(Boolean),
+    cap: num("GUARD_CAP", 1000),
+    theta: num("GUARD_THETA", 2),
+    jumpSigmas: num("GUARD_JUMP_SIGMAS", 6),
+    halfLifeS: num("GUARD_HALF_LIFE_S", 30),
+    cooldownS: num("GUARD_COOLDOWN_S", 60),
+    holdS: num("GUARD_HOLD_S", 3_000),
+    rearmS: num("GUARD_REARM_S", 600),
+    latencyP95Ms: num("GUARD_LATENCY_P95_MS", 1_000),
+    latencyMin: num("GUARD_LATENCY_MIN_SAMPLES", 3),
+    latencyWindowS: num("GUARD_LATENCY_WINDOW_S", 600),
+    stallMs: num("GUARD_STALL_MS", 5_000),
+    etaBp: num("GUARD_NOISE_BP", 0.5),
+    normalVol: { BTC: num("GUARD_NORMAL_VOL_BTC", 0.5), ETH: num("GUARD_NORMAL_VOL_ETH", 0.65) },
+  },
   settleMarketDelaySeconds: num("SETTLE_MARKET_DELAY_SECONDS", 0),
   settleEpochs: !["0", "false"].includes(String(env.SETTLE_EPOCHS ?? "1")),
   settlePositionsDelaySeconds: num("SETTLE_POSITIONS_DELAY_SECONDS", 600),
@@ -207,7 +234,9 @@ const sponsor = sponsorOn
     })
   : null;
 // The sponsor runs inside the keeper's slow loop, after its gas top-ups: both send from the funder's key.
-const op = makeOperator({ pub, publisher, keeper, funder, chainId: a.chainId, addresses: a, kraken, opts, log, background: sponsor ? [{ name: "sponsor", everyMs: 30_000, run: () => sponsor.tick() }] : [] });
+// The guard's calls are guardian-only: GUARDIAN_KEY, or the keeper's key when the deployment made it the guardian.
+const guardian = opts.guard.enabled && env.GUARDIAN_KEY ? wallet(env.GUARDIAN_KEY) : null;
+const op = makeOperator({ pub, publisher, keeper, funder, guardian, chainId: a.chainId, addresses: a, kraken, opts, log, background: sponsor ? [{ name: "sponsor", everyMs: 30_000, run: () => sponsor.tick() }] : [] });
 const actual = await pub.getChainId().catch((e) => { throw fatal(`no RPC reachable (${rpcUrls.join(", ")}): ${e?.shortMessage ?? e?.message ?? e}`); });
 if (actual !== a.chainId) throw fatal(`RPC is chain ${actual}, expected ${a.chainId}`);
 annotate("notice", `keeper started (${executorOnly ? "executor only" : "publisher + keeper"}): publisher ${publisher?.account.address ?? "none"}, keeper ${keeper.account.address}`);
