@@ -634,18 +634,20 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
       for (const id of job.ids) claimed.delete(id);
       fire(job);
     };
-    const fixed = (n) => (o.urgentPresimulate ? undefined : BigInt(n));
+    // Sent at once only when every item carries its price (fresh or reused): one that acts on the price already
+    // stored (an executor, a publisher without usable quotes) cannot know it is still there, so it is simulated.
+    const fixed = (items, n) => (o.urgentPresimulate || items.some((it) => !it.p.legs) ? undefined : BigInt(n));
     try {
       for (let i = 0; i < liqNow.length; i += o.batchSize) {
         const batch = liqNow.slice(i, i + o.batchSize);
         const upd = await updatesOf(batch);
-        go({ kind: "liquidation", ids: batch.map((x) => x.cid), functionName: "liquidateBatch", args: [batch.map((x) => x.v.key), upd.data], legs: upd.legs, priority: PRIORITY.liquidation, gas: fixed(o.urgentGasLiquidation + o.urgentGasPerKey * batch.length) });
+        go({ kind: "liquidation", ids: batch.map((x) => x.cid), functionName: "liquidateBatch", args: [batch.map((x) => x.v.key), upd.data], legs: upd.legs, priority: PRIORITY.liquidation, gas: fixed(batch, o.urgentGasLiquidation + o.urgentGasPerKey * batch.length) });
       }
       for (const f of fillsNow) {
         const pos = book.posBy.get(f.x.trader.toLowerCase() + f.x.priceId.toLowerCase());
         if (pos && liqKeys.has(pos.key.toLowerCase()) && f.x.orderType !== 0 && f.x.orderType !== 4) continue;
         const upd = await updatesOf([f]);
-        go({ kind: "fill", ids: [f.cid], orderId: f.x.id, functionName: "executeOrder", args: [f.x.id, upd.data], legs: upd.legs, priority: PRIORITY.fill, gas: fixed(o.urgentGasFill) });
+        go({ kind: "fill", ids: [f.cid], orderId: f.x.id, functionName: "executeOrder", args: [f.x.id, upd.data], legs: upd.legs, priority: PRIORITY.fill, gas: fixed([f], o.urgentGasFill) });
       }
     } finally {
       for (const id of claimed) inflight.delete(id);

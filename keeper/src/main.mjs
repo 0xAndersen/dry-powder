@@ -313,7 +313,7 @@ while (!stopping && (!runFor || Date.now() - started < runFor)) {
   }
   await new Promise((r) => setTimeout(r, Math.max(50, tickMs - (Date.now() - t0)) * (failures ? Math.min(8, failures) : 1)));
 }
-const final = speed();
+const final = { ...speed(), gasUsed: op.health().gasUsed };
 await op.stop();
 log("stop", JSON.stringify({ ...op.stats, ...final }));
 process.exit(0);
