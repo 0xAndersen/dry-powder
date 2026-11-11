@@ -8,6 +8,7 @@ import { CommandPalette } from "@/components/command-palette";
 import { FollowWatcher } from "@/components/follow-watcher";
 import { MobileNav } from "@/components/mobile-nav";
 import { ReferralCapture } from "@/components/referral/referral";
+import { RetentionLayer } from "@/components/retention/retention-layer";
 import { ServiceWorkerManager } from "@/components/pwa";
 import { RiskWatcher } from "@/components/risk-watcher";
 import { SiteFooter } from "@/components/site-footer";
@@ -85,6 +86,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <AlertWatcher />
       <RiskWatcher />
       <FollowWatcher />
+      <RetentionLayer />
       <CommandPalette />
       <Toasts />
     </>

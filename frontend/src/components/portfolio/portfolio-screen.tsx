@@ -10,6 +10,7 @@ import { PnlCurve } from "@/components/portfolio/pnl-curve";
 import { Journal } from "@/components/portfolio/journal";
 import { PrizeCard } from "@/components/prizes/prize-card";
 import { useApp } from "@/components/providers";
+import { PortfolioRetention } from "@/components/retention/portfolio-links";
 import { ShareSheet } from "@/components/social/share-sheet";
 import { Tip } from "@/components/tip";
 import { useAccountData } from "@/hooks/use-account-data";
@@ -395,6 +396,8 @@ export function PortfolioScreen() {
           )}
         </section>
       </div>
+
+      {!view.watching ? <PortfolioRetention address={address} /> : null}
 
       {!view.watching ? (
         <Challenges

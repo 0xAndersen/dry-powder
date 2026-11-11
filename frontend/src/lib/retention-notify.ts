@@ -87,3 +87,21 @@ export function reviewMinuteUtc(offsetMinutes: number, localMinuteOfWeek = 9 * 6
   const week = 7 * 24 * 60;
   return (((localMinuteOfWeek + offsetMinutes) % week) + week) % week;
 }
+
+/**
+ * Minutes after Monday 00:00 UTC that the reminder is due. Weeks end on Monday 00:00 UTC, so east of UTC, where
+ * Monday 09:00 comes before that, the reminder waits for the week to end (Auckland gets it at 13:00).
+ * keeper/src/push.mjs applies the same rule.
+ */
+export function reviewDelayMinutes(atMinuteUtc: number): number {
+  const week = 7 * 24 * 60;
+  return Math.max(0, atMinuteUtc >= week / 2 ? atMinuteUtc - week : atMinuteUtc);
+}
+
+/** The latest time (unix seconds) at or before `now` that the weekly reminder was due. */
+export function reviewDueAt(now: number, atMinuteUtc: number): number {
+  const day = Math.floor(now / 86_400);
+  const monday = (day - ((day + 3) % 7)) * 86_400;
+  const due = monday + reviewDelayMinutes(atMinuteUtc) * 60;
+  return due > now ? due - 7 * 86_400 : due;
+}

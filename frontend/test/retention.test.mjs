@@ -42,7 +42,7 @@ import {
   weekKey,
   weekStart,
 } from "../src/lib/retention-week.ts";
-import { PUSH_DAILY_CAP, kindOfTag, localDayKey, reviewMinuteUtc, reviveBudget, takePush } from "../src/lib/retention-notify.ts";
+import { PUSH_DAILY_CAP, kindOfTag, localDayKey, reviewDelayMinutes, reviewDueAt, reviewMinuteUtc, reviveBudget, takePush } from "../src/lib/retention-notify.ts";
 import { MACRO_EVENTS, easternToUtc, upcomingMacro } from "../src/lib/retention-calendar.ts";
 import { alertCues, fundingAprBps, fundingCues, fundingPer8h, isUnusualFunding, positionCues } from "../src/lib/retention-today.ts";
 
@@ -61,7 +61,8 @@ test("a new trader's desk starts with limits on; an existing trader's with none"
   assert.equal(fresh.applied.dailyLoss, 100);
   assert.equal(fresh.sessionMinutes, 60);
   const off = newDesk("off", NOW);
-  assert.deepEqual(off.applied, { dailyLoss: null, dailyMargin: null, maxLeverage: null, coolOff: null });
+  assert.deepEqual(off.applied, { dailyLoss: null, dailyMargin: null, coolOff: null });
+  assert.equal(off.sessionMinutes, 0, "the session check comes with the limits");
   const migrated = newDesk("migrated", NOW, { dailyLoss: 250, coolOff: 15 });
   assert.equal(migrated.applied.dailyLoss, 250);
   assert.equal(migrated.applied.coolOff, 15);
@@ -73,7 +74,7 @@ test("which way is looser: a higher cap, no cap at all, or a shorter cool-off", 
   assert.equal(isLooser("dailyLoss", 100, 50), false);
   assert.equal(isLooser("dailyLoss", 100, null), true);
   assert.equal(isLooser("dailyLoss", null, 100), false);
-  assert.equal(isLooser("maxLeverage", 10, 25), true);
+  assert.equal(isLooser("dailyMargin", 500, 900), true);
   assert.equal(isLooser("coolOff", 60, 15), true);
   assert.equal(isLooser("coolOff", 15, 60), false);
   assert.equal(isLooser("coolOff", 60, null), true);
@@ -126,19 +127,21 @@ test("removing a limit waits like a raise; asking again restarts the wait; lower
 
 test("the guard: a looser value written elsewhere is rolled back and scheduled; a tighter one is adopted", () => {
   const desk = newDesk("defaults", NOW);
-  const looser = reconcile(desk, { dailyLoss: 500, maxLeverage: null, coolOff: 60 }, NOW);
+  const looser = reconcile(desk, { dailyLoss: 500, coolOff: 60 }, NOW);
   assert.deepEqual(looser.restore, { dailyLoss: 100 });
   assert.deepEqual(looser.scheduled, ["dailyLoss"]);
   assert.equal(looser.desk.pending.dailyLoss?.value, 500);
   assert.equal(looser.desk.pending.dailyLoss?.effectiveAt, NOW + RAISE_DELAY);
 
-  const tighter = reconcile(desk, { dailyLoss: 30, maxLeverage: 20, coolOff: 240 }, NOW);
+  const removed = reconcile(desk, { dailyLoss: 100, coolOff: null }, NOW);
+  assert.deepEqual(removed.restore, { coolOff: 60 }, "switching the cool-off off waits too");
+
+  const tighter = reconcile(desk, { dailyLoss: 30, coolOff: 240 }, NOW);
   assert.deepEqual(tighter.restore, {});
   assert.equal(tighter.desk.applied.dailyLoss, 30);
-  assert.equal(tighter.desk.applied.maxLeverage, 20);
   assert.equal(tighter.desk.applied.coolOff, 240);
 
-  const same = reconcile(desk, { dailyLoss: 100, maxLeverage: null, coolOff: 60 }, NOW);
+  const same = reconcile(desk, { dailyLoss: 100, coolOff: 60 }, NOW);
   assert.equal(same.desk, desk, "nothing changed, nothing rewritten");
 });
 
@@ -218,7 +221,10 @@ test("loss limit use and the on-chain budget check", () => {
   assert.equal(lossUse(100, { realised: usd(10), margin: 0n, trades: 1, liquidations: 0 }, 0n), 0);
   assert.equal(lossUse(null, null, 0n), null);
   assert.equal(chainBudgetState(500, usd(500)), "match");
-  assert.equal(chainBudgetState(500, 0n), "apply");
+  assert.equal(chainBudgetState(500, 0n), "apply", "no budget on-chain yet");
+  assert.equal(chainBudgetState(500, usd(800)), "apply", "the desk was lowered, or a raise came due");
+  assert.equal(chainBudgetState(500, usd(300)), "chain-tighter", "never loosened from here");
+  assert.equal(chainBudgetState(null, usd(300)), "chain-tighter");
   assert.equal(chainBudgetState(null, 0n), "match", "no budget on the desk and none on-chain");
   assert.equal(chainBudgetState(500, null), "unknown");
 });
@@ -226,10 +232,10 @@ test("loss limit use and the on-chain budget check", () => {
 test("a stored desk is revived defensively", () => {
   assert.equal(reviveDesk(null), null);
   assert.equal(reviveDesk({ v: 2 }), null);
-  const desk = reviveDesk({ v: 1, origin: "defaults", applied: { dailyLoss: "75", dailyMargin: -5, maxLeverage: 25.4, coolOff: 60 }, pending: { dailyLoss: { value: 90, requestedAt: 1, effectiveAt: 2 } }, sessionMinutes: 0.25, pause: { since: 5, until: null, liftAt: null } });
+  const desk = reviveDesk({ v: 1, origin: "defaults", applied: { dailyLoss: "75", dailyMargin: -5, coolOff: 60.5 }, pending: { dailyLoss: { value: 90, requestedAt: 1, effectiveAt: 2 } }, sessionMinutes: 0.25, pause: { since: 5, until: null, liftAt: null } });
   assert.equal(desk.applied.dailyLoss, 75);
   assert.equal(desk.applied.dailyMargin, null);
-  assert.equal(desk.applied.maxLeverage, 25);
+  assert.equal(desk.applied.coolOff, 60.5);
   assert.equal(desk.sessionMinutes, 0.25, "a shortened session check is honoured");
   assert.deepEqual(desk.pause, { since: 5, until: null, liftAt: null });
   assert.equal(effectiveLimits(desk, 10).dailyLoss, 90);
@@ -527,6 +533,19 @@ test("notifications: kinds from tags, stored budgets, local days and the relay's
   assert.equal(reviewMinuteUtc(-540), 0);
   // Auckland (UTC+13): Sunday 20:00 UTC, the end of the UTC week.
   assert.equal(reviewMinuteUtc(-780), 7 * 24 * 60 - 4 * 60);
+});
+
+test("notifications: the Monday reminder is due at 09:00 local once the UTC week has ended", () => {
+  const monday = utc(2026, 11, 9);
+  // New York: 14:00 UTC on Monday.
+  assert.equal(reviewDelayMinutes(reviewMinuteUtc(300)), 14 * 60);
+  assert.equal(reviewDueAt(monday + 15 * H, reviewMinuteUtc(300)), monday + 14 * H);
+  assert.equal(reviewDueAt(monday + 13 * H, reviewMinuteUtc(300)), monday + 14 * H - WEEK, "before it: last week's");
+  // Auckland's Monday 09:00 comes before the week ends: it waits for Monday 00:00 UTC (13:00 there).
+  assert.equal(reviewDelayMinutes(reviewMinuteUtc(-780)), 0);
+  assert.equal(reviewDueAt(monday + H, reviewMinuteUtc(-780)), monday);
+  // Hawaii (UTC-10): 19:00 UTC.
+  assert.equal(reviewDueAt(monday + 20 * H, reviewMinuteUtc(600)), monday + 19 * H);
 });
 
 // ─────────────────────────────── Macro calendar ───────────────────────────────

@@ -22,10 +22,14 @@ export const LIFT_DELAY = 48 * 3_600;
 /** The break the session check offers. */
 export const BREAK_SECONDS = 10 * 60;
 
-export type LimitKey = "dailyLoss" | "dailyMargin" | "maxLeverage" | "coolOff";
-export const LIMIT_KEYS: readonly LimitKey[] = ["dailyLoss", "dailyMargin", "maxLeverage", "coolOff"];
+/**
+ * The desk's limits. (The personal leverage cap stays a Settings preference that applies at once both ways: it
+ * shapes the ticket's choices rather than refusing a trade.)
+ */
+export type LimitKey = "dailyLoss" | "dailyMargin" | "coolOff";
+export const LIMIT_KEYS: readonly LimitKey[] = ["dailyLoss", "dailyMargin", "coolOff"];
 /** The limits whose value in force lives in the app's existing settings (`prefs`); the margin budget lives here. */
-export const PREF_KEYS: readonly LimitKey[] = ["dailyLoss", "maxLeverage", "coolOff"];
+export const PREF_KEYS: readonly LimitKey[] = ["dailyLoss", "coolOff"];
 
 /** Null is "no limit" for every key: the loosest setting. */
 export type DeskLimits = Record<LimitKey, number | null>;
@@ -48,7 +52,7 @@ export type Desk = {
   /** The values in force (the guard compares the app's settings with these). */
   applied: DeskLimits;
   pending: Partial<Record<LimitKey, Pending>>;
-  /** Minutes of active trading between session checks. */
+  /** Minutes of active trading between session checks; 0: no session check. */
   sessionMinutes: number;
   breakUntil: number | null;
   pause: Pause | null;
@@ -57,14 +61,14 @@ export type Desk = {
 };
 
 /** A new trader's desk: limits on, sized for practice-sized trades (50 at 10x is the Simple default). */
-export const DEFAULT_LIMITS: DeskLimits = { dailyLoss: 100, dailyMargin: 1_000, maxLeverage: null, coolOff: 60 };
+export const DEFAULT_LIMITS: DeskLimits = { dailyLoss: 100, dailyMargin: 1_000, coolOff: 60 };
 export const DEFAULT_SESSION_MINUTES = 60;
-export const SESSION_CHOICES = [30, 60, 90, 120] as const;
+/** 0 turns the session check off. */
+export const SESSION_CHOICES = [0, 30, 60, 90, 120] as const;
 export const COOL_OFF_CHOICES = [15, 60, 240] as const;
-export const LEVERAGE_CHOICES = [10, 25, 50, 100, 250] as const;
 
 /** For a cap, a lower number is tighter; for the cool-off, a longer pause is. */
-const LOWER_IS_TIGHTER: Record<LimitKey, boolean> = { dailyLoss: true, dailyMargin: true, maxLeverage: true, coolOff: false };
+const LOWER_IS_TIGHTER: Record<LimitKey, boolean> = { dailyLoss: true, dailyMargin: true, coolOff: false };
 
 /** True when moving `key` from `from` to `to` loosens it (which then waits RAISE_DELAY). */
 export function isLooser(key: LimitKey, from: number | null, to: number | null): boolean {
@@ -74,12 +78,11 @@ export function isLooser(key: LimitKey, from: number | null, to: number | null):
   return LOWER_IS_TIGHTER[key] ? to > from : to < from;
 }
 
-/** A positive finite number (an integer for leverage), or null. */
+/** A positive finite number (minutes for the cool-off, collateral units otherwise), or null. */
 export function cleanLimit(key: LimitKey, value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return null;
-  if (key === "maxLeverage") return Math.max(1, Math.min(10_000, Math.round(n)));
   if (key === "coolOff") return Math.min(7 * 24 * 60, n);
   return Math.min(1e12, Math.round(n * 100) / 100);
 }
@@ -89,9 +92,11 @@ export function newDesk(origin: Desk["origin"], now: number, legacy?: Partial<De
     origin === "defaults"
       ? { ...DEFAULT_LIMITS }
       : origin === "migrated"
-        ? { dailyLoss: legacy?.dailyLoss ?? null, dailyMargin: legacy?.dailyMargin ?? null, maxLeverage: legacy?.maxLeverage ?? null, coolOff: legacy?.coolOff ?? null }
-        : { dailyLoss: null, dailyMargin: null, maxLeverage: null, coolOff: null };
-  return { v: 1, origin, createdAt: now, applied, pending: {}, sessionMinutes: DEFAULT_SESSION_MINUTES, breakUntil: null, pause: null, reviewReminder: false };
+        ? { dailyLoss: legacy?.dailyLoss ?? null, dailyMargin: legacy?.dailyMargin ?? null, coolOff: legacy?.coolOff ?? null }
+        : { dailyLoss: null, dailyMargin: null, coolOff: null };
+  // The session check comes with the limits: on for a new trader and for one who had set limits, off otherwise.
+  const sessionMinutes = origin === "off" ? 0 : DEFAULT_SESSION_MINUTES;
+  return { v: 1, origin, createdAt: now, applied, pending: {}, sessionMinutes, breakUntil: null, pause: null, reviewReminder: false };
 }
 
 /** Restores a stored desk, or null when it is missing or not one. */
@@ -118,8 +123,8 @@ export function reviveDesk(stored: unknown): Desk | null {
     createdAt: Number(s.createdAt) || 0,
     applied,
     pending,
-    // Any positive length is honoured (a test can shorten it); the desk offers SESSION_CHOICES.
-    sessionMinutes: Number.isFinite(minutes) && minutes > 0 && minutes <= 24 * 60 ? minutes : DEFAULT_SESSION_MINUTES,
+    // Any length is honoured (a test can shorten it); the desk offers SESSION_CHOICES.
+    sessionMinutes: Number.isFinite(minutes) && minutes >= 0 && minutes <= 24 * 60 ? minutes : DEFAULT_SESSION_MINUTES,
     breakUntil: Number.isFinite(s.breakUntil) ? Number(s.breakUntil) : null,
     pause,
     reviewReminder: s.reviewReminder === true,
@@ -158,7 +163,7 @@ export function effectiveLimit(desk: Desk, key: LimitKey, now: number): number |
 }
 
 export function effectiveLimits(desk: Desk, now: number): DeskLimits {
-  return { dailyLoss: effectiveLimit(desk, "dailyLoss", now), dailyMargin: effectiveLimit(desk, "dailyMargin", now), maxLeverage: effectiveLimit(desk, "maxLeverage", now), coolOff: effectiveLimit(desk, "coolOff", now) };
+  return { dailyLoss: effectiveLimit(desk, "dailyLoss", now), dailyMargin: effectiveLimit(desk, "dailyMargin", now), coolOff: effectiveLimit(desk, "coolOff", now) };
 }
 
 /** Moves raises whose time has come into `applied`. */
@@ -369,11 +374,15 @@ export function lossUse(limit: number | null, today: DayFigures | null, unrealis
 }
 
 /**
- * The trader's on-chain daily budget for their trading key, compared with the desk's. "apply" when the chain should
- * be brought in line (the desk is tighter, or a raise has come due), "match" when it already is.
+ * The trading key's on-chain daily margin budget (`AgentAccount.budgets(agent).perDay`, 0: none) compared with the
+ * desk's budget in force. "apply": the chain should be brought in line (no budget there yet, the desk was lowered,
+ * or a raise has come due); "chain-tighter": the chain is already tighter (set elsewhere), and the desk never
+ * loosens it; "match": in line.
  */
-export function chainBudgetState(deskBudget: number | null, chainPerDay: bigint | null): "match" | "apply" | "unknown" {
+export function chainBudgetState(deskBudget: number | null, chainPerDay: bigint | null): "match" | "apply" | "chain-tighter" | "unknown" {
   if (chainPerDay === null) return "unknown";
   const want = deskBudget === null ? 0n : units(deskBudget);
-  return want === chainPerDay ? "match" : "apply";
+  if (want === chainPerDay) return "match";
+  if (want === 0n) return "chain-tighter";
+  return chainPerDay === 0n || want < chainPerDay ? "apply" : "chain-tighter";
 }

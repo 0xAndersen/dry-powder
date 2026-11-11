@@ -37,7 +37,7 @@ const MESSAGES: Record<string, string> = {
   OrderHasExpired: "This order has expired. A keeper will sweep it and refund what it held.",
   NothingToCancel: "There is nothing to cancel: the order has not expired or is already gone.",
   ReferrerAlreadySet: "This account already has a referrer. A referrer is set once and cannot be changed.",
-  DailyBudgetExceeded: "This key has used its spending budget for today (UTC). Raise the budget under instant trading or wait for tomorrow.",
+  DailyBudgetExceeded: "This trading key has used its daily margin budget (UTC). New positions reopen at 00:00 UTC; the Risk Desk shows the budget.",
   AccountExists: "This wallet already has a trading account.",
   InsufficientOracleFee: "The oracle fee sent with the transaction was too low. Try again.",
   RefundFailed: "The oracle fee refund could not be delivered to your account.",
