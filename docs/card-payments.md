@@ -128,8 +128,9 @@ The owner's checklist; details in [`ops/onramp-session/README.md`](../ops/onramp
   summarised, not checked (`rampWidgetUrl` in `lib/onramp.ts`). The CCTP leg uses Circle's mainnet CCTP V2
   addresses (the ones Arc's docs list, same on every EVM mainnet) and Base's native USDC; verify both before
   enabling Ramp.
-- Apple Pay inside an iframe needs Safari 17 or later; where the embedded window cannot take a payment, "Open it in
-  a new window instead" is the way out, and that window sends the app no events (the balance still confirms).
+- Apple Pay and Google Pay inside the embedded window depend on the browser supporting payments in a cross-origin
+  frame (older Safari versions do not; not tested here). Where the embedded window cannot take a payment, "Open it
+  in a new window instead" is the way out; that window sends the app no events, and the balance still confirms.
 
 ## Code map
 

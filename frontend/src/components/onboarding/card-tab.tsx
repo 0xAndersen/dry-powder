@@ -259,7 +259,8 @@ export function CardTab({ onDone }: { onDone: () => void }) {
   // Pick up a purchase that was still on its way when the tab last closed; stop watching when it closes again.
   useEffect(() => {
     const pending = pendingPurchase.get();
-    if (pending && pending.chainId === cfg.chainId) {
+    // A purchase on Base is only watched where this deployment still has the Base route.
+    if (pending && pending.chainId === cfg.chainId && (pending.network === "arc" || baseSource)) {
       const source = pending.network === "base" ? baseSource : null;
       const read = source ? () => sourceUsdcBalance(source, pending.address) : arcBalance(pending.token, pending.address);
       follow(resumePending(pending, { readBalance: read }), {
@@ -390,18 +391,13 @@ export function CardTab({ onDone }: { onDone: () => void }) {
   }
 
   const busy = flow.phase === "running" || flow.phase === "bridging";
-  const unit = (v: bigint) => (practice ? `${money(v)} practice dollars` : `$${money(v)}`);
-  const destination = practice
+  const destination: { label: string; address: Address | null; then?: string } = practice
     ? practiceDest
-      ? `${intoAccount ? "Your trading account" : "Your wallet"}, ${shortAddress(practiceDest)}`
-      : "Sign in first"
+      ? { label: intoAccount ? "Your trading account" : "Your wallet", address: practiceDest }
+      : { label: "Sign in first", address: null }
     : choice === "ramp"
-      ? baseAccount
-        ? `${shortAddress(baseAccount)} on Base, then ${wallet.address ? shortAddress(wallet.address) : "you"} on Arc`
-        : "Your browser wallet on Base"
-      : wallet.address
-        ? `${shortAddress(wallet.address)} on Arc`
-        : "Sign in first";
+      ? { label: "Your browser wallet on Base", address: baseAccount, then: "then your address on Arc" }
+      : { label: wallet.address ? "Your address on Arc" : "Sign in first", address: wallet.address ?? null };
   const blocker = !wallet.connected
     ? null
     : wallet.wrongNetwork
@@ -477,12 +473,28 @@ export function CardTab({ onDone }: { onDone: () => void }) {
       <dl className="grid gap-1.5 text-[0.8125rem]" data-testid="card-summary">
         <div className="kv">
           <dt>You pay</dt>
-          <dd className="num">{check.ok ? (practice ? `${unit(check.amount)} (simulated)` : `${unit(check.amount)} by card, Apple Pay or Google Pay`) : "—"}</dd>
+          <dd>
+            {check.ok ? (
+              <>
+                <span className="num">{practice ? money(check.amount) : `$${money(check.amount)}`}</span>
+                {practice ? " practice dollars (simulated)" : " by card, Apple Pay or Google Pay"}
+              </>
+            ) : (
+              "—"
+            )}
+          </dd>
         </div>
         <div className="kv">
           <dt>Arrives at</dt>
-          <dd className="num" data-testid="card-destination">
-            {destination}
+          <dd data-testid="card-destination">
+            {destination.label}
+            {destination.address ? (
+              <>
+                {", "}
+                <span className="num">{shortAddress(destination.address)}</span>
+              </>
+            ) : null}
+            {destination.then ? `, ${destination.then}` : null}
           </dd>
         </div>
       </dl>

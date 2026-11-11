@@ -294,7 +294,7 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
   return (
     <Sheet title="Funds" description="Add money, bring USDC from another chain, or take it out." onClose={onClose} testId="funds-sheet" wide>
       <div className="grid gap-4">
-        <div className="segmented" role="tablist" aria-label="Funds">
+        <div className="segmented [grid-auto-columns:auto]" role="tablist" aria-label="Funds">
           {TABS.filter((t) => t.key !== "card" || cardTabShown(cfg)).map((t) => (
             <button key={t.key} type="button" role="tab" aria-pressed={tab === t.key} aria-selected={tab === t.key} onClick={() => setTab(t.key)} data-testid={`funds-tab-${t.key}`}>
               {t.label}
