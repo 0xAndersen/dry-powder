@@ -57,6 +57,14 @@ export function rememberedPasskeys(list: readonly PasskeyRecord[]): PasskeyRecor
 }
 
 // ───────────────────────────── Unlocked key (memory only) ─────────────────────────────
+//
+// Why memory and not sessionStorage: a page change no longer reloads the page (in-app links and the Simple/Advanced
+// switch navigate client-side, see hooks/use-app-navigate.ts), so this module, and the key in it, lives for the whole
+// visit in the tab. Writing the key to sessionStorage would also survive a reload, but it would put a key that
+// controls funds where any script on the origin reads it in one line (on GitHub Pages that origin is shared with the
+// owner's other sites, and sessionStorage follows the tab to them), and where a browser's session restore can write
+// it to disk. The cost of memory: a reload, a new tab or closing the tab asks the passkey again, one Face ID or
+// Touch ID prompt.
 
 type Unlocked = { credentialId: string; address: Address; key: Hex };
 let unlocked: Unlocked | null = null;
