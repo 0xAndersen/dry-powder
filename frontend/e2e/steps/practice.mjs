@@ -50,7 +50,12 @@ export default async function practice({ step, browser, newPage, read, addresses
       const [scroll, inner] = await p.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
       if (scroll > inner + 1) throw new Error(`horizontal overflow at 360px: ${scroll} > ${inner}`);
       await snap(p, "60-practice-first-visit");
-      return "Simple, no dialog, nothing stored; Practice selected; passkey button visible at 360px";
+      // On a phone the toggle sits at the left of the header: the locked note still opens fully on screen.
+      await p.getByTestId("network-live").click();
+      const box = await p.getByTestId("live-locked").boundingBox();
+      if (!box || box.x < 0 || box.x + box.width > inner + 1) throw new Error(`the Live note is cut off at 360px: ${JSON.stringify(box)}`);
+      await p.keyboard.press("Escape");
+      return "Simple, no dialog, nothing stored; Practice selected; passkey button visible and the Live note on screen at 360px";
     } finally {
       await context.close();
     }

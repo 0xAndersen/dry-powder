@@ -38,7 +38,8 @@ function Wordmark() {
         <rect x="6.5" y="12.25" width="11" height="5.25" rx="1.5" fill="var(--color-accent)" />
         <path d="M6.5 9.25h11" stroke="var(--color-text)" strokeWidth="1.25" strokeLinecap="round" strokeDasharray="1.5 2.25" opacity="0.55" />
       </svg>
-      <span className="wide text-[1.0625rem] leading-none lg:hidden min-[1680px]:inline">Dry Powder</span>
+      {/* Phones and small tablets show the mark alone: the header row also holds Practice | Live and the wallet. */}
+      <span className="wide hidden text-[1.0625rem] leading-none md:inline lg:hidden min-[1680px]:inline">Dry Powder</span>
     </AppLink>
   );
 }
@@ -150,11 +151,10 @@ function WatchControl() {
   return (
     <div className="relative" ref={rootRef}>
       <button type="button" className="btn btn-ghost h-8 px-1.5 sm:px-2" aria-label="Watch an account" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)}>
-        <svg className="sm:hidden" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+        <svg className="min-[1680px]:hidden" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
           <path d="M1.5 9s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5Z" fill="none" stroke="currentColor" strokeWidth="1.5" />
           <circle cx="9" cy="9" r="2.2" fill="currentColor" />
         </svg>
-        <span className="hidden sm:inline min-[1680px]:hidden">Watch</span>
         <span className="hidden min-[1680px]:inline">Watch an account</span>
       </button>
       {open ? (
@@ -211,10 +211,10 @@ export function Header() {
                 key={item.route}
                 route={item.route}
                 aria-current={active ? "page" : undefined}
-                className={`relative flex items-center whitespace-nowrap px-2 text-sm font-medium 2xl:px-3 ${active ? "text-text" : "text-muted hover:text-text"}`}
+                className={`relative flex items-center whitespace-nowrap px-1.5 text-[0.8125rem] font-medium xl:px-2 xl:text-sm 2xl:px-3 ${active ? "text-text" : "text-muted hover:text-text"}`}
               >
                 {item.label}
-                {active ? <span aria-hidden="true" className="absolute inset-x-2 bottom-0 h-0.5 bg-accent 2xl:inset-x-3" /> : null}
+                {active ? <span aria-hidden="true" className="absolute inset-x-1.5 bottom-0 h-0.5 bg-accent xl:inset-x-2 2xl:inset-x-3" /> : null}
               </AppLink>
             );
           })}
@@ -229,12 +229,12 @@ export function Header() {
             </span>
           ) : null}
           <NetworkStatus />
-          <NetworkToggle />
-          <ModeSwitch current="advanced" className="hidden sm:inline-grid" />
+          <NetworkToggle tight />
+          <ModeSwitch current="advanced" className="hidden sm:inline-grid" tight />
           <WatchControl />
           <HelpButton className="hidden sm:inline-flex" />
           <SettingsButton className="hidden sm:inline-flex" />
-          <WalletButton />
+          <WalletButton tight />
         </div>
       </div>
     </header>

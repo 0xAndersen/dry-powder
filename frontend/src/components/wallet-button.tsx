@@ -34,9 +34,10 @@ function PasskeyIcon() {
  * Connect / switch-network / account menu, and the home of the sign-in and funds sheets. Connect follows
  * useSignIn(): the browser wallet at once when it is the trader's way in, otherwise the sign-in sheet (passkey,
  * browser wallet, practice on this device). The passkey way in is offered at every width. Other screens open the
- * sheets with `openSignIn()` and `openFunds()` from components/onboarding/open-sheets.
+ * sheets with `openSignIn()` and `openFunds()` from components/onboarding/open-sheets. `tight`: a crowded header
+ * (Advanced, next to the nav), where the passkey button keeps its word for the widest screens and shows its icon.
  */
-export function WalletButton() {
+export function WalletButton({ tight = false }: { tight?: boolean }) {
   const { config, chain } = useApp();
   const wallet = useWallet();
   const { connector: activeConnector } = useAccount();
@@ -113,7 +114,7 @@ export function WalletButton() {
           data-testid="open-sign-in"
         >
           <PasskeyIcon />
-          <span className="hidden sm:inline">Passkey</span>
+          <span className={tight ? "hidden 2xl:inline" : "hidden sm:inline"}>Passkey</span>
         </button>
         <button
           type="button"
@@ -133,7 +134,7 @@ export function WalletButton() {
           {connecting ? <span className="spinner" aria-hidden="true" /> : null}
           {connecting ? "Connecting" : (
             <>
-              Connect<span className="hidden sm:inline">&nbsp;wallet</span>
+              Connect<span className={tight ? "hidden sm:inline lg:hidden xl:inline" : "hidden sm:inline"}>&nbsp;wallet</span>
             </>
           )}
         </button>

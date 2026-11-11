@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNetwork } from "@/components/network/network-context";
 import { Sheet } from "@/components/ui/sheet";
 import { useLocalStore } from "@/hooks/use-local-store";
@@ -20,15 +20,18 @@ function LockIcon() {
 /**
  * Practice | Live, in the Simple and Advanced headers. Practice is the default. Live is locked while no live
  * deployment is configured; the first switch to it asks for confirmation and offers loss limits. Going back to
- * Practice is instant: lowering risk never waits.
+ * Practice is instant: lowering risk never waits. `tight`: narrower segments below the widest screens (Advanced header).
  */
-export function NetworkToggle({ className = "" }: { className?: string }) {
+export function NetworkToggle({ className = "", tight = false }: { className?: string; tight?: boolean }) {
   const net = useNetwork();
   const [confirmations, setConfirmations] = useLocalStore(liveConfirmations);
   const [lockedOpen, setLockedOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const liveKey = net.live ? String(net.live.chainId) : null;
+
+  // Where the note goes: under the toggle, kept on screen (on phones the toggle sits at the left of the header).
+  const [place, setPlace] = useState<{ left: number; width: number } | null>(null);
 
   useEffect(() => {
     if (!lockedOpen) return;
@@ -44,6 +47,22 @@ export function NetworkToggle({ className = "" }: { className?: string }) {
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey);
     };
+  }, [lockedOpen]);
+
+  useLayoutEffect(() => {
+    if (!lockedOpen) return;
+    const fit = () => {
+      const root = rootRef.current;
+      if (!root) return;
+      const box = root.getBoundingClientRect();
+      const viewport = document.documentElement.clientWidth;
+      const width = Math.min(288, viewport - 32);
+      const left = Math.max(16, Math.min(box.right - width, viewport - 16 - width));
+      setPlace({ left: left - box.left, width });
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
   }, [lockedOpen]);
 
   const pick = (mode: NetworkMode) => {
@@ -63,7 +82,7 @@ export function NetworkToggle({ className = "" }: { className?: string }) {
   const locked = !net.live;
   return (
     <div className={`relative ${className}`} ref={rootRef}>
-      <div className="mode-switch net-switch" role="group" aria-label="Practice or Live" data-testid="network-toggle" data-mode={net.mode}>
+      <div className="mode-switch net-switch" role="group" aria-label="Practice or Live" data-tight={tight ? "" : undefined} data-testid="network-toggle" data-mode={net.mode}>
         <button type="button" aria-pressed={net.mode === "practice"} data-net="practice" onClick={() => pick("practice")} data-testid="network-practice">
           {NETWORK_LABEL.practice}
         </button>
@@ -84,7 +103,12 @@ export function NetworkToggle({ className = "" }: { className?: string }) {
         </button>
       </div>
       {lockedOpen ? (
-        <div role="status" className="panel absolute right-0 top-full z-40 mt-2 w-[min(18rem,calc(100vw-2rem))] p-3 text-[0.8125rem] shadow-[0_12px_32px_rgba(4,8,14,0.35)]" data-testid="live-locked">
+        <div
+          role="status"
+          className={`panel absolute top-full z-40 mt-2 p-3 text-[0.8125rem] shadow-[0_12px_32px_rgba(4,8,14,0.35)] ${place ? "" : "right-0 w-[min(18rem,calc(100vw-2rem))]"}`}
+          style={place ? { left: place.left, width: place.width } : undefined}
+          data-testid="live-locked"
+        >
           <p className="font-semibold text-text">{LIVE_LOCKED_TEXT}.</p>
           <p className="mt-1 text-muted">Until then everything here uses practice dollars on Arc Testnet: the same markets and rules, no real money.</p>
         </div>

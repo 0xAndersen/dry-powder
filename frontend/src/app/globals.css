@@ -1339,6 +1339,34 @@
     color: var(--color-panel);
   }
 
+  /* The Advanced header holds the nav, both switches and the wallet: narrower segments until the widest screens. */
+  .mode-switch[data-tight] > button {
+    padding: 0 0.5rem;
+  }
+
+  @media (min-width: 96rem) {
+    .mode-switch[data-tight] > button {
+      padding: 0 0.75rem;
+    }
+  }
+
+  /* Between the laptop breakpoints the nav fills the Advanced header: Simple / Advanced shows only the way out. */
+  @media (min-width: 64rem) and (max-width: 79.99rem) {
+    .mode-switch[data-tight="collapse"] {
+      border-color: transparent;
+      background: transparent;
+      padding: 0;
+    }
+
+    .mode-switch[data-tight="collapse"] > button[aria-pressed="true"] {
+      display: none;
+    }
+
+    .mode-switch[data-tight="collapse"] > button:hover {
+      color: var(--color-text);
+    }
+  }
+
   /* Market tile: flat paper, a hairline, and the price as the loudest thing in it. */
   .s-tile {
     display: flex;
