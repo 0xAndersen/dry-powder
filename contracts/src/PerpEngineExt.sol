@@ -297,7 +297,8 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
     ///      rely on), and cover any loss at the exit price (bid for a long, ask for a short) plus the initial
     ///      margin at that leverage ({InsufficientMargin}). Unrealised profit never counts, so margin can come out
     ///      but profit cannot. The price must be newer than the position's last open, increase or top-up. In a
-    ///      banded market the higher leverage takes its band's terms where they are stricter than the position's.
+    ///      banded market the higher leverage takes its band's terms where they are stricter than the position's;
+    ///      a longer minimum hold runs from now, as after an increase (`openedAt` restarts).
     function removeMargin(bytes32 marketId, uint256 amount, bytes[] calldata priceUpdate)
         external
         payable
@@ -327,11 +328,14 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
         stored.margin = margin;
         uint256 n = m.bandCount;
         if (n != 0) {
+            uint256 hold = pos.minHold;
             pos.margin = margin;
             _applyBand(marketId, n, pos);
             stored.liquidationThresholdBps = pos.liquidationThresholdBps;
             stored.profitShareBps = pos.profitShareBps;
             stored.minHold = pos.minHold;
+            // Stepping into a band that holds longer must not find its hold already run out.
+            if (pos.minHold > hold) stored.openedAt = uint64(block.timestamp);
         }
         uint256 exposureBefore = _exposure(m);
         if (pos.isLong) m.longMargin = _subFloor(m.longMargin, amount);

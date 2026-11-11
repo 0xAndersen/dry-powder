@@ -97,10 +97,10 @@ contract DeployTest is Test {
     /// @dev The schedule the v3.3 model recommends (SECURITY.md), written out here so a typo in the script cannot
     ///      hide behind the script's own helper: up to 1000x / 2000x / 3000x / 5000x, liquidation
     ///      at 90% / 90% / 80% / 80%, shares 20 / 26 / 26 (the model's 25, raised to the band below) / 42% on BTC and
-    ///      20 / 29 / 31 / 48% on ETH, held 0 / 10 / 10 / 10 s.
+    ///      20 / 29 / 31 / 48% on ETH, held 5 / 10 / 10 / 10 s.
     function _modelBands(bool eth) internal pure returns (LeverageBand[] memory b) {
         b = new LeverageBand[](4);
-        b[0] = LeverageBand(1000, 9000, 2000, 0);
+        b[0] = LeverageBand(1000, 9000, 2000, 5);
         b[1] = LeverageBand(2000, 9000, eth ? 2900 : 2600, 10);
         b[2] = LeverageBand(3000, 8000, eth ? 3100 : 2600, 10);
         b[3] = LeverageBand(5000, 8000, eth ? 4800 : 4200, 10);
@@ -161,9 +161,9 @@ contract DeployTest is Test {
         _assertMarket(d, 5, XAU, "XAU-USD", XAU, 0, false, 500, 0);
         _assertMarket(d, 6, keccak256("ETH-BTC"), "ETH-BTC", ETH, BTC, false, 100, 0);
         _assertMarket(d, 7, keccak256(bytes(futureSymbol)), futureSymbol, BTC, 0, false, 250, expiry);
-        // BTC and ETH list their 5000x band closed: open at 3000x until the owner opens it.
-        _assertTurbo(d, 8, "BTC-USD-TURBO", BTC, 3000, _modelBands(false));
-        _assertTurbo(d, 9, "ETH-USD-TURBO", ETH, 3000, _modelBands(true));
+        // BTC and ETH list their 3000x and 5000x bands closed: open at 2000x until the owner opens them.
+        _assertTurbo(d, 8, "BTC-USD-TURBO", BTC, 2000, _modelBands(false));
+        _assertTurbo(d, 9, "ETH-USD-TURBO", ETH, 2000, _modelBands(true));
         _assertTurbo(d, 10, "EUR-USD-TURBO", EUR, 5000, _flatBand(5000));
         _assertTurbo(d, 11, "XAU-USD-TURBO", XAU, 2500, _flatBand(2500));
         assertEq(d.engine.guardian(), d.guardian);
@@ -197,7 +197,7 @@ contract DeployTest is Test {
         assertEq(ms.length, 12);
         assertEq(ms[7].market.symbol, "BTC-USD-251017");
         assertFalse(ms[0].hasPrice);
-        assertEq(ms[8].maxLeverageNow, 3000);
+        assertEq(ms[8].maxLeverageNow, 2000);
         assertEq(ms[8].bands.length, 4);
         _opensTheTopBand(d, DEFAULT_SENDER);
 
@@ -350,7 +350,7 @@ contract DeployTest is Test {
             d.engine.setMarket(id, true, 5001, 1_000_000_000e6, 1_000_000_000e6);
             d.engine.setMarket(id, true, 5000, 1_000_000_000e6, 1_000_000_000e6);
             assertEq(d.engine.getMarket(id).maxLeverage, 5000);
-            d.engine.setMarket(id, true, 3000, 1_000_000_000e6, 1_000_000_000e6);
+            d.engine.setMarket(id, true, 2000, 1_000_000_000e6, 1_000_000_000e6);
             vm.stopPrank();
         }
     }

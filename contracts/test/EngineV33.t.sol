@@ -218,21 +218,64 @@ contract EngineV33Test is Base {
         assertEq(engine.MAX_LEVERAGE(), 10_000);
     }
 
-    /// The deploy lists BTC and ETH Turbo's 5000x band closed: with the market at 3000x a 5000x order is refused,
-    /// and once the owner raises the maximum to the top band it fills on that band's terms.
+    /// The deploy lists BTC and ETH Turbo's 3000x and 5000x bands closed: with the market at 2000x a 2001x or a
+    /// 5000x order is refused, and once the owner raises the maximum to the top band they fill on their bands' terms.
     function test_bands_aBandAboveTheMaximumIsListedClosed() public {
         vm.prank(owner);
-        engine.setMarket(TURBO, true, 3000, TURBO_OI, TURBO_OI);
-        vm.prank(alice);
+        engine.setMarket(TURBO, true, 2000, TURBO_OI, TURBO_OI);
+        vm.startPrank(alice);
+        vm.expectRevert(PerpEngineBase.LeverageOutOfRange.selector);
+        engine.createLimitOrder(_limit(TURBO, true, M, 2001 * M, 1_000_000e18));
         vm.expectRevert(PerpEngineBase.LeverageOutOfRange.selector);
         engine.createLimitOrder(_limit(TURBO, true, M, 5000 * M, 1_000_000e18));
-        _turbo(alice, true, M, 3000 * M, 100_000);
-        _assertTerms(alice, 8000, 2600, 10);
+        vm.stopPrank();
+        _turbo(alice, true, M, 2000 * M, 100_000);
+        _assertTerms(alice, 9000, 2600, 10);
 
         vm.prank(owner);
         engine.setMarket(TURBO, true, 5000, TURBO_OI, TURBO_OI);
-        _turbo(bob, true, M, 5000 * M, 100_000);
-        _assertTerms(bob, 8000, 4200, 10);
+        _turbo(bob, true, M, 3000 * M, 100_000);
+        _assertTerms(bob, 8000, 2600, 10);
+        _turbo(carol, true, M, 5000 * M, 100_000);
+        _assertTerms(carol, 8000, 4200, 10);
+    }
+
+    /// L-8: margin removal that moves a position into a band with a longer hold restarts the hold from the removal,
+    /// as an increase does: an exit cannot find the new band's hold already run out.
+    function test_hold_marginRemovalIntoALongerHoldRestartsIt() public {
+        // A Standard market with bands low enough for margin removal (at most 100x) to cross one.
+        vm.prank(owner);
+        engine.setLeverageBands(BTC, _bands2(_band(50, 9_000, 2_000, 0), _band(100, 9_000, 2_000, 20)));
+        _flatFees();
+        _open(alice, BTC, true, 1_000e6, 40_000e6); // 40x: no hold
+        skip(3_600); // long after the open
+        _setBtc(100_000);
+        vm.prank(alice);
+        engine.removeMargin(BTC, 500e6, _noBytes()); // 80x: the 100x band, held 20 s
+        Position memory p = engine.getPosition(alice, BTC);
+        assertEq(p.minHold, 20);
+        uint256 t0 = vm.getBlockTimestamp();
+        assertEq(p.openedAt, t0, "the hold runs from the removal");
+        assertEq(lens.getTraderPositions(alice)[0].holdUntil, t0 + 20);
+
+        vm.warp(t0 + 19);
+        _publish(BTC, 100_000e8, 0, -8);
+        vm.prank(alice);
+        vm.expectRevert(PerpEngineBase.HoldNotOver.selector);
+        engine.closePosition(BTC, 0, 0, _noBytes());
+        vm.warp(t0 + 20);
+        _publish(BTC, 100_000e8, 0, -8);
+        _close(alice, BTC);
+        assertEq(engine.getPosition(alice, BTC).trader, address(0));
+
+        // A removal that stays in its band's hold (or one no longer) leaves `openedAt` alone.
+        _open(bob, BTC, true, 1_000e6, 80_000e6); // 80x: held 20 s
+        uint256 opened = vm.getBlockTimestamp();
+        skip(60);
+        _setBtc(100_000);
+        vm.prank(bob);
+        engine.removeMargin(BTC, 100e6, _noBytes()); // 88.9x: the same band
+        assertEq(engine.getPosition(bob, BTC).openedAt, opened);
     }
 
     /// The engine's share is every band's floor: it cannot rise above the lowest band of any market.
@@ -410,9 +453,9 @@ contract EngineV33Test is Base {
         _turbo(alice, true, 1_000e6, 1_000e6, 100_000);
         _assertTerms(alice, 8_000, 4_200, 10);
 
-        // 1000x (90%, 20%, no hold), then an addition at 3000x: 40,000 on 20 is 2000x, the 2000x band.
+        // 1000x (90%, 20%, held 5 s), then an addition at 3000x: 40,000 on 20 is 2000x, the 2000x band.
         _turbo(bob, false, M, 10_000e6, 100_000);
-        _assertTerms(bob, 9_000, 2_000, 0);
+        _assertTerms(bob, 9_000, 2_000, 5);
         (uint256 t, uint256 s, uint256 h) = engine.quoteTerms(bob, TURBO, 30_000e6, M);
         _turbo(bob, false, M, 30_000e6, 100_000);
         _assertTerms(bob, 9_000, 2_600, 10);
@@ -535,8 +578,8 @@ contract EngineV33Test is Base {
 
     /// An increase restarts the hold from its fill and keeps the longer one; the 1000x band has none.
     function test_hold_increaseRestartsIt() public {
-        _turbo(alice, true, M, 10_000e6, 100_000); // 1000x: no hold
-        _assertTerms(alice, 9_000, 2_000, 0);
+        _turbo(alice, true, M, 10_000e6, 100_000); // 1000x: held 5 s
+        _assertTerms(alice, 9_000, 2_000, 5);
         vm.prank(alice);
         uint256 closeId = engine.setTriggerOrder(TURBO, OrderType.Close, 0, 0);
         // An addition to 3000x: held 10 s from the increase.
@@ -554,11 +597,18 @@ contract EngineV33Test is Base {
         _exec(closeId);
         assertEq(_pos(alice).trader, address(0));
 
-        // No hold: a 1000x position closes on the next price, as before.
+        // The 1000x band holds 5 s: a close waits through `openedAt + 4` and goes at `openedAt + 5`.
         _turbo(bob, true, M, 10_000e6, 100_000);
+        uint256 t2 = _pos(bob).openedAt;
         vm.prank(bob);
         closeId = engine.setTriggerOrder(TURBO, OrderType.Close, 0, 0);
-        _setBtc(100_000);
+        vm.warp(t2 + 4);
+        _publish(BTC, 100_000e8, 0, -8);
+        vm.prank(keeper);
+        vm.expectRevert(PerpEngineBase.HoldNotOver.selector);
+        engine.executeOrder(closeId, _noBytes());
+        vm.warp(t2 + 5);
+        _publish(BTC, 100_000e8, 0, -8);
         _exec(closeId);
         assertEq(_pos(bob).trader, address(0));
     }

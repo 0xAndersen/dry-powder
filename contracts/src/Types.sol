@@ -13,7 +13,7 @@ struct Position {
     bool isLong;
     bytes32 priceId; // market id
     address trader;
-    uint64 openedAt; // last open, increase or margin top-up
+    uint64 openedAt; // last open, increase or margin top-up, or a margin removal that lengthened its hold
     uint64 tpOrderId; // linked take-profit order, 0 if none
     uint64 slOrderId; // linked stop-loss order, 0 if none
     uint64 closeOrderId; // linked keeper-executed close order, 0 if none

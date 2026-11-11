@@ -29,13 +29,18 @@ import {FeeMode, LeverageBand, MarketConfig} from "../src/Types.sol";
 ///         Standard markets and four Turbo markets (Upside fee mode: no fee unless you win, up to 5000x, priced by
 ///         leverage band).
 ///
-/// BTC and ETH Turbo list their 5000x band closed: the markets open at 3000x, the band below it. The 5000x band is
-/// priced for a keeper that acts within 0.5 s and a median-of-three price whose noise stays at or below 0.5 bp; once
-/// the live keeper shows both (its /health, published as status/keeper.json), the owner opens it, for each market:
+/// BTC and ETH Turbo list their 3000x and 5000x bands closed: the markets open at 2000x, which stays ahead for the
+/// house even with a keeper held to one price a second. The bands above it are priced for a keeper that fills on the
+/// first price past a liquidation within about 0.5 s and a median-of-three price whose noise stays at or below 0.5 bp.
+/// They open together, with one owner call per market (one Safe batch for both), once all three hold:
+///   - the live keeper's /health (published as status/keeper.json) shows `latency.liquidation.p95Ms` at most 500,
+///   - and `noise.BTC` and `noise.ETH` at most 0.5 (bp),
+///   - and the volatility guard has armed and cleared on testnet (a `LeverageGuardSet` from the guardian with a cap,
+///     then one with none).
 ///   cast send <engine> "setMarket(bytes32,bool,uint16,uint256,uint256)" $(cast keccak BTC-USD-TURBO) true 5000 \
 ///     1000000000000000 1000000000000000          # and the same with ETH-USD-TURBO
-/// The guardian cannot open it (it can only cap leverage below the market's maximum, for an hour at a time), and
-/// `setMarket(..., 3000, ...)` closes it again.
+/// The guardian cannot open them (it can only cap leverage below the market's maximum, for an hour at a time), and
+/// `setMarket(..., 2000, ...)` closes them again.
 ///
 /// Usage (Arc Testnet):
 ///   forge script script/Deploy.s.sol:Deploy --rpc-url arc_testnet --broadcast --account <keystore-name>
@@ -91,8 +96,8 @@ contract Deploy is Script {
     uint256 internal constant TURBO_SKEW_SCALE = 1_000_000_000e6;
     /// @dev No one Turbo position above $5M of notional, so a farm needs hundreds of accounts to hold a side.
     uint256 internal constant TURBO_MAX_POSITION_SIZE = 5_000_000e6;
-    /// @dev Where BTC and ETH Turbo open: the band below their 5000x top band, which the owner opens (see above).
-    uint16 internal constant TURBO_OPEN_LEVERAGE = 3000;
+    /// @dev Where BTC and ETH Turbo open: their 2000x band; the 3000x and 5000x bands wait for the owner (see above).
+    uint16 internal constant TURBO_OPEN_LEVERAGE = 2000;
     uint256 internal constant MARKET_COUNT = 12;
 
     struct Deployment {
@@ -244,10 +249,10 @@ contract Deploy is Script {
         // hedged pair on two accounts keeps that overshoot on its winning leg while the liquidated leg loses only its
         // margin, and the overshoot grows with leverage: so each band up keeps more of a win and liquidates sooner.
         // The v3.3 model (a keeper acting within 0.5 s, a day twice as volatile, self-referred pairs) leaves the house
-        // at least 0.10 of a margin per hedged pair in every BTC and ETH band (SECURITY.md). Above 1000x a position is
-        // also held 10 s before a voluntary close, against traders who see the next price coming on faster venues, and
-        // the guardian (the keeper) caps new opens at 1000x when volatility spikes or the keeper falls behind. The
-        // 5000x band is listed closed: BTC and ETH open at 3000x until the owner opens it (see the contract notes).
+        // at least 0.10 of a margin per hedged pair in every BTC and ETH band (SECURITY.md). A position is also held
+        // before a voluntary close (5 s up to 1000x, 10 s above), against traders who see the next price coming on
+        // faster venues, and the guardian (the keeper) caps new opens at 1000x when volatility spikes or the keeper
+        // falls behind. BTC and ETH open at 2000x; the 3000x and 5000x bands wait for the owner (see the contract notes).
         // EUR at 5000x and gold at 2500x stay a loss for the pair on the v3.2 terms: one band each, at those terms.
         _listTurbo(d, 8, "BTC-USD-TURBO", BTC_USD, TURBO_OPEN_LEVERAGE, turboBands(false));
         _listTurbo(d, 9, "ETH-USD-TURBO", ETH_USD, TURBO_OPEN_LEVERAGE, turboBands(true));
@@ -272,11 +277,13 @@ contract Deploy is Script {
 
     /// @notice The BTC (`eth` false) and ETH Turbo bands, up to 1000x / 2000x / 3000x / 5000x: liquidation at a loss
     ///         of 90% / 90% / 80% / 80% of margin; the house keeps 20% / 26% / 26% / 42% of a win on BTC and 20% / 29%
-    ///         / 31% / 48% on ETH; held 0 / 10 / 10 / 10 s. The model's BTC 3000x share is 25%, below its 2000x band's
-    ///         26%; a band never keeps less than the one below it, so it is listed at 26%.
+    ///         / 31% / 48% on ETH; held 5 / 10 / 10 / 10 s. The model's BTC 3000x share is 25%, below its 2000x band's
+    ///         26%; a band never keeps less than the one below it, so it is listed at 26%. The 1000x band's 5 s hold
+    ///         halves what a trader who sees the next price 0.3 bp ahead makes per round trip on a normal day, and
+    ///         leaves nothing of it on a volatile one.
     function turboBands(bool eth) public pure returns (LeverageBand[] memory b) {
         b = new LeverageBand[](4);
-        b[0] = LeverageBand(1000, 9000, 2000, 0);
+        b[0] = LeverageBand(1000, 9000, 2000, 5);
         b[1] = LeverageBand(2000, 9000, eth ? 2900 : 2600, 10);
         b[2] = LeverageBand(3000, 8000, eth ? 3100 : 2600, 10);
         b[3] = LeverageBand(5000, 8000, eth ? 4800 : 4200, 10);
