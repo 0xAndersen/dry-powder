@@ -500,8 +500,7 @@ export function SimpleTradeAction({
       <GuardedPlace
         label={blocking ?? (needsFunds ? `Not enough ${sym}: ${fmtUsdc(required!)} needed` : order)}
         confirmLabel={order}
-        // Neutral, like the button below: no colour by direction on a confirm.
-        dir={undefined}
+        dir={blocking || needsFunds ? undefined : dir ?? undefined}
         disabled={blocking !== null || needsFunds}
         busy={tx.busy}
         onPlace={() => place({ onPlaced, referrer })}
