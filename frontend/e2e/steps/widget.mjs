@@ -272,16 +272,44 @@ export default async function run({ step, read, shot, addresses, pub, browser, W
       if ((await confirm.getAttribute("data-armed")) !== "false") throw new Error("the confirm armed without a pointer movement on it");
       if ((await ordersSince()) !== 0) throw new Error("a click that never moved onto the confirm button placed an order");
 
-      // A real click: the pointer moves onto the button, the pause is over, and the trade goes.
+      const armed = async (want, timeout) => {
+        try {
+          await w.waitForFunction((v) => document.querySelector('[data-testid="simple-confirm"]')?.dataset.armed === v, want, { timeout });
+        } catch {
+          const b = await confirm.evaluate((el) => ({ text: el.textContent, armed: el.dataset.armed }));
+          throw new Error(`the confirm button did not become armed=${want}: it reads "${b.text}" (armed=${b.armed})`);
+        }
+      };
+
+      // Where the browser can tell (IntersectionObserver v2), a page element laid over the frame pauses the confirm,
+      // even one that lets clicks through (pointer-events: none) and is all but transparent.
+      const iov2 = await w.evaluate(() => "isVisible" in IntersectionObserverEntry.prototype);
+      let coveredNote = "IntersectionObserver v2 unavailable, cover check skipped";
+      if (iov2) {
+        await p.evaluate(() => {
+          const r = document.getElementById("widget").getBoundingClientRect();
+          const veil = Object.assign(document.createElement("div"), { id: "veil" });
+          Object.assign(veil.style, { position: "absolute", left: `${r.left + window.scrollX}px`, top: `${r.top + window.scrollY}px`, width: `${r.width}px`, height: `${r.height}px`, pointerEvents: "none", opacity: "0.02", background: "#000" });
+          document.body.appendChild(veil);
+        });
+        await confirm.hover();
+        await sleep(1_500);
+        const b = await confirm.evaluate((el) => ({ text: el.textContent, armed: el.dataset.armed }));
+        if (b.armed !== "false" || !/covered/.test(b.text)) throw new Error(`under a page veil the confirm reads "${b.text}" (armed=${b.armed})`);
+        await p.evaluate(() => document.getElementById("veil").remove());
+        coveredNote = "a near-transparent veil over the frame paused it";
+      }
+
+      // A real click: the pointer moves onto the button, the pause is over, nothing covers it, and the trade goes.
       await confirm.hover();
-      await w.waitForFunction(() => document.querySelector('[data-testid="simple-confirm"]')?.dataset.armed === "true", null, { timeout: 5_000 });
+      await armed("true", 5_000);
       await confirm.click();
       await w.getByTestId("simple-position-BTC-USD").waitFor({ timeout: 45_000 });
       const pos = await engine("getPosition", [account, btc]);
       if (pos.margin !== 10n * USDC) throw new Error(`the trading account's position has margin ${pos.margin}, expected 10`);
       await shot(p, "53-widget-guarded");
       if (errors.length > 0) throw new Error(`page errors: ${errors.join(" / ")}`);
-      return "framed full app shows only a notice; pointerless and early confirms ignored; hovered confirm placed 10 at 10x through the trading account";
+      return `framed full app shows only a notice; pointerless and early confirms ignored; ${coveredNote}; hovered confirm placed 10 at 10x through the trading account`;
     } finally {
       await context.close();
     }

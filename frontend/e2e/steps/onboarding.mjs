@@ -3,7 +3,7 @@
 // signing back in after a reload, the funds sheet (CCTP screen, withdraw, a rejected approval) and signing out.
 // Passkeys need a named host, so this page runs on localhost rather than 127.0.0.1.
 import { fileURLToPath } from "node:url";
-import { parseEther, zeroAddress } from "viem";
+import { parseAbiItem, parseEther, zeroAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { BASE_PATH, PORTS, walletClient } from "../lib.mjs";
 
@@ -12,12 +12,13 @@ export const section = "onboarding";
 const SHOTS = fileURLToPath(new URL("../out/shots/", import.meta.url));
 const short = (address) => `${address.slice(0, 6)}…${address.slice(-4)}`;
 const units = (value) => (Number(value) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });
+const TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 
 export default async function onboarding({ step, read, addresses, browser, newPage, DEPLOYER, pub, sleep, log }) {
   const base = `http://localhost:${PORTS.web}${BASE_PATH}`;
   const { page, context, problems } = await newPage(browser, { wallet: false });
   const t = (id) => page.getByTestId(id);
-  const state = { address: null, account: null };
+  const state = { address: null, account: null, since: 0n };
   // Viewport shots after the sheets' 140 ms fade (full-page captures render fixed layers see-through).
   const snap = async (name) => {
     await page.waitForTimeout(300);
@@ -42,6 +43,23 @@ export default async function onboarding({ step, read, addresses, browser, newPa
   const need = (what) => {
     if (!state[what]) throw new Error(`skipped: an earlier onboarding step failed (no ${what})`);
     return state[what];
+  };
+  /** Every test-collateral transfer in or out of `who` since block `fromBlock`, for a failure message. */
+  const movesOf = async (who, fromBlock) => {
+    const [ins, outs] = await Promise.all([
+      pub.getLogs({ address: addresses.usdc, event: TRANSFER, args: { to: who }, fromBlock }),
+      pub.getLogs({ address: addresses.usdc, event: TRANSFER, args: { from: who }, fromBlock }),
+    ]);
+    const moves = [...ins, ...outs].sort((a, b) => Number(a.blockNumber - b.blockNumber) || a.logIndex - b.logIndex);
+    const lines = await Promise.all(
+      moves.map(async (l) => {
+        const tx = await pub.getTransaction({ hash: l.transactionHash }).catch(() => null);
+        const into = l.args.to.toLowerCase() === who.toLowerCase();
+        const from = l.args.from === zeroAddress ? "mint" : short(l.args.from);
+        return `${into ? "+" : "-"}${units(l.args.value)} in block ${l.blockNumber} (${from} -> ${short(l.args.to)}, sent by ${tx ? short(tx.from) : "?"})`;
+      }),
+    );
+    return lines.join("; ") || "none";
   };
   const usdc = (who) => read(addresses.usdc, "TestUSDC", "balanceOf", [who]);
   const until = async (what, fn, timeout = 20_000) => {
@@ -121,6 +139,7 @@ export default async function onboarding({ step, read, addresses, browser, newPa
 
   await check("passkey: instant trading and test funds after one in-app approval", async () => {
     const address = need("address");
+    state.since = await pub.getBlockNumber();
     await t("signin-instant").click();
     const approval = t("passkey-approval");
     await approval.waitFor({ timeout: 15_000 });
@@ -185,7 +204,11 @@ export default async function onboarding({ step, read, addresses, browser, newPa
     if (!/Withdraw from your trading account/.test(await approval.innerText())) throw new Error("the approval does not say it is a withdrawal");
     await t("passkey-approve").click();
     await until("the withdrawal to reach the passkey wallet", async () => (await usdc(address)) === before + inAccount);
-    if ((await usdc(account)) !== 0n) throw new Error("the trading account is not empty after Withdraw everything");
+    const left = await usdc(account);
+    if (left !== 0n) {
+      const moves = await movesOf(account, state.since).catch((e) => `unreadable (${e?.shortMessage ?? e?.message})`);
+      throw new Error(`the trading account is not empty after Withdraw everything: ${units(left)} tUSDC left; its moves since instant trading began: ${moves}`);
+    }
     await snap("onboarding-05-withdrawn");
     return `${units(inAccount)} tUSDC back in the passkey wallet`;
   });

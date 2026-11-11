@@ -54,7 +54,9 @@ Node (a VM, a container; behind a TLS proxy such as Caddy, or a tunnel):
 cd ops/onramp-session
 cp .env.example .env          # fill in the provider's key and secret, ALLOWED_ORIGINS
 node --env-file=.env server.mjs
-# behind a proxy that sets X-Forwarded-For: TRUST_PROXY=1, so limits and the provider see the buyer's IP
+# behind one proxy or tunnel that appends to X-Forwarded-For: TRUST_PROXY=1 (the number of such proxies), so limits
+# and the provider see the buyer's IP. It is read that many entries from the right: anything further left came from
+# the buyer and is ignored.
 ```
 
 Cloudflare Workers:
@@ -94,7 +96,7 @@ failed), 503 (not configured).
 | `MIN_AMOUNT_USD`, `MAX_AMOUNT_USD` | `10`, `5000` | per payment; the app also caps at 10 to 5,000 |
 | `FIAT_CURRENCIES` | `USD` | currencies a purchase may be priced in |
 | `RATE_LIMIT`, `RATE_LIMIT_WINDOW_SECONDS` | `10`, `600` | sessions per client IP per window |
-| `PORT`, `HOST`, `TRUST_PROXY` | `8789`, `127.0.0.1`, `0` | Node only |
+| `PORT`, `HOST`, `TRUST_PROXY` | `8789`, `127.0.0.1`, `0` | Node only; `TRUST_PROXY` is the number of proxies in front that append to X-Forwarded-For |
 
 On Workers the rate limit counts per isolate unless a rate-limiting binding named `RATE_LIMITER` is configured
 (commented out in `wrangler.example.toml`).
