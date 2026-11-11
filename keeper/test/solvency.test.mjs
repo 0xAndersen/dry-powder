@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { decodeFunctionData, encodeFunctionResult } from "viem";
 import { engineLensAbi, houseVaultAbi, perpEngineAbi } from "../src/abi.mjs";
 import { RpcError } from "../src/indexer.mjs";
-import { SOURCES, bound, computeSolvency, marketSolvency, orderEscrow, readSolvency, runSolvency } from "../src/solvency.mjs";
+import { SOURCES, bound, computeSolvency, marketSolvency, orderEscrow, readSolvency, runSolvency, settings } from "../src/solvency.mjs";
 
 const ENGINE = "0x00000000000000000000000000000000000000e1";
 const LENS = "0x00000000000000000000000000000000000000e2";
@@ -370,6 +370,24 @@ test("runSolvency writes status/solvency.json: the report as decimal strings, wh
   assert.deepEqual(doc.keeper, { ok: true, lastTickAt: now - 42_000, ageSeconds: 42 });
   assert.deepEqual(doc.sources, SOURCES);
   assert.ok(!existsSync(`${file}.tmp`), "written through a temporary file and renamed");
+});
+
+test("settings: addresses from the deployment file (the environment wins), Arc's public RPCs as fallbacks, the keeper's health", () => {
+  const dir = tmp();
+  const deployment = join(dir, "arc-testnet.json");
+  writeFileSync(deployment, JSON.stringify({ chainId: 5042002, rpcUrl: "https://rpc.example", engine: ENGINE.toUpperCase().replace("0X", "0x"), lens: LENS, vault: VAULT }));
+  writeFileSync(join(dir, "keeper.json"), JSON.stringify({ ok: true, last: { at: 1 } }));
+  const s = settings({ DEPLOYMENT: deployment, SOLVENCY_FILE: join(dir, "out.json"), KEEPER_HEALTH: join(dir, "keeper.json"), BLOCK: "77", HOUSE_VAULT_ADDRESS: ORACLE });
+  assert.deepEqual([s.engine, s.lens, s.vault], [ENGINE, LENS, ORACLE]);
+  assert.equal(s.chainId, 5042002);
+  assert.equal(s.urls[0], "https://rpc.example");
+  assert.ok(s.urls.includes("https://rpc.testnet.arc.io"));
+  assert.equal(s.file, join(dir, "out.json"));
+  assert.equal(s.block, 77);
+  assert.equal(s.maxSeconds, 60);
+  assert.deepEqual(s.keeperHealth, { ok: true, last: { at: 1 } });
+  assert.equal(settings({ DEPLOYMENT: deployment, KEEPER_HEALTH: join(dir, "missing.json") }).keeperHealth, null, "no heartbeat, still a snapshot");
+  assert.throws(() => settings({ PERP_ENGINE_ADDRESS: ENGINE, ENGINE_LENS_ADDRESS: LENS, RPC_URL: "http://127.0.0.1:1" }), /missing vault address/);
 });
 
 test("a failed read, a wrong chain or a run past MAX_SECONDS leaves the previous snapshot in place", async () => {

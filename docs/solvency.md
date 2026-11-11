@@ -142,8 +142,10 @@ DEPLOYMENT=../deployments/arc-testnet.json SOLVENCY_FILE=solvency.json KEEPER_HE
 ```
 
 It reads with limited concurrency through the indexer's RPC client (failover across Arc's public RPCs), refuses an
-RPC on another chain, and writes through a temporary file only after a complete read. A run that fails or passes
-`MAX_SECONDS` exits non-zero and the previous file stays published. `BLOCK` reads a given block instead of the latest.
+RPC on another chain, and writes through a temporary file only after a complete read. When a node behind a load
+balancer refuses the latest block (it has not seen it yet), the whole read is made again three blocks back; the app
+does the same. A run that fails or passes `MAX_SECONDS` exits non-zero and the previous file stays published. `BLOCK`
+reads a given block instead of the latest.
 
 Top-level fields (schema 1): `schema`, `chainId`, `engine`, `lens`, `vault`, `usdc`, `oracle`, `block`, `blockTime`,
 `updatedAt`, `keeper` (`ok`, `lastTickAt`, `ageSeconds`, or null), `verdict`, `assets`, `maxProfitMultiple`,
