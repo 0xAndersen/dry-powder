@@ -31,7 +31,7 @@ import {FeeMode, LeverageBand, MarketConfig} from "../src/Types.sol";
 ///
 /// BTC and ETH Turbo list their 5000x band closed: the markets open at 3000x, the band below it. The 5000x band is
 /// priced for a keeper that acts within 0.5 s and a median-of-three price whose noise stays at or below 0.5 bp; once
-/// the live keeper shows both (status/keeper.json), the owner opens it, for each market:
+/// the live keeper shows both (its /health, published as status/keeper.json), the owner opens it, for each market:
 ///   cast send <engine> "setMarket(bytes32,bool,uint16,uint256,uint256)" $(cast keccak BTC-USD-TURBO) true 5000 \
 ///     1000000000000000 1000000000000000          # and the same with ETH-USD-TURBO
 /// The guardian cannot open it (it can only cap leverage below the market's maximum, for an hour at a time), and
