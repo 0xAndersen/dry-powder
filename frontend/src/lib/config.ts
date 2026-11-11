@@ -38,6 +38,10 @@ export type RuntimeConfig = {
   statsUrl: string | null;
   /** Unix seconds the engine was deployed (from the deployment file), or null: bounds how far back history reads. */
   deployedAt: number | null;
+  /** Card payments (lib/onramp.ts): the deployment's session server (ops/onramp-session); null hides that provider. */
+  onrampSessionUrl: string | null;
+  /** Card payments through Ramp Network (USDC on Base, then CCTP to Arc): its publishable host key; null hides it. */
+  rampHostApiKey: string | null;
   /** Query parameters that replaced a configured value. Shown in the UI so a crafted link is visible. */
   overrides: string[];
 };
@@ -68,6 +72,9 @@ export const CONFIG_KEYS = [
   { env: "EXPLORER_URL", json: "explorerUrl", query: "explorer" },
   { env: "STATS_URL", json: "statsUrl", query: null },
   { env: "DEPLOYED_AT", json: "deployedAt", query: null },
+  // Card payments: never from the URL, so a crafted link cannot send a trader to another payment server.
+  { env: "ONRAMP_SESSION_URL", json: "onrampSessionUrl", query: null },
+  { env: "RAMP_HOST_API_KEY", json: "rampHostApiKey", query: null },
 ] as const;
 
 export type ConfigEnvName = (typeof CONFIG_KEYS)[number]["env"];
@@ -209,6 +216,22 @@ export function readRuntimeConfig(raw: RawConfig, overrides: string[] = []): Run
     if (Number.isFinite(n) && n > 1_500_000_000) deployedAt = n;
   }
 
+  // Card payments (docs/card-payments.md): optional; a session server must be https (http only on this machine).
+  const rawSession = value("ONRAMP_SESSION_URL");
+  let onrampSessionUrl: string | null = null;
+  if (rawSession) {
+    let secure = false;
+    try {
+      secure = new URL(rawSession).protocol === "https:" || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(rawSession);
+    } catch {
+      secure = false;
+    }
+    if (secure) onrampSessionUrl = rawSession;
+    else problems.push(`ONRAMP_SESSION_URL must be an https URL (got "${rawSession}")`);
+  }
+  const rawRamp = value("RAMP_HOST_API_KEY");
+  if (rawRamp && !/^[\w.-]{8,200}$/.test(rawRamp)) problems.push("RAMP_HOST_API_KEY does not look like a Ramp host API key");
+
   if (problems.length > 0) return { ok: false, problems };
   return {
     ok: true,
@@ -235,6 +258,8 @@ export function readRuntimeConfig(raw: RawConfig, overrides: string[] = []): Run
       pythApiKey: value("PYTH_API_KEY"),
       statsUrl,
       deployedAt,
+      onrampSessionUrl,
+      rampHostApiKey: rawRamp || null,
       overrides,
     },
   };

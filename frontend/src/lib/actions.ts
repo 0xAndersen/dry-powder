@@ -399,18 +399,18 @@ export async function submitClaim(ctx: ActionContext, label: string): Promise<Tr
 export const TEST_MINT_AMOUNT = 10_000_000_000n;
 
 /** Mints test collateral to the caller (`TestUSDC.mint`). Only offered when the deployment says the token is a test token. */
-export async function submitTestMint(ctx: ActionContext, label: string): Promise<TransactionReceipt> {
+export async function submitTestMint(ctx: ActionContext, label: string, amount: bigint = TEST_MINT_AMOUNT): Promise<TransactionReceipt> {
   const { wagmi, cfg, api, account, session } = ctx;
   if (session) {
     // Test collateral is free to mint for anyone: the session key mints straight into the trading account.
-    return api.send(label, () => sessionWrite(session.client, { abi: testUSDCAbi, address: cfg.usdc, functionName: "mint", args: [session.account, TEST_MINT_AMOUNT] }));
+    return api.send(label, () => sessionWrite(session.client, { abi: testUSDCAbi, address: cfg.usdc, functionName: "mint", args: [session.account, amount] }));
   }
   return api.send(label, async () => {
     const { request } = await simulateContract(wagmi, {
       abi: testUSDCAbi,
       address: cfg.usdc,
       functionName: "mint",
-      args: [account, TEST_MINT_AMOUNT],
+      args: [account, amount],
       account,
       chainId: cfg.chainId,
     });
