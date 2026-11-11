@@ -200,7 +200,8 @@ export function MarketsScreen() {
   const longOi = instruments.reduce((s, i) => s + i.longOi, 0n);
   const longShare = totalOi > 0n ? ratio(longOi, totalOi) : null;
   const cap = params ? (params.vaultNav * params.maxOiToNavBps) / 10_000n : null;
-  const capUsed = cap && cap > 0n ? ratio(totalOi, cap) : null;
+  // The engine measures the cap in exposure (capped profit) since v3.2; an older engine in notional.
+  const capUsed = cap && cap > 0n ? ratio(params?.totalExposure ?? totalOi, cap) : null;
 
   return (
     <div className="flex flex-col gap-2">

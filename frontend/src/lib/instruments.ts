@@ -32,6 +32,9 @@ export type Instrument = {
   skewScale: bigint;
   longOi: bigint;
   shortOi: bigint;
+  /** v3.2: margin held on each side (absent on older deployments); with the profit cap it bounds what a side can win. */
+  longMargin?: bigint;
+  shortMargin?: bigint;
   /** Per second, 1e18 scale; positive means longs pay. */
   fundingRate: bigint;
   /** Fresh validated on-chain price, or null when the oracle has none right now. */
@@ -203,6 +206,8 @@ export function toInstrument(view: RawMarketView): Instrument {
     skewScale: m.skewScale,
     longOi: m.longOi,
     shortOi: m.shortOi,
+    longMargin: m.longMargin,
+    shortMargin: m.shortMargin,
     fundingRate: view.fundingRate,
     onchain,
     priceDecimals: decimalsFor(view.id.toLowerCase(), plain, feed, reference),

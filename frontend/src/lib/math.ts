@@ -175,3 +175,18 @@ export function ladderFill(
   }
   return pos;
 }
+
+/**
+ * What one side of a market can cost the vault at most: its notional, or its margin times the profit cap where that
+ * is less (PerpEngineBase._sideExposure). Since v3.2 the vault cap is measured in this, not in notional, so a 1000x
+ * position counts for its capped profit rather than for a thousand times its margin.
+ */
+export function sideExposure(oi: bigint, margin: bigint, maxProfitMultiple: bigint): bigint {
+  const capped = margin * maxProfitMultiple;
+  return oi < capped ? oi : capped;
+}
+
+/** The exposure an open of `size` with `margin` adds to a market side that holds `sideOi` and `sideMargin`. */
+export function addedExposure(sideOi: bigint, sideMargin: bigint, size: bigint, margin: bigint, maxProfitMultiple: bigint): bigint {
+  return sideExposure(sideOi + size, sideMargin + margin, maxProfitMultiple) - sideExposure(sideOi, sideMargin, maxProfitMultiple);
+}

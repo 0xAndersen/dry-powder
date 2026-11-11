@@ -22,7 +22,7 @@ import { UserFacingError } from "@/lib/errors";
 import { closeFlow, openFlow, waitFor } from "@/lib/flows";
 import { PRICE_DECIMALS, USDC_DECIMALS, fmtAge, fmtBps, fmtPercent, fmtPrice, fmtQty, fmtUsdc, numToPrice, parseAmount, toInputString } from "@/lib/format";
 import { isExpired, isSettled, type Instrument } from "@/lib/instruments";
-import { BPS, DIRECT_MAX_LEVERAGE, ONE, absDiff, baseFee, ceilDiv, ladderFill, ladderPrices, liquidationPrice, maxOpenFee, mergedPosition, needsKeeperOrders, notionalOf, pricePnl, profitCapPrice, ratio, unitsOf } from "@/lib/math";
+import { BPS, DIRECT_MAX_LEVERAGE, ONE, absDiff, addedExposure, baseFee, ceilDiv, ladderFill, ladderPrices, liquidationPrice, maxOpenFee, mergedPosition, needsKeeperOrders, notionalOf, pricePnl, profitCapPrice, ratio, unitsOf } from "@/lib/math";
 import { valuePosition } from "@/lib/position";
 import { prefs } from "@/lib/prefs";
 import { MAX_SCALE_ORDERS, scaleFlow, splitLadder } from "@/lib/scale";
@@ -554,7 +554,17 @@ export const OrderTicket = forwardRef<
       const room = instrument.maxOiPerSide > sideOi ? instrument.maxOiPerSide - sideOi : 0n;
       return `Only ${fmtUsdc(room)} ${sym} of ${sideWord} open interest is left in this market`;
     }
-    if ((params.totalOpenInterest + size) * BPS > params.vaultNav * params.maxOiToNavBps) {
+    // The engine measures the vault cap in exposure (v3.2): a side counts at its notional or at its margin times the
+    // profit cap, whichever is less, so a high-leverage open adds its capped profit, not its notional.
+    const sideMargin = isLong ? instrument.longMargin : instrument.shortMargin;
+    if (params.totalExposure !== null && sideMargin !== undefined) {
+      const added = addedExposure(sideOi, sideMargin, size, margin ?? 0n, params.maxProfitMultiple);
+      if ((params.totalExposure + added) * BPS > params.vaultNav * params.maxOiToNavBps) {
+        const cap = (params.vaultNav * params.maxOiToNavBps) / BPS;
+        const room = cap > params.totalExposure ? cap - params.totalExposure : 0n;
+        return `The house vault can back ${fmtUsdc(room)} ${sym} more of possible winnings; this trade needs ${fmtUsdc(added)}. Try a smaller size`;
+      }
+    } else if ((params.totalOpenInterest + size) * BPS > params.vaultNav * params.maxOiToNavBps) {
       const cap = (params.vaultNav * params.maxOiToNavBps) / BPS;
       const room = cap > params.totalOpenInterest ? cap - params.totalOpenInterest : 0n;
       return `The house vault can back only ${fmtUsdc(room)} ${sym} more open interest`;
