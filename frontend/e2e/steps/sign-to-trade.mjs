@@ -119,7 +119,7 @@ export default async function signToTrade({ step, read, addresses, browser, pub,
       await click("connect-browser-wallet", "Connect wallet");
       await enabled(p, "signin-sign", 15_000);
       const limits = (await p.getByTestId("sign-limits").innerText()).replace(/\s+/g, " ");
-      for (const expect of [/1,000x/, /10,000 tUSDC margin per order/, /7 days/, /never withdraw/i, /10,000 practice tUSDC/]) {
+      for (const expect of [/5,000x/, /10,000 tUSDC margin per order/, /7 days/, /never withdraw/i, /10,000 practice tUSDC/]) {
         if (!expect.test(limits)) throw new Error(`the limits beside the request do not say ${expect}: ${limits}`);
       }
       if ((await p.getByRole("link", { name: /faucet/i }).count()) > 0) throw new Error("faucet guidance shown on the gas-free path");

@@ -76,6 +76,10 @@ jobs:
           # Top a key up only once it is nearly empty: at 1 USDC the publisher (about 0.15 USDC a day) was refilled
           # while it still had a week of gas, draining the deployer that the next deploy needs.
           MIN_GAS_USDC: ${{ vars.KEEPER_MIN_GAS_USDC || '0.25' }}
+          # The volatility guard (v3.3): caps BTC/ETH Turbo at 1000x through the engine's guardian (the keeper key, set
+          # by the deploy) while volatility spikes or the keeper lags. Its arming and clearing on testnet is one of the
+          # conditions for opening the 5000x band.
+          GUARD: ${{ vars.KEEPER_GUARD || '1' }}
           PORT: "8080"
           # The set-up relay (POST /setup on PORT) through a Cloudflare quick tunnel, published as relayUrl in
           # keeper.json: a testnet convenience (keeper-tunnel.sh); 'false' turns it off. The port is reachable

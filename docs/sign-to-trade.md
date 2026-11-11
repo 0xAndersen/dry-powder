@@ -10,11 +10,11 @@ On a practice deployment (test collateral), MetaMask on any network, Arc not eve
 
 | Click | What the trader sees | Behind it |
 | --- | --- | --- |
-| 1. **Start practicing** | The first-visit chooser (or Simple mode's opening section) | Opens the sign-in sheet in Simple mode |
+| 1. **Start practicing** | Simple mode's opening section, where a first visit lands | Opens the sign-in sheet |
 | 2. **Connect a browser wallet** | Wallet prompt 1: connect | `eth_requestAccounts`, without asking for Arc, because the relay is healthy |
 | 3. **Sign once to start** | Wallet prompt 2: a message, with the key, its limits and expiry shown beside it in the app | A key is made in the browser, `nonces(owner)` is read, the message is signed with `personal_sign`, the relay sends `createAccountWithAgentBySig` and mints 10,000 practice tUSDC into the account |
-| 4. **Up** (or Down) on a market tile | The market's sheet: amount 50 and 10x preset, the most you can lose shown, "Stop at half" on | Nothing is sent yet |
-| 5. **Up with 50.00 at 10x** | No prompt | The browser key places a keeper-filled order from the trading account |
+| 4. **Up** (or Down) on a market tile | The market's sheet: amount 50 and the lowest leverage preset (2x on most markets) for a first trade, the most you can lose shown, "Stop at half" on | Nothing is sent yet |
+| 5. **Up with 50.00 at 2x** | No prompt | The browser key places a keeper-filled order from the trading account |
 
 The e2e step `signtotrade` (`frontend/e2e/steps/sign-to-trade.mjs`) runs exactly this from a fresh address holding
 no gas, with the wallet reporting Ethereum mainnet, and checks that the position fills on chain, that the wallet saw
@@ -63,7 +63,7 @@ forwards `msg.value` to the key as gas (`GasTopUpFailed`).
 ## What the key can and cannot do
 
 The key trades the owner's `AgentAccount` within its policy, enforced on chain: until `expiry`, at most
-`maxLeverage`, at most `maxMargin` per open, order or margin added. The app's set-up: 7 days, 1000x, 10,000 per
+`maxLeverage`, at most `maxMargin` per open, order or margin added. The app's set-up: 7 days, 5000x (the top Turbo band), 10,000 per
 order (the Instant trading sheet lets the trader pick others).
 
 - **Can**: open, add to, close and cash out positions, place, expire and cancel orders, set take-profit and
@@ -172,11 +172,27 @@ server (`server.mjs`), with the relayer key as a host secret, behind TLS, named 
 
 ## Phishing
 
-A wallet shows the message as text, and the guarantee is the hash it carries: what that hash commits to, the wallet
-cannot check. So the app shows, beside the request, what the signature approves, from the very values it hashed:
-the new key's address, its leverage and margin limits, its expiry, that it can never withdraw, and the last
-characters of the hash, to match against the wallet's prompt. The passkey wallet's approval step lists the same for
-a set-up this page prepared.
+The message itself spells out what it approves, above the hash that binds it: the key's address, its leverage cap,
+its margin cap per order and its expiry (to the UTC minute), and that it can never withdraw. The factory rebuilds
+those words from the call, so they cannot disagree with what is approved (the security review's Medium finding).
+Example:
+
+```
+Dry Powder
+Let this trading key trade for you. It can never withdraw.
+
+Key: 0xc68aad2a509e650e735a7f78fcbb20d3dd9113ee
+Up to 50x and 500 USDC an order
+Until 2025-10-16 08:53 UTC
+
+Approval 0xe6d8a33db78830853b4406b951a60ae58e71ccec5d691081a0d15e831e0d4287
+```
+
+The app also shows, beside the request, the same values and the last characters of the hash, to match against the
+wallet's prompt; the passkey wallet's approval step lists them for a set-up this page prepared. Only the hash binds
+the owner, nonce, deadline, chain and factory, and the text is not bound to the app's domain: a look-alike page can
+still ask for a signature over its own key, which an owner notices only by comparing the key with the one the app
+shows.
 
 What a phished signature could do: approve an attacker's key on the trader's own account, within the signed limits,
 until its expiry. That key cannot withdraw, but it can lose the account's money by trading. Sign a set-up only on the

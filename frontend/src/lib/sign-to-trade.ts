@@ -16,8 +16,12 @@ import { mintIntoAccount, type SessionPolicy } from "./session-flows";
 import { forgetSetup, rememberSetup, setupLines, type SetupLine } from "./setup-display";
 import { postSetup, RelayError, type Relay, type SetupAnswer } from "./setup-relay";
 
-/** What the sign-in sheet approves: a week, up to 1000x, at most 10,000 margin per order. */
-export const SIGN_TO_TRADE_POLICY: SessionPolicy = { durationSeconds: 7 * 86_400, maxLeverage: 1000, maxMargin: 10_000_000_000n };
+/**
+ * What the sign-in sheet approves: a week, up to 5000x (the top Turbo band, so the key never stands between a trader
+ * and a band the venue has opened; each trade's own leverage is the ticket's choice), at most 10,000 margin per order.
+ * The signature path runs only where a relay is configured, which today is Practice.
+ */
+export const SIGN_TO_TRADE_POLICY: SessionPolicy = { durationSeconds: 7 * 86_400, maxLeverage: 5000, maxMargin: 10_000_000_000n };
 /** How long a signed set-up stays usable. The relay takes at most 15 minutes. */
 export const SETUP_DEADLINE_SECONDS = 10 * 60;
 

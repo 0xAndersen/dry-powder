@@ -187,7 +187,7 @@ export function readRelaySettings(env = {}, deployment = {}) {
     gasPerDay: nativeOr(env.RELAY_GAS_DAY_USDC, "20"),
     maxDeadlineSeconds: 15 * 60,
     maxExpirySeconds: 31 * 86_400,
-    // When the lens cannot be read: the protocol's MAX_LEVERAGE.
+    // When the lens cannot be read: the top Turbo band (5000x; the engine's MAX_LEVERAGE is 10,000).
     fallbackMaxLeverage: intOr(env.RELAY_MAX_LEVERAGE, 5_000),
     minFeeGwei: numberOr(env.MIN_FEE_GWEI, 20),
     tipGwei: numberOr(env.PRIORITY_FEE_GWEI, 1),

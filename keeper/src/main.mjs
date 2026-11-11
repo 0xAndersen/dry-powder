@@ -250,7 +250,15 @@ const sponsor = sponsorOn
   : null;
 // The sponsor runs inside the keeper's slow loop, after its gas top-ups: both send from the funder's key.
 // The guard's calls are guardian-only: GUARDIAN_KEY, or the keeper's key when the deployment made it the guardian.
-const guardian = opts.guard.enabled && env.GUARDIAN_KEY ? wallet(env.GUARDIAN_KEY) : null;
+const guardian = !opts.guard.enabled
+  ? null
+  : env.GUARDIAN_KEY
+    ? wallet(env.GUARDIAN_KEY)
+    : a.guardian && keeper && a.guardian.toLowerCase() === keeper.account.address.toLowerCase()
+      ? keeper
+      : null;
+// A guard that cannot sign would fail silently (the review's HIGH-1): say so once at start instead.
+if (opts.guard.enabled && !guardian) log("guard", `GUARD=1 but no key can sign as the deployment's guardian (${a.guardian ?? "none recorded"}): set GUARDIAN_KEY; the guard will not arm`);
 // Gas trouble (runway under RUNWAY_WARN_DAYS, a key that cannot pay for its next transaction): one log line and one
 // annotation when it starts.
 const warn = (msg) => {
