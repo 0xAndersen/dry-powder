@@ -1,15 +1,16 @@
-// Protocol v3.3 end to end: BTC Turbo at 5000x from Simple mode. The sheet says the band's terms in one line, the
-// position stores them on-chain (liquidation at an 80% loss, 42% of a win to the house, held 10 s), the lens prices
-// its liquidation at 80%, and it ends either liquidated there by the keeper or cashed out once its hold is over.
+// Protocol v3.3 end to end: BTC Turbo at 5000x from Simple mode, once the owner opens the 5000x band (the deploy lists
+// it closed and opens BTC Turbo at 3000x). The sheet says the band's terms in one line, the position stores them
+// on-chain (liquidation at an 80% loss, 42% of a win to the house, held 10 s), the lens prices its liquidation at 80%,
+// and it ends either liquidated there by the keeper or cashed out once its hold is over.
 import { walletScript } from "../browser.mjs";
-import { account } from "../lib.mjs";
+import { account, walletClient } from "../lib.mjs";
 
 export const section = "v33";
 
 const BPS = 10_000n;
 const USDC = 1_000_000n;
 
-export default async function run({ step, shot, addresses, pub, browser, WEB_URL, artifact, sleep }) {
+export default async function run({ step, shot, addresses, pub, browser, WEB_URL, DEPLOYER, artifact, sleep }) {
   const turbo = addresses.markets.find((m) => m.symbol === "BTC-USD-TURBO");
   if (!turbo || !Array.isArray(turbo.turbo)) return; // a deployment from before v3.3
 
@@ -29,7 +30,16 @@ export default async function run({ step, shot, addresses, pub, browser, WEB_URL
   /** A read at `blockNumber` (anvil keeps the last 200 states): a 5000x position can be liquidated a tick after it opens. */
   const readAt = (address, abi, functionName, args, blockNumber) => pub.readContract({ address, abi, functionName, args, blockNumber });
 
-  await step("v3.3 bands: 5000x on BTC Turbo from Simple says its band's terms; the position stores 80%, 42% and 10 s", async () => {
+  await step("v3.3 bands: the owner opens BTC Turbo's 5000x band; 5000x from Simple says its terms and stores 80%, 42%, 10 s", async () => {
+    // The deploy lists the 5000x band closed (BTC Turbo opens at 3000x); the owner opens it with the call Deploy.s.sol
+    // documents, once the live keeper acts within 0.5 s and the price noise stays at or below 0.5 bp.
+    const market = await pub.readContract({ address: addresses.engine, abi: engineAbi, functionName: "getMarket", args: [turbo.marketId] });
+    if (market.maxLeverage < 5000) {
+      if (market.maxLeverage !== 3000) throw new Error(`BTC Turbo opens at ${market.maxLeverage}x, expected 3000x with its 5000x band closed`);
+      const hash = await walletClient(DEPLOYER).writeContract({ address: addresses.engine, abi: engineAbi, functionName: "setMarket", args: [turbo.marketId, true, 5000, market.maxOiPerSide, market.skewScale] });
+      const receipt = await pub.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") throw new Error("opening the 5000x band reverted");
+    }
     const who = account(free + 3).address;
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     await context.addInitScript(walletScript(who));

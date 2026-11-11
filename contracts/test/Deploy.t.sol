@@ -91,7 +91,7 @@ contract DeployTest is Test {
             assertEq(got[b].profitShareBps, bands[b].profitShareBps, symbol);
             assertEq(got[b].minHold, bands[b].minHold, symbol);
         }
-        assertEq(got[got.length - 1].maxLeverage, lev, "the top band is the market's maximum");
+        assertGe(got[got.length - 1].maxLeverage, lev, "the top band reaches the market's maximum");
     }
 
     /// @dev The schedule the v3.3 model recommends (SECURITY.md), written out here so a typo in the script cannot
@@ -161,8 +161,9 @@ contract DeployTest is Test {
         _assertMarket(d, 5, XAU, "XAU-USD", XAU, 0, false, 500, 0);
         _assertMarket(d, 6, keccak256("ETH-BTC"), "ETH-BTC", ETH, BTC, false, 100, 0);
         _assertMarket(d, 7, keccak256(bytes(futureSymbol)), futureSymbol, BTC, 0, false, 250, expiry);
-        _assertTurbo(d, 8, "BTC-USD-TURBO", BTC, 5000, _modelBands(false));
-        _assertTurbo(d, 9, "ETH-USD-TURBO", ETH, 5000, _modelBands(true));
+        // BTC and ETH list their 5000x band closed: open at 3000x until the owner opens it.
+        _assertTurbo(d, 8, "BTC-USD-TURBO", BTC, 3000, _modelBands(false));
+        _assertTurbo(d, 9, "ETH-USD-TURBO", ETH, 3000, _modelBands(true));
         _assertTurbo(d, 10, "EUR-USD-TURBO", EUR, 5000, _flatBand(5000));
         _assertTurbo(d, 11, "XAU-USD-TURBO", XAU, 2500, _flatBand(2500));
         assertEq(d.engine.guardian(), d.guardian);
@@ -196,6 +197,9 @@ contract DeployTest is Test {
         assertEq(ms.length, 12);
         assertEq(ms[7].market.symbol, "BTC-USD-251017");
         assertFalse(ms[0].hasPrice);
+        assertEq(ms[8].maxLeverageNow, 3000);
+        assertEq(ms[8].bands.length, 4);
+        _opensTheTopBand(d, DEFAULT_SENDER);
 
         string memory json = _json();
         assertEq(vm.parseJsonUint(json, ".chainId"), block.chainid);
@@ -301,6 +305,7 @@ contract DeployTest is Test {
         assertEq(vm.parseJsonAddress(json, ".owner"), multisig);
         assertEq(vm.parseJsonAddress(json, ".guardian"), keeperKey);
         assertEq(vm.parseJsonStringArray(json, ".marketSymbols")[7], "BTC-USD-251231");
+        _opensTheTopBand(d, DEFAULT_SENDER); // the keeper, as guardian, cannot open it
         _tradeOnDeployment(d, publisherKey);
 
         // ── Input validation ──
@@ -330,6 +335,24 @@ contract DeployTest is Test {
         assertEq(d.pyth, ARC_TESTNET_PYTH);
         assertEq(d.engine.pendingOwner(), address(0));
         _assertLaunchMarkets(d, "BTC-USD-251017", DEFAULT_EXPIRY);
+    }
+
+    /// @dev The documented opening of the BTC and ETH 5000x band works for the owner and for nobody else, the guardian
+    ///      included; past the top band it is refused; and it closes again the same way.
+    function _opensTheTopBand(Deploy.Deployment memory d, address owner) internal {
+        for (uint256 i; i < 2; ++i) {
+            bytes32 id = keccak256(bytes(i == 0 ? "BTC-USD-TURBO" : "ETH-USD-TURBO"));
+            vm.prank(d.guardian == owner ? makeAddr("someone") : d.guardian);
+            vm.expectRevert();
+            d.engine.setMarket(id, true, 5000, 1_000_000_000e6, 1_000_000_000e6);
+            vm.startPrank(owner);
+            vm.expectRevert(bytes4(keccak256("InvalidParam()")));
+            d.engine.setMarket(id, true, 5001, 1_000_000_000e6, 1_000_000_000e6);
+            d.engine.setMarket(id, true, 5000, 1_000_000_000e6, 1_000_000_000e6);
+            assertEq(d.engine.getMarket(id).maxLeverage, 5000);
+            d.engine.setMarket(id, true, 3000, 1_000_000_000e6, 1_000_000_000e6);
+            vm.stopPrank();
+        }
     }
 
     /// @dev The deployed testnet stack actually trades: mint test collateral, seed the vault, open a position

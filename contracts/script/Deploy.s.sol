@@ -29,6 +29,14 @@ import {FeeMode, LeverageBand, MarketConfig} from "../src/Types.sol";
 ///         Standard markets and four Turbo markets (Upside fee mode: no fee unless you win, up to 5000x, priced by
 ///         leverage band).
 ///
+/// BTC and ETH Turbo list their 5000x band closed: the markets open at 3000x, the band below it. The 5000x band is
+/// priced for a keeper that acts within 0.5 s and a median-of-three price whose noise stays at or below 0.5 bp; once
+/// the live keeper shows both (status/keeper.json), the owner opens it, for each market:
+///   cast send <engine> "setMarket(bytes32,bool,uint16,uint256,uint256)" $(cast keccak BTC-USD-TURBO) true 5000 \
+///     1000000000000000 1000000000000000          # and the same with ETH-USD-TURBO
+/// The guardian cannot open it (it can only cap leverage below the market's maximum, for an hour at a time), and
+/// `setMarket(..., 3000, ...)` closes it again.
+///
 /// Usage (Arc Testnet):
 ///   forge script script/Deploy.s.sol:Deploy --rpc-url arc_testnet --broadcast --account <keystore-name>
 ///
@@ -83,6 +91,8 @@ contract Deploy is Script {
     uint256 internal constant TURBO_SKEW_SCALE = 1_000_000_000e6;
     /// @dev No one Turbo position above $5M of notional, so a farm needs hundreds of accounts to hold a side.
     uint256 internal constant TURBO_MAX_POSITION_SIZE = 5_000_000e6;
+    /// @dev Where BTC and ETH Turbo open: the band below their 5000x top band, which the owner opens (see above).
+    uint16 internal constant TURBO_OPEN_LEVERAGE = 3000;
     uint256 internal constant MARKET_COUNT = 12;
 
     struct Deployment {
@@ -236,10 +246,11 @@ contract Deploy is Script {
         // The v3.3 model (a keeper acting within 0.5 s, a day twice as volatile, self-referred pairs) leaves the house
         // at least 0.10 of a margin per hedged pair in every BTC and ETH band (SECURITY.md). Above 1000x a position is
         // also held 10 s before a voluntary close, against traders who see the next price coming on faster venues, and
-        // the guardian (the keeper) caps new opens at 1000x when volatility spikes or the keeper falls behind. EUR at
-        // 5000x and gold at 2500x stay a loss for the pair on the v3.2 terms: one band each, at those terms.
-        _listTurbo(d, 8, "BTC-USD-TURBO", BTC_USD, 5000, turboBands(false));
-        _listTurbo(d, 9, "ETH-USD-TURBO", ETH_USD, 5000, turboBands(true));
+        // the guardian (the keeper) caps new opens at 1000x when volatility spikes or the keeper falls behind. The
+        // 5000x band is listed closed: BTC and ETH open at 3000x until the owner opens it (see the contract notes).
+        // EUR at 5000x and gold at 2500x stay a loss for the pair on the v3.2 terms: one band each, at those terms.
+        _listTurbo(d, 8, "BTC-USD-TURBO", BTC_USD, TURBO_OPEN_LEVERAGE, turboBands(false));
+        _listTurbo(d, 9, "ETH-USD-TURBO", ETH_USD, TURBO_OPEN_LEVERAGE, turboBands(true));
         _listTurbo(d, 10, "EUR-USD-TURBO", EUR_USD, 5000, oneBand(5000));
         _listTurbo(d, 11, "XAU-USD-TURBO", XAU_USD, 2500, oneBand(2500));
     }
