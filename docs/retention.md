@@ -50,8 +50,9 @@ uptake is tiny unless they are defaults and read as tools for everyone, like sea
   another tab) and schedules it the same way.
 - **On by default for new traders.** A new trader who starts in Simple (the root's default) gets a 100 tUSDC daily
   loss limit, a 1,000 tUSDC daily margin budget, a one-hour cool-off and an hourly session check. A trader who had
-  set limits in Settings keeps them. Anyone who picks Advanced on the first visit, or has trading history in this
-  browser, starts with the limits off, one tap away. The personal leverage cap stays where it was (Settings) and
+  set limits in Settings keeps them. Anyone who picks Advanced on the first visit, has trading history in this
+  browser (journal, alerts, challenges, one-tap trading, push, chart lines, follows), or has open positions or
+  trades today on the account, starts with the limits off, one tap away. The personal leverage cap stays where it was (Settings) and
   applies at once both ways: it shapes the ticket's choices rather than refusing a trade.
 
 | Habit it builds | Harm guardrail | Metric to watch |
@@ -127,8 +128,9 @@ A short daily card on the Simple home with the trader's own plan cues (F33, F51)
 - the trader's price alerts within 1% of triggering;
 - scheduled US releases (FOMC, CPI, payrolls) in the next day and a half that can move the markets they trade
   (every USD-priced market: all but the crosses), with "check your stops first";
-- funding that is unusual for a market they hold: three times its own typical level over the indexer's 30 days of
-  hourly samples (when another page already loaded them), otherwise above 50% a year;
+- funding that is unusual for a market they hold or trade: three times its own typical level over the indexer's 30
+  days of hourly samples (when another page already loaded them), otherwise above 50% a year; for a position held,
+  what it pays or earns every 8 hours;
 - where today stands against the daily loss limit, and the desk's refusal when there is one.
 
 No big movers, no trending markets, no popularity lists and no pushes from it.
