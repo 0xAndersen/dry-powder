@@ -96,6 +96,23 @@ await dp.rebates();                 // DRY minted on net losses only: { dry, net
 `rebateFor`, `rebateRate`, `rebateBase` and `recordResult` are the token's rebate maths: a close reports at most
 1% of its notional, and only a new low in the running result mints DRY.
 
+## Wallets: call bundles (EIP-5792)
+
+A wallet builds the user's trade from a read-only client and sends it as one atomic `wallet_sendCalls` batch, or one
+transaction at a time where the wallet has no atomic batches. The approval is left out when the allowance covers
+the order's escrow, the referral when the user already has one.
+
+```ts
+const reader = await DryPowder.connect(); // no key
+const { calls, quote } = await buildOpenCalls(reader, { trader, market: "BTC-USD-TURBO", isLong: true, margin: usd(10), leverage: 100, referrer: "0xYourBuilderAddress" });
+const sent = await sendCalls(window.ethereum, calls, { chainId: reader.chain.id, from: trader });
+const { orderIds } = await waitForCalls(window.ethereum, sent);
+await reader.waitForFill(orderIds[0]);
+// buildCloseCalls(reader, { trader, market }) and buildCancelCalls(reader, { trader }) for the way out.
+```
+
+See [`docs/wallet-sdk.md`](../docs/wallet-sdk.md) for what each bundle contains, the escrow, builder fees and errors.
+
 ## The rules the SDK follows (and the engine enforces)
 
 | Rule | Value |

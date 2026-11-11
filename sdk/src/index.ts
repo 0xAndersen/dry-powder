@@ -62,4 +62,7 @@ export {
   validateStrategy,
 } from "./strategies.js";
 export { fromPrice, fromUsd, pct, price, usd } from "./units.js";
+// Wallet-facing: trades as EIP-5792 call bundles for the user's wallet to sign.
+export { type QuoteOptions, closeBound, openOrderCall } from "./client.js";
+export { type Call, type CallsReceipt, type CallsResult, type CancelCallsInput, type CloseCalls, type CloseCallsInput, type Eip1193Provider, type OpenCalls, type OpenCallsInput, type SendCallsOptions, type SentCalls, buildCancelCalls, buildCloseCalls, buildOpenCalls, sendCalls, waitForCalls } from "./wallet.js";
 export * from "./abi.js";

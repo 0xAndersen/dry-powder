@@ -2,13 +2,17 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { IS_STATIC_BUILD, rawFromJson, rawFromQuery, readRuntimeConfig, type RuntimeConfigResult } from "@/lib/config";
-import { staticBaseUrl } from "@/lib/nav";
+import { currentRoute, staticBaseUrl } from "@/lib/nav";
 import { NotConfigured } from "@/components/not-configured";
 import { Providers } from "@/components/providers";
 
-/** Static bundle: `config.json` next to the app, then URL query overrides on top. */
+/**
+ * Static bundle: `config.json` next to the app, then URL query overrides on top. Not in the trade widget: other
+ * sites write its address, and an override there could point a trusted-looking card at someone else's contracts.
+ */
 async function loadStaticConfig(): Promise<RuntimeConfigResult> {
-  const { raw: fromQuery, used } = rawFromQuery(new URLSearchParams(window.location.search));
+  const framed = currentRoute(window.location.pathname) === "embed";
+  const { raw: fromQuery, used } = framed ? { raw: {}, used: [] } : rawFromQuery(new URLSearchParams(window.location.search));
   let fromFile = {};
   let fileProblem: string | null = null;
   try {
