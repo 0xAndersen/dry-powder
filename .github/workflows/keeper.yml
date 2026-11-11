@@ -1,27 +1,34 @@
 name: Keeper (Arc Testnet)
 
-# Price publisher + keeper for the deployment in deployments/arc-testnet.json. Each run lasts ~5h50m and the
-# schedule starts a new one every 5 hours; a new run cancels the old one, so there is always one keeper.
+# Price publisher + keeper for the deployment in deployments/arc-testnet.json, around the clock.
+# Each run lasts about 5h40m and starts its own successor ten minutes before the end; the successor installs, then
+# cancels it and takes over, so the handover takes seconds. GitHub's schedule is unreliable (a cron set for every
+# 5 hours fired every 6 to 14 hours and left the venue without a keeper for hours), so the scheduled run is only a
+# watch: it starts a keeper when none is running and otherwise exits at once. See .github/scripts/keeper-takeover.sh.
 on:
   schedule:
-    - cron: "17 */5 * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
+    inputs:
+      handoff:
+        description: Started by the running keeper to take over from it
+        type: boolean
+        default: false
   workflow_call:
     secrets:
       DEPLOYER_KEY:
         required: true
 
-concurrency:
-  group: keeper-arc-testnet
-  cancel-in-progress: true
-
 permissions:
   contents: write
+  actions: write
 
 jobs:
   keeper:
     runs-on: ubuntu-latest
     timeout-minutes: 358
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,21 +37,41 @@ jobs:
         id: dep
         run: |
           if test -f deployments/arc-testnet.json; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "No deployment yet."; fi
+      - name: Keeper already running?
+        id: watch
+        if: steps.dep.outputs.ok == 'true' && github.event_name == 'schedule'
+        run: |
+          if .github/scripts/keeper-takeover.sh watch; then echo "start=true" >> "$GITHUB_OUTPUT"; else echo "start=false" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-node@v4
-        if: steps.dep.outputs.ok == 'true'
+        if: steps.dep.outputs.ok == 'true' && steps.watch.outputs.start != 'false'
         with:
           node-version: 22
+      - name: Install
+        if: steps.dep.outputs.ok == 'true' && steps.watch.outputs.start != 'false'
+        working-directory: keeper
+        run: npm ci --no-audit --no-fund
+      - name: Take over
+        id: take
+        if: steps.dep.outputs.ok == 'true' && steps.watch.outputs.start != 'false'
+        run: |
+          if .github/scripts/keeper-takeover.sh takeover; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
       - name: Run
-        if: steps.dep.outputs.ok == 'true'
+        if: steps.take.outputs.run == 'true'
         working-directory: keeper
         env:
           DEPLOYER_KEY: ${{ secrets.DEPLOYER_KEY }}
           DEPLOYMENT: ../deployments/arc-testnet.json
-          RUN_SECONDS: "20900"
+          RUN_SECONDS: "20400"
+          HANDOFF_SECONDS: "19800"
           HEARTBEAT_SECONDS: ${{ vars.KEEPER_HEARTBEAT_SECONDS || '60' }}
           MOVE_BPS: ${{ vars.KEEPER_MOVE_BPS || '5' }}
           PORT: "8080"
         run: |
-          npm ci
           ../.github/scripts/keeper-status.sh &
-          node src/main.mjs
+          # Start the successor ten minutes before this run ends; it cancels this run once it is ready.
+          ( sleep "$HANDOFF_SECONDS" && ../.github/scripts/keeper-takeover.sh handoff ) &
+          status=0
+          node src/main.mjs || status=$?
+          # Still here at the end: no successor took over, so start one unless one is already on its way.
+          if ../.github/scripts/keeper-takeover.sh watch; then ../.github/scripts/keeper-takeover.sh handoff || true; fi
+          exit "$status"
