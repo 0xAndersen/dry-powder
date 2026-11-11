@@ -762,7 +762,7 @@ export async function findBlockAtTime(timeOfBlock, head, time) {
 
 // ─────────────────────────────── Run ───────────────────────────────
 
-const ARC_TESTNET_RPCS = [
+export const ARC_TESTNET_RPCS = [
   "https://rpc.testnet.arc.io",
   "https://rpc.quicknode.testnet.arc.io",
   "https://rpc.drpc.testnet.arc.io",
