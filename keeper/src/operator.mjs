@@ -31,6 +31,8 @@ const BENIGN = new Set([
   "MarginTooLow", "MarketOiCapExceeded", "VaultOiCapExceeded", "MarketExpired", "PositionNotFound", "EpochNotOver",
   "MarketAlreadySettled", "PriceBeforeExpiry", "MarketNotExpired", "MarketNotSettled", "OracleConfidenceTooWide",
   "OraclePriceUnavailable", "OrderHasExpired", "NothingToCancel", "OrdersOnly",
+  // v3.3: an exit inside its position's minimum hold, an increase past the market's position cap.
+  "HoldNotOver", "PositionTooLarge",
 ]);
 
 // Selector -> error name, for reverts viem reports only by signature.
@@ -68,8 +70,14 @@ export const fillsAtMid = (m) => Number(m?.market?.feeMode ?? 0) === 1;
 /** True when order `o` can no longer execute at chain time `now` (Order.expiresAt, 0 = never). */
 export const isExpired = (o, now) => Number(o.expiresAt ?? 0n) !== 0 && now > Number(o.expiresAt);
 /** Lens liquidation price (PositionMath.liquidationPrice): a long at or below it, a short at or above it.
- *  Zero means a long no price can liquidate, or a short every price does; both fall out of the comparison. */
+ *  Zero means a long no price can liquidate, or a short every price does; both fall out of the comparison.
+ *  Since v3.3 the lens prices it at the position's own threshold (its leverage band's: 80% above 2000x in BTC and
+ *  ETH Turbo), so detection needs nothing else. */
 export const isLiquidatable = (isLong, lp, mid) => (isLong ? mid <= lp : mid >= lp);
+/** v3.3: true while lens position view `v` is inside its minimum hold at chain time `now` (whole seconds): its
+ *  close orders, take-profits and stop-losses would revert HoldNotOver, so they wait on the book. Liquidation never
+ *  waits. */
+export const inHold = (v, now) => now < Number(v?.holdUntil ?? 0n);
 
 /**
  * Gas limit for a transaction estimated at `gas`. eth_estimateGas finds the least gas that works on the state it
@@ -419,7 +427,7 @@ export function makeOperator({ pub, publisher, keeper, funder, chainId, addresse
       if (opens) {
         if (pos && pos.position.isLong !== o.isLong) continue;
         if (Number(m.market.expiry) && chainNow >= Number(m.market.expiry)) continue;
-      } else if (!pos || liqSet.has(pos.key.toLowerCase())) continue;
+      } else if (!pos || liqSet.has(pos.key.toLowerCase()) || inHold(pos, chainNow)) continue;
       const p = await P(m);
       if (!p) continue;
       if (m.market.settlementPrice === 0n) {
