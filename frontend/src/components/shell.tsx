@@ -10,6 +10,7 @@ import { MobileNav } from "@/components/mobile-nav";
 import { ReferralCapture } from "@/components/referral/referral";
 import { ServiceWorkerManager } from "@/components/pwa";
 import { RiskWatcher } from "@/components/risk-watcher";
+import { SiteFooter } from "@/components/site-footer";
 import { Toasts } from "@/components/toasts";
 import { currentRoute } from "@/lib/nav";
 
@@ -59,6 +60,8 @@ export function Shell({ children }: { children: ReactNode }) {
           <Header />
           <main id="main" className="app-main mx-auto w-full max-w-[1760px] px-2 pt-2 sm:px-3">
             {children}
+            {/* Inside main, so the room main keeps for the phone tab bar stays below it. */}
+            <SiteFooter />
           </main>
           <MobileNav />
         </>
