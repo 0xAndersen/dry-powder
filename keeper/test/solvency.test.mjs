@@ -255,8 +255,11 @@ const ORACLE_ABI = [
 ];
 const ERC20_ABI = [{ type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ name: "", type: "uint256" }] }];
 
-/** A JSON-RPC client that answers every view from `world` (a book() input) and records each eth_call's block. */
-function mockRpc(world, { chainId = 31337, fail = null, hang = false } = {}) {
+/**
+ * A JSON-RPC client that answers every view from `world` (a book() input) and records each eth_call's block.
+ * `lagging`: a node behind the head, which refuses calls at the latest block.
+ */
+function mockRpc(world, { chainId = 31337, fail = null, hang = false, lagging = false } = {}) {
   const blocks = [];
   const calls = [];
   const answer = (address, data) => {
@@ -291,9 +294,13 @@ function mockRpc(world, { chainId = 31337, fail = null, hang = false } = {}) {
     async call(method, params) {
       if (hang) return new Promise(() => {});
       if (method === "eth_chainId") return `0x${chainId.toString(16)}`;
-      if (method === "eth_getBlockByNumber") return { number: `0x${BLOCK.toString(16)}`, timestamp: `0x${TIME.toString(16)}` };
+      if (method === "eth_getBlockByNumber") {
+        const n = params[0] === "latest" ? BLOCK : Number(BigInt(params[0]));
+        return { number: `0x${n.toString(16)}`, timestamp: `0x${(TIME - (BLOCK - n)).toString(16)}` };
+      }
       if (method === "eth_call") {
         blocks.push(params[1]);
+        if (lagging && params[1] === `0x${BLOCK.toString(16)}`) throw Object.assign(new RpcError("header not found", -32000), { final: true });
         return answer(params[0].to, params[0].data);
       }
       throw new Error(`unexpected ${method}`);
@@ -319,6 +326,21 @@ test("readSolvency reads every view at one block, pages through the orders and t
   assert.deepEqual(input.vault, world.vault);
   assert.deepEqual(input.engine, world.engine);
   assert.deepEqual(computeSolvency(input), computeSolvency(world));
+});
+
+test("a node that has not seen the newest block yet: the read is made again, whole, three blocks back", async () => {
+  const rpc = mockRpc(book(), { lagging: true });
+  const input = await readSolvency(rpc, ADDRESSES);
+  assert.equal(input.block, BLOCK - 3);
+  assert.equal(input.blockTime, TIME - 3);
+  const tags = rpc.blocks.slice(rpc.blocks.indexOf(`0x${(BLOCK - 3).toString(16)}`));
+  assert.ok(tags.length > 20);
+  assert.deepEqual([...new Set(tags)], [`0x${(BLOCK - 3).toString(16)}`], "every call of the second read at the same, earlier block");
+  assert.ok(rpc.blocks.length - tags.length <= 4, "the failed read stopped at its first failure (four lanes at most)");
+  const [r, expected] = [computeSolvency(input), computeSolvency(book())];
+  assert.deepEqual([r.verdict, r.worstNoOffsets, r.worstNet, r.reserved.orderEscrow], [expected.verdict, expected.worstNoOffsets, expected.worstNet, expected.reserved.orderEscrow]);
+  // A block asked for by number is never replaced by another.
+  await assert.rejects(readSolvency(mockRpc(book(), { lagging: true }), ADDRESSES, { block: BLOCK }), /header not found/);
 });
 
 const tmp = () => mkdtempSync(join(tmpdir(), "dp-solvency-"));

@@ -326,15 +326,21 @@ export function computeSolvency(input) {
 
 const hex = (n) => `0x${BigInt(n).toString(16)}`;
 
-/** Runs the thunks at most `limit` at a time (public RPCs rate-limit bursts), keeping their order. */
+/** Runs the thunks at most `limit` at a time (public RPCs rate-limit bursts), keeping their order; stops at a failure. */
 async function inTurn(thunks, limit) {
   const out = new Array(thunks.length);
   let next = 0;
+  let failed = false;
   const lane = async () => {
-    while (next < thunks.length) {
+    while (next < thunks.length && !failed) {
       const i = next;
       next += 1;
-      out[i] = await thunks[i]();
+      try {
+        out[i] = await thunks[i]();
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, thunks.length)) }, lane));
@@ -343,11 +349,25 @@ async function inTurn(thunks, limit) {
 
 /**
  * Reads everything the figures need at one block (the latest, or `block`), so every figure agrees with every other
- * and anyone can repeat the calls at that block. `rpc.call(method, params)` is a JSON-RPC client (makeRpc).
+ * and anyone can repeat the calls at that block. `rpc.call(method, params)` is a JSON-RPC client (makeRpc). Behind a
+ * load balancer the node that answers may not have the newest block yet, so a failed read of the latest block is
+ * tried once more a few blocks back.
  */
-export async function readSolvency(rpc, { engine, lens, vault }, { block = null, pageSize = ORDER_PAGE, concurrency = 4 } = {}) {
+export async function readSolvency(rpc, addresses, { block = null, pageSize = ORDER_PAGE, concurrency = 4 } = {}) {
   const head = await rpc.call("eth_getBlockByNumber", [block === null ? "latest" : hex(block), false]);
   if (!head) throw new Error(`block ${block ?? "latest"} not found`);
+  try {
+    return await readAt(rpc, addresses, head, { pageSize, concurrency });
+  } catch (error) {
+    const number = Number(BigInt(head.number));
+    if (block !== null || number < 4) throw error;
+    const earlier = await rpc.call("eth_getBlockByNumber", [hex(number - 3), false]);
+    if (!earlier) throw error;
+    return readAt(rpc, addresses, earlier, { pageSize, concurrency });
+  }
+}
+
+async function readAt(rpc, { engine, lens, vault }, head, { pageSize, concurrency }) {
   const tag = head.number;
   const call = async (to, abi, functionName, args = []) => {
     const data = await rpc.call("eth_call", [{ to, data: encodeFunctionData({ abi, functionName, args }) }, tag]);
