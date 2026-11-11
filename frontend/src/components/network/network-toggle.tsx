@@ -130,14 +130,25 @@ export function NetworkToggle({ className = "", tight = false }: { className?: s
 
 const PAUSES = [15, 60, 240] as const;
 
-/** The first switch to Live: what changes, and the trader's own limits before the first real trade. */
+const pauseText = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${minutes / 60} h`);
+
+/**
+ * The first switch to Live: what changes, and the trader's own limits before the first real trade. The values in
+ * force live in the app's settings (prefs), which the Risk Desk (components/retention) guards: a lower limit
+ * applies at once; a higher one written here is rolled back and applies 24 hours later, as anywhere else.
+ */
 function LiveConfirmSheet({ symbol, onClose, onConfirm }: { symbol: string; onClose: () => void; onConfirm: () => void }) {
   const [p] = useLocalStore(prefs);
+  const inForce = p.dailyLossLimit !== null || p.coolOffMinutes !== null;
   const [withLimits, setWithLimits] = useState(true);
   const [lossText, setLossText] = useState(p.dailyLossLimit !== null ? String(p.dailyLossLimit) : "50");
   const [pause, setPause] = useState<number>(p.coolOffMinutes ?? 60);
   const loss = Number(lossText.replace(/,/g, ""));
   const lossValid = lossText.trim() !== "" && Number.isFinite(loss) && loss > 0;
+  const current = [
+    p.dailyLossLimit !== null ? `${p.dailyLossLimit} ${symbol} a day` : null,
+    p.coolOffMinutes !== null ? `a ${pauseText(p.coolOffMinutes)} pause after a liquidation` : null,
+  ].filter(Boolean);
 
   const confirm = () => {
     if (withLimits) {
@@ -156,7 +167,7 @@ function LiveConfirmSheet({ symbol, onClose, onConfirm }: { symbol: string; onCl
       footer={
         <div className="grid gap-2">
           <button type="button" className="btn btn-primary btn-lg w-full" disabled={withLimits && !lossValid} onClick={confirm} data-testid="live-confirm-yes">
-            {withLimits ? "Set my limits and go live" : "Go live without limits"}
+            {withLimits ? "Set my limits and go live" : inForce ? "Go live with my current limits" : "Go live without limits"}
           </button>
           <button type="button" className="btn btn-lg w-full" onClick={onClose} data-testid="live-confirm-no">
             Stay in Practice
@@ -181,8 +192,10 @@ function LiveConfirmSheet({ symbol, onClose, onConfirm }: { symbol: string; onCl
           <label className="flex items-start gap-3">
             <input type="checkbox" className="check mt-0.5" checked={withLimits} onChange={(event) => setWithLimits(event.target.checked)} data-testid="live-limits" />
             <span>
-              <span className="block font-medium text-text">Set loss limits first</span>
-              <span className="block text-xs text-muted">Your own rules, enforced by this app. Change them any time in Settings.</span>
+              <span className="block font-medium text-text">{inForce ? "Check my loss limits first" : "Set loss limits first"}</span>
+              <span className="block text-xs text-muted">
+                Your own rules, enforced by this app. Lowering a limit applies now; raising one takes 24 hours (Risk Desk).
+              </span>
             </span>
           </label>
           {withLimits ? (
@@ -199,15 +212,17 @@ function LiveConfirmSheet({ symbol, onClose, onConfirm }: { symbol: string; onCl
                 <div className="segmented" role="group" aria-label="Pause after a liquidation">
                   {PAUSES.map((m) => (
                     <button key={m} type="button" aria-pressed={pause === m} onClick={() => setPause(m)}>
-                      {m < 60 ? `${m} min` : `${m / 60} h`}
+                      {pauseText(m)}
                     </button>
                   ))}
                 </div>
               </div>
               <p className="text-xs text-faint">These limits apply in Practice too, so practice feels like the real thing.</p>
             </>
+          ) : inForce ? (
+            <p className="text-xs text-muted">Your limits stay as they are: {current.join(" and ")}.</p>
           ) : (
-            <p className="text-xs text-warn">Without limits nothing stops a bad day but you. You can set them later in Settings.</p>
+            <p className="text-xs text-warn">Without limits nothing stops a bad day but you. You can set them later in the Risk Desk.</p>
           )}
         </section>
       </div>

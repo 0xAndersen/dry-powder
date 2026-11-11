@@ -96,6 +96,7 @@ export function CommandPalette() {
       ["markets", "Markets", "prices funding open interest"],
       ["charts", "Chart wall", "multi chart grid layout"],
       ["portfolio", "Portfolio", "pnl journal stats"],
+      ["review", "Your week", "weekly review process streak risk desk limits"],
       ["activity", "Activity", "feed trades liquidations"],
       ["leaderboard", "Leaderboard", "season top traders"],
       ["house", "House", "vault stake DRY yield"],

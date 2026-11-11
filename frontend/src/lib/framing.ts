@@ -4,9 +4,11 @@
  * framed app a clickjacking target. Two defences:
  *   - every route except the trade widget (`/embed`) refuses to run in a frame from another site (components/shell);
  *   - the widget asks for a second, deliberate click before an instant trade (SimpleTradeAction `guarded`): the
- *     confirm button arms only after CONFIRM_DELAY_MS, after the pointer moves on it (or a key is pressed on it), and,
- *     where the browser can tell (IntersectionObserver v2), only while nothing covers or disguises it.
- * A trade that goes through the wallet needs none of this: the wallet's own window is outside the page's reach.
+ *     confirm button arms only after CONFIRM_DELAY_MS, after the pointer moves on it (or a key is pressed on it), and
+ *     only while IntersectionObserver v2 says nothing covers or disguises it. A browser without IOv2 (Safari,
+ *     Firefox) gets a link that places the trade in Dry Powder's own tab instead.
+ * A trade that goes through a browser wallet needs none of this: the wallet's own window is outside the page's
+ * reach. The passkey wallet's approval is in the page, so it counts as instant here.
  *
  * Pure: no app modules, so `node --test` can import it directly.
  */
@@ -24,6 +26,17 @@ export function framing(win: { top: unknown; self: unknown; location: { origin: 
   } catch {
     return "cross-origin";
   }
+}
+
+/**
+ * Whether this browser's IntersectionObserver can tell that an element is covered, faded or transformed (v2,
+ * `trackVisibility`; Chromium only today). Without it a framed widget cannot tell a disguise from the real thing.
+ */
+export function tracksVisibility(g: { IntersectionObserverEntry?: unknown } = globalThis as { IntersectionObserverEntry?: unknown }): boolean {
+  const entry = g.IntersectionObserverEntry;
+  if (typeof entry !== "function") return false;
+  const proto: unknown = (entry as { prototype?: unknown }).prototype;
+  return typeof proto === "object" && proto !== null && "isVisible" in proto;
 }
 
 /** The pause before a framed confirm button arms: longer than a double click, short enough not to annoy. */

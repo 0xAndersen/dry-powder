@@ -1491,6 +1491,14 @@
     cursor: not-allowed;
   }
 
+  /* The framed widget's confirm until it arms (frame-guard.tsx). Confirms carry no direction colour here, so this
+     is what tells armed from not; no opacity, which IntersectionObserver v2 would read as not visible. */
+  .s-go[aria-disabled="true"] {
+    background: var(--color-raised);
+    color: var(--color-muted);
+    border: 1px solid var(--color-line);
+  }
+
   .fuse-spark {
     animation: fuse-spark 1.4s ease-in-out infinite;
   }

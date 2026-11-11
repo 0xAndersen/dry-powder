@@ -52,7 +52,10 @@ How Dry Powder works, in more depth than the README. Addresses: `deployments/arc
 - **The split engine.** `PerpEngine` + `PerpEngineExt` behind one address, to stay under the contract size
   limit; the extension refuses direct calls and cannot be swapped.
 - **Keeper.** Turbo orders checked at the mid, expired orders swept, an executor-only mode so a second operator
-  can fill orders and liquidate, price pushes on any 5 bp move, and direct trades limited to prices 10 s old.
+  can fill orders and liquidate, exchange prices streamed and every quote checked against the book (a crossed
+  liquidation price or trigger is executed at once, its price in the same transaction), reader price pushes on a
+  10 bp move or a 60 s heartbeat for markets with open interest or orders (every 30 minutes otherwise), and direct
+  trades limited to prices 10 s old.
 
 ## What v3.1 added (2026-10-18)
 

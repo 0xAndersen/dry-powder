@@ -308,7 +308,7 @@ function EmbedTrade({ instrument, wanted, fullApp }: { instrument: Instrument; w
       ) : null}
 
       {/* The status line under the button confirms the order; the trade's own card appears above once it fills. */}
-      <SimpleTradeAction trade={trade} gate={gate} referrer={referrer} guarded={framed} onPlaced={() => undefined} onSetUpInstant={() => setPanel("instant")} />
+      <SimpleTradeAction trade={trade} gate={gate} referrer={referrer} guarded={framed ? { openHref: fullApp } : undefined} onPlaced={() => undefined} onSetUpInstant={() => setPanel("instant")} />
 
       <PoweredBy href={fullApp}>
         {wallet.connected && wallet.address ? (

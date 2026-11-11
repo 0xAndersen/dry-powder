@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "@/components/providers";
+import { RiskDeskSummary } from "@/components/retention/desk-summary";
 import { Sheet } from "@/components/ui/sheet";
 import { useInstallPrompt } from "@/hooks/use-install-prompt";
 import { useLocalStore } from "@/hooks/use-local-store";
@@ -57,7 +58,6 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
   const [settings, setSettings] = useLocalStore(tradeSettings);
   const [p, setPrefs] = useLocalStore(prefs);
   const install = useInstallPrompt();
-  const [lossText, setLossText] = useState(p.dailyLossLimit === null ? "" : String(p.dailyLossLimit));
   const permission = typeof Notification === "undefined" ? "unsupported" : Notification.permission;
   const set = (patch: Partial<Prefs>) => setPrefs((prev) => ({ ...prev, ...patch }));
 
@@ -83,24 +83,7 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
         </Section>
 
         <Section title="Risk limits (your own rules, enforced by this app)">
-          <label className="block">
-            <span className="field-label">Daily loss limit: stop opening new positions after losing</span>
-            <span className="field">
-              <input
-                inputMode="decimal"
-                placeholder="No limit"
-                value={lossText}
-                onChange={(event) => setLossText(event.target.value)}
-                onBlur={() => {
-                  const n = Number(lossText.replace(/,/g, ""));
-                  set({ dailyLossLimit: lossText.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null });
-                }}
-                aria-label="Daily loss limit"
-                data-testid="daily-loss-limit"
-              />
-              <span className="field-unit">{cfg.collateralSymbol} / day (UTC)</span>
-            </span>
-          </label>
+          <RiskDeskSummary onOpen={onClose} />
           <span className="field-label mt-3">Highest leverage I allow myself</span>
           <div className="segmented" role="group" aria-label="Personal leverage cap">
             {LEVERAGE_CAPS.map((cap) => (
@@ -109,15 +92,6 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
               </button>
             ))}
           </div>
-          <span className="field-label mt-3">After a liquidation, pause new positions for</span>
-          <div className="segmented" role="group" aria-label="Cool-off after a liquidation">
-            {([null, 15, 60, 240] as const).map((m) => (
-              <button key={m ?? "off"} type="button" aria-pressed={p.coolOffMinutes === m} onClick={() => set({ coolOffMinutes: m })}>
-                {m === null ? "No pause" : m < 60 ? `${m} min` : `${m / 60} h`}
-              </button>
-            ))}
-          </div>
-          <p className="mt-1 text-xs text-faint">Closing and managing positions always works; only new ones wait.</p>
         </Section>
 
         <Section title="Alerts and notifications">
