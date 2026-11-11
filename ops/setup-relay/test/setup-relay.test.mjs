@@ -82,7 +82,7 @@ test("Worker: health, CORS for the app only, a set-up with its practice dollars,
   assert.equal(info.ok, true);
   assert.equal(info.factory, FACTORY);
   assert.equal(info.practiceDollars, "10000");
-  assert.equal(info.agentGas, "0.05");
+  assert.equal(info.agentGas, "0.02");
 
   const pre = await worker.fetch(new Request("https://relay.example/setup", { method: "OPTIONS", headers: { origin: APP } }), env);
   assert.equal(pre.status, 204);

@@ -109,8 +109,13 @@ In order, before any gas:
 Then it sends, from its own key, through one queue (the relayer's nonces never race), at
 max(2 x base fee + 1 gwei, 20 gwei) (Arc drops transactions priced under 20 gwei), and waits for the receipt. On a
 practice deployment it then mints `PRACTICE_DOLLARS` (10,000) of the test collateral into the account, once per
-owner, unless the account holds that much already. `AGENT_GAS` defaults to 0.05 native USDC on practice (0 is
-allowed).
+owner, unless the account holds that much already. `AGENT_GAS` defaults to 0.02 native USDC on practice (0 is
+allowed): little, because the keeper's gas sponsor (`keeper/src/sponsor.mjs`, on by default on Arc Testnet) tops up
+any approved key whose account holds collateral, and a practice account holds the 10,000 practice dollars from its
+first block. The sponsor looks every 30 seconds and sends 0.25 to a key under 0.05; until then the app's chip reads
+"Instant: low gas" (the app calls a key under 0.05 low). The sponsor's own caps, `SPONSOR_DAILY_USDC` (25 a day) and
+`SPONSOR_PER_KEY_DAILY_USDC` (1 a key a day), also live in memory, reset with every keeper run and are shared with
+every instant-trading key: past 100 top-ups in a run, a new key keeps the 0.02 it starts with.
 
 **Front-run and retries.** If `nonces(owner)` has moved past the signed nonce (someone relayed it first, or the
 answer to a first try was lost) and the key is approved, the answer is a success, and the relay still tops the key's
@@ -118,12 +123,19 @@ gas up to `AGENT_GAS` and mints the practice dollars if they are missing. A used
 approved is a 409. Two identical requests at once are sent once.
 
 **Logs** carry owners, accounts and transaction hashes, never a signature. Limits, the budget and "minted" live in
-memory and reset on a restart. The full list of codes and settings is in
-[`ops/setup-relay/README.md`](../ops/setup-relay/README.md).
+memory and reset on a restart. Inside the keeper on GitHub Actions that is every keeper run, one every 5 h 40 min,
+about 4 a day: the per-hour and per-day budgets, the 3 a day per wallet and "practice dollars once per owner" all
+count per run, so a whole day can see about four times the daily budget (about 80 native USDC with the defaults).
+The full list of codes and settings is in [`ops/setup-relay/README.md`](../ops/setup-relay/README.md).
 
 **Measured** (relayed through this code on anvil): a set-up that creates the account 1,767,445 gas, one for an
 existing account 121,723, the practice mint 68,101. At Arc's 20 gwei floor a new trader costs the relay about 0.037
-USDC of fees plus the 0.05 given to the key.
+USDC of fees plus the 0.02 given to the key. The Simple trade's first order (a keeper order with a stop, from the
+trading account) estimates 374,205 gas; with the app's headroom its limit is 517,756, which at the 41 gwei the app
+bids on Arc (twice the 20 gwei base fee, plus a tip) the key must be able to cover: about 0.021, a little more than
+the 0.02 it starts with. So on Arc an order placed before the sponsor's first top-up (within about 30 seconds of the
+set-up), or once the sponsor's caps are spent, is refused with "Not enough native USDC to cover network fees".
+`AGENT_GAS=0.025` closes that gap. The e2e does not see it: on anvil the app bids 25 gwei, about 0.013 for the order.
 
 ## How the app finds it
 

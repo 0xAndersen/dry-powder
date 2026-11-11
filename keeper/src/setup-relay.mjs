@@ -151,8 +151,9 @@ const originOf = (url) => {
 
 /**
  * The relay's settings from the environment and the deployment file (deployments/arc-testnet.json; env names win).
- * A deployment whose collateral is not "test" is live: no practice minting, and AGENT_GAS defaults to 0 (the
- * keeper's gas sponsor funds keys once the account holds collateral).
+ * AGENT_GAS defaults to 0.02 on practice: the keeper's gas sponsor (sponsor.mjs) tops up keys whose account holds
+ * collateral, and a practice account holds the practice dollars from the start. A deployment whose collateral is not
+ * "test" is live: no practice minting, and AGENT_GAS defaults to 0 (the sponsor funds keys once collateral arrives).
  */
 export function readRelaySettings(env = {}, deployment = {}) {
   const collateral = String(env.COLLATERAL || deployment.collateral || "usdc").toLowerCase();
@@ -169,7 +170,7 @@ export function readRelaySettings(env = {}, deployment = {}) {
     lens: addressOf(env.ENGINE_LENS_ADDRESS || deployment.lens),
     collateral,
     practice,
-    agentGas: nativeOr(env.AGENT_GAS, practice ? "0.05" : "0"),
+    agentGas: nativeOr(env.AGENT_GAS, practice ? "0.02" : "0"),
     practiceDollars,
     origins: new Set([
       ...String(env.ALLOWED_ORIGINS ?? "")
