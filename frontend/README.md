@@ -7,6 +7,8 @@ Next.js 15 (App Router), React 19, Tailwind 4, wagmi 2 / viem 2, lightweight-cha
   history / alerts. `?market=BTC-USD` selects a market, `?account=0x…` watches any account read-only.
 - `/activity` &mdash; live venue feed from event logs, totals, open interest, top traders.
 - `/house` &mdash; vault NAV and share price, epoch settlement, deposit / withdraw, DRY staking.
+- `/embed` &mdash; the trade widget other sites frame with `public/widget.js` (one market, no header; see
+  [`docs/widget.md`](../docs/widget.md)). It ignores the URL deployment overrides described below.
 
 Nothing about a deployment is compiled in. The same build serves any set of contracts.
 

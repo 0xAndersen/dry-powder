@@ -34,7 +34,8 @@ export function PositionCard({
   canTrade: boolean;
   onCashOut: () => void;
   onCashOutHalf: () => void;
-  onShare: () => void;
+  /** Omitted: no Share button (the trade widget). */
+  onShare?: () => void;
 }) {
   const pos = view.position;
   const up = pos.isLong;
@@ -66,9 +67,11 @@ export function PositionCard({
             <span className={up ? "text-long" : "text-short"}>{up ? "Up" : "Down"}</span> at {value.leverage >= 10 ? value.leverage.toFixed(0) : value.leverage.toFixed(1)}x with {fmtUsdc(pos.margin)} {sym}
           </p>
         </div>
-        <button type="button" className="text-xs text-muted underline-offset-2 hover:text-text hover:underline" onClick={onShare} disabled={pnl === null}>
-          Share
-        </button>
+        {onShare ? (
+          <button type="button" className="text-xs text-muted underline-offset-2 hover:text-text hover:underline" onClick={onShare} disabled={pnl === null}>
+            Share
+          </button>
+        ) : null}
       </header>
       <div>
         <p className={`s-display text-[2rem] ${tone}`} data-testid="simple-pnl">

@@ -26,8 +26,8 @@ export function ReferralCapture() {
   return null;
 }
 
-/** The trading account's referrer on the engine (v3.2); undefined while loading or on an older engine. */
-function useReferrerOf(trader: Address | undefined) {
+/** The trading account's referrer on the engine (v3.2); undefined while loading, null on an older engine. */
+export function useReferrerOf(trader: Address | undefined) {
   const { config: cfg } = useApp();
   const q = useReadContract({
     abi: perpEngineAbi,
