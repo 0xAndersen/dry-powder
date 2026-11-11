@@ -272,7 +272,13 @@ for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => (stopping = true)
 // A compact speed summary for the status line (the full picture is /health): [p50, p95, n] per kind.
 const speed = (h = op.health()) => {
   const l = h.latency;
-  return { latencyMs: { liquidation: [l.liquidation.p50Ms, l.liquidation.p95Ms, l.liquidation.n], fill: [l.fill.p50Ms, l.fill.p95Ms, l.fill.n] }, perMin: h.rates, slow: h.slow, via: Object.fromEntries(Object.entries(h.streams ?? {}).map(([k, v]) => [k, v?.via ?? null])) };
+  return {
+    latencyMs: { liquidation: [l.liquidation.p50Ms, l.liquidation.p95Ms, l.liquidation.n], fill: [l.fill.p50Ms, l.fill.p95Ms, l.fill.n] },
+    perMin: h.rates,
+    slow: h.slow,
+    via: Object.fromEntries(Object.entries(h.streams ?? {}).map(([k, v]) => [k, v?.via ?? null])),
+    gas: h.gas?.total ?? null,
+  };
 };
 
 await op.start();
