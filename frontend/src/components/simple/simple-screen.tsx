@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { useApp } from "@/components/providers";
@@ -87,12 +87,16 @@ export function SimpleScreen() {
   const payer = view.watching ? undefined : view.instant ? trading.session?.agent : wallet.connected ? wallet.address : undefined;
   const gas = useGasForNextStep(payer);
 
-  // ?m=BTC-USD opens that market's sheet (links from elsewhere, the share card).
+  // ?m=BTC-USD opens that market's sheet (links from elsewhere, the share card), once: closed, or closed by a trade,
+  // it stays closed when the market list refreshes (it used to open again over the new trade's card).
   const wanted = searchParams.get("m");
+  const openedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!wanted || open) return;
+    if (!wanted || open || openedFor.current === wanted) return;
     const hit = findBySlug(instruments, wanted);
-    if (hit) setOpen(hit);
+    if (!hit) return;
+    openedFor.current = wanted;
+    setOpen(hit);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted, instruments]);
 

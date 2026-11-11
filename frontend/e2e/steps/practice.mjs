@@ -66,8 +66,10 @@ export default async function practice({ step, browser, newPage, read, addresses
     try {
       await p.goto(`${WEB_URL}/simple/`);
       await p.getByTestId("simple-tiles").waitFor({ timeout: 20_000 });
+      // Locked, and named so: "Live: locked. Live trading opens after the mainnet audit." (it still opens the note).
       const live = p.getByTestId("network-live");
-      if ((await live.getAttribute("aria-disabled")) !== "true" || (await live.getAttribute("data-locked")) === null) throw new Error("Live is not marked as locked");
+      if ((await live.getAttribute("data-locked")) === null) throw new Error("Live is not marked as locked");
+      await p.getByRole("button", { name: /^Live\s*:\s*locked\.\s*Live trading opens after the mainnet audit/ }).waitFor({ timeout: 5_000 });
       await live.click();
       const note = await p.getByTestId("live-locked").innerText({ timeout: 5_000 });
       if (!/Live trading opens after the mainnet audit/.test(note)) throw new Error(`the locked note reads: ${note}`);
@@ -81,7 +83,7 @@ export default async function practice({ step, browser, newPage, read, addresses
       await p.getByTestId("market-price").waitFor({ timeout: 20_000 });
       const terminalLive = p.getByTestId("network-live");
       await terminalLive.waitFor({ state: "visible", timeout: 5_000 });
-      if ((await terminalLive.getAttribute("aria-disabled")) !== "true") throw new Error("Live is not locked in the Advanced header");
+      if ((await terminalLive.getAttribute("data-locked")) === null) throw new Error("Live is not locked in the Advanced header");
       await p.getByTestId("risk-summary").getByTestId("practice-mark").waitFor({ state: "visible", timeout: 10_000 });
       return "locked in both headers, with the audit note; the risk card says Practice dollars";
     } finally {
@@ -259,7 +261,27 @@ export default async function practice({ step, browser, newPage, read, addresses
       // The price falls 1.5%: at 2x the trade is down about 3% of what was put in, before fees.
       await fetch(`${KRAKEN_URL}/control/move?feed=BTC&pct=-1.5`);
       await sleep(4_000);
-      await card.getByTestId("simple-cash-out").click();
+      try {
+        await card.getByTestId("simple-cash-out").click({ timeout: 20_000 });
+      } catch (error) {
+        // Say why: the harness keeps only the first lines of Playwright's call log.
+        await snap(p, "65x-cash-out");
+        const state = await p.evaluate(() => {
+          const el = document.querySelector('[data-testid="simple-position-BTC-USD"] [data-testid="simple-cash-out"]');
+          el?.scrollIntoView({ block: "center" });
+          const r = el?.getBoundingClientRect();
+          const top = r ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
+          return {
+            card: document.querySelectorAll('[data-testid="simple-position-BTC-USD"]').length,
+            button: !!el,
+            disabled: el ? el.disabled : null,
+            text: el?.textContent ?? null,
+            dialogs: document.querySelectorAll('[role="dialog"]').length,
+            onTop: top ? `${top.tagName.toLowerCase()} ${top.getAttribute("data-testid") ?? ""} ${String(top.className).slice(0, 50)}` : null,
+          };
+        });
+        throw new Error(`Cash out cannot be clicked: ${JSON.stringify(state)} (${String(error?.message ?? error).split("\n")[0]})`);
+      }
       await card.waitFor({ state: "detached", timeout: 45_000 });
       const result = p.getByTestId("simple-result");
       await result.waitFor({ timeout: 30_000 });
@@ -303,7 +325,7 @@ export default async function practice({ step, browser, newPage, read, addresses
       await s.goto(`${WEB_URL}/simple/`);
       await s.getByTestId("simple-tiles").waitFor({ timeout: 20_000 });
       const live = s.getByTestId("network-live");
-      if ((await live.getAttribute("aria-disabled")) !== null) throw new Error("Live is locked although a live deployment is configured");
+      if ((await live.getAttribute("data-locked")) !== null) throw new Error("Live is locked although a live deployment is configured");
       await live.click();
       const sheet = s.getByTestId("live-confirm");
       await sheet.waitFor({ timeout: 5_000 });

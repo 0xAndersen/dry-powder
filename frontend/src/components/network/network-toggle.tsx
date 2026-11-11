@@ -86,10 +86,10 @@ export function NetworkToggle({ className = "", tight = false }: { className?: s
         <button type="button" aria-pressed={net.mode === "practice"} data-net="practice" onClick={() => pick("practice")} data-testid="network-practice">
           {NETWORK_LABEL.practice}
         </button>
+        {/* Locked is not disabled: the button still works, and says why Live is not open yet. */}
         <button
           type="button"
           aria-pressed={net.mode === "live"}
-          aria-disabled={locked || undefined}
           aria-expanded={locked ? lockedOpen : undefined}
           data-net="live"
           data-locked={locked ? "" : undefined}

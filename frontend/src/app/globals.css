@@ -1344,7 +1344,8 @@
     padding: 0 0.5rem;
   }
 
-  @media (min-width: 96rem) {
+  /* From 1680 px: at 1536 the network status and the passkey word come in, and full segments would not fit. */
+  @media (min-width: 105rem) {
     .mode-switch[data-tight] > button {
       padding: 0 0.75rem;
     }
