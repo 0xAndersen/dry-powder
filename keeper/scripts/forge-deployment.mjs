@@ -2,8 +2,8 @@
 // Bridges contracts/script/Deploy.s.sol and the rest of the stack.
 //
 //   DEPLOYER_KEY=0x… node keeper/scripts/forge-deployment.mjs roles
-//       prints PUBLISHER_ADDRESS=… KEEPER_ADDRESS=… DEPLOYER_ADDRESS=… (the role keys derive from the deployer key,
-//       the same rule as keeper/src/main.mjs and ops/run-testnet.mjs), for $GITHUB_ENV.
+//       prints PUBLISHER_ADDRESS=… KEEPER_ADDRESS=… RELAYER_ADDRESS=… DEPLOYER_ADDRESS=… (the role keys derive from
+//       the deployer key, the same rule as keeper/src/main.mjs and ops/run-testnet.mjs), for $GITHUB_ENV.
 //
 //   DEPLOYER_KEY=0x… node keeper/scripts/forge-deployment.mjs addons [contracts/deployments/5042002-addons.json]
 //       merges add-ons deployed by contracts/script/DeployAddons.s.sol (TrailingStops, TwapOrders, Strategies,
@@ -28,10 +28,10 @@ const deployerKey = env.DEPLOYER_KEY || "";
 if (!/^0x[0-9a-fA-F]{64}$/.test(deployerKey)) throw new Error("set DEPLOYER_KEY");
 const seed = env.SEED || "dp-" + createHash("sha256").update(deployerKey.toLowerCase() + "/dry-powder/seed").digest("hex");
 const role = (r) => privateKeyToAccount(keccak256(toHex(`${seed}/${r}/0`))).address;
-const roles = { deployer: privateKeyToAccount(deployerKey).address, publisher: role("publisher"), keeper: role("keeper") };
+const roles = { deployer: privateKeyToAccount(deployerKey).address, publisher: role("publisher"), keeper: role("keeper"), relayer: role("relayer") };
 
 if (cmd === "roles") {
-  console.log(`PUBLISHER_ADDRESS=${roles.publisher}\nKEEPER_ADDRESS=${roles.keeper}\nDEPLOYER_ADDRESS=${roles.deployer}`);
+  console.log(`PUBLISHER_ADDRESS=${roles.publisher}\nKEEPER_ADDRESS=${roles.keeper}\nRELAYER_ADDRESS=${roles.relayer}\nDEPLOYER_ADDRESS=${roles.deployer}`);
   process.exit(0);
 }
 if (cmd === "addons") {
@@ -87,6 +87,7 @@ const deployment = {
   ...(f.prizeDistributor && !/^0x0{40}$/.test(f.prizeDistributor) ? { prizeDistributor: f.prizeDistributor } : {}),
   publisher: roles.publisher,
   keeper: roles.keeper,
+  relayer: roles.relayer,
   deployer: roles.deployer,
   markets: f.marketSymbols.map((symbol, i) => ({ symbol, id: f.marketIds[i] })),
 };

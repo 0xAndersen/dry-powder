@@ -21,6 +21,7 @@ import { makeKraken } from "./feeds.mjs";
 import { makeBitstamp, makeCoinbase, makeMedianSource } from "./sources.mjs";
 import { makeGasSponsor } from "./sponsor.mjs";
 import { makeOperator } from "./operator.mjs";
+import { mountSetupRelay } from "./setup-relay.mjs";
 
 const env = process.env;
 const num = (k, d) => (env[k] === undefined || env[k] === "" ? d : Number(env[k]));
@@ -173,9 +174,12 @@ const started = Date.now();
 const runFor = num("RUN_SECONDS", 0) * 1000;
 const tickMs = num("TICK_MS", 3000);
 
+// Set-up relay on PORT (POST /setup, GET /setup/health; setup-relay.mjs): SETUP_RELAY=1, default on for practice.
+const setupRelay = await mountSetupRelay({ env, pub, chain, transport, addresses: a, key, funder, log, executorOnly });
 if (env.PORT) {
   createServer((req, res) => {
-    const body = JSON.stringify({ ok: Date.now() - last.at < 60_000, last, stats: op.stats, kraken: op.krakenOk(), sources: sourceNames, sponsor: sponsor?.stats ?? null, uptimeS: Math.round((Date.now() - started) / 1000) });
+    if (setupRelay?.serve(req, res)) return;
+    const body = JSON.stringify({ ok: Date.now() - last.at < 60_000, last, stats: op.stats, kraken: op.krakenOk(), sources: sourceNames, sponsor: sponsor?.stats ?? null, relayUrl: setupRelay?.publicUrl() ?? null, uptimeS: Math.round((Date.now() - started) / 1000) });
     res.writeHead(req.url === "/health" ? 200 : 404, { "content-type": "application/json" }).end(body);
   }).listen(Number(env.PORT));
 }
