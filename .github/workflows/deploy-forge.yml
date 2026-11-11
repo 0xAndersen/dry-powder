@@ -57,9 +57,11 @@ jobs:
           echo "::error::no Arc Testnet RPC reachable"; exit 1
       - name: Gas
         run: |
+          # The v3.3 broadcast is about 42.5M gas: about 0.94 USDC at Arc's 20 gwei base fee plus a 2 gwei tip.
+          # Ask for a margin above that, so a resumed broadcast cannot run dry halfway.
           bal=$(cast balance "$DEPLOYER_ADDRESS" --rpc-url "$RPC_URL" --ether)
           echo "::notice::deployer $DEPLOYER_ADDRESS holds $bal USDC for gas"
-          awk "BEGIN{exit !($bal >= 2)}" || { echo "::error::deployer needs at least 2 USDC for gas (https://faucet.circle.com)"; exit 1; }
+          awk "BEGIN{exit !($bal >= 1.3)}" || { echo "::error::deployer needs at least 1.3 USDC for gas (https://faucet.circle.com)"; exit 1; }
       - name: Deploy
         working-directory: contracts
         env:
@@ -71,7 +73,7 @@ jobs:
         run: |
           export VAULT_SEED="${VAULT_SEED_WHOLE}000000"
           args=(script script/Deploy.s.sol:Deploy --rpc-url "$RPC_URL" --private-key "$DEPLOYER_KEY" --broadcast --slow \
-            --with-gas-price 40gwei --priority-gas-price 2gwei)
+            --with-gas-price 26gwei --priority-gas-price 2gwei)
           for attempt in 1 2 3 4; do
             if [ "$attempt" = 1 ]; then forge "${args[@]}" && exit 0; else forge "${args[@]}" --resume && exit 0; fi
             echo "::warning::forge broadcast attempt $attempt failed; resuming"
