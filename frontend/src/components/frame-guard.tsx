@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { CONFIRM_DELAY_MS, confirmVerdict } from "@/lib/framing";
+import { CONFIRM_DELAY_MS, confirmVerdict, tracksVisibility } from "@/lib/framing";
 
 /**
- * The trade button of the widget in another site's frame while instant trading is on (no wallet window follows the
- * click). The first click only asks; the trade goes on a second click on a confirm button that arms after
- * CONFIRM_DELAY_MS and a pointer movement or key press on it, and never while the browser says it is covered.
+ * The trade button of the widget in another site's frame when no wallet window would follow the click (instant
+ * trading, or the passkey wallet, whose approval step is in the page too). The first click only asks; the trade goes
+ * on a second click on a confirm button that arms after CONFIRM_DELAY_MS and a pointer movement or key press on it,
+ * and never while the browser says it is covered. A browser that cannot tell whether it is covered (no
+ * IntersectionObserver v2: Safari, Firefox) gets a link to place the trade in Dry Powder's own tab instead, because a
+ * pause and a movement alone can be lured out of a visitor.
  */
 export function GuardedPlace({
   label,
@@ -15,6 +18,7 @@ export function GuardedPlace({
   disabled,
   busy,
   onPlace,
+  openHref,
 }: {
   /** The button's words before the first click (the order, or why it cannot be placed). */
   label: string;
@@ -24,7 +28,10 @@ export function GuardedPlace({
   disabled: boolean;
   busy: boolean;
   onPlace: () => void;
+  /** The trade in the full app, for browsers that cannot judge visibility. */
+  openHref: string;
 }) {
+  const [tracking] = useState(tracksVisibility);
   const [shownAt, setShownAt] = useState<number | null>(null);
   const [moved, setMovedState] = useState(false);
   // Read by the click handler, which runs before a re-render could show it a state update from the same gesture.
@@ -48,6 +55,17 @@ export function GuardedPlace({
     const timer = setTimeout(() => setShownAt(null), 20_000);
     return () => clearTimeout(timer);
   }, [shownAt]);
+
+  if (!tracking) {
+    return (
+      <div className="flex flex-col gap-2">
+        <a className="s-go grid place-items-center" data-dir={disabled ? undefined : dir} href={openHref} target="_blank" rel="noopener noreferrer" data-testid="simple-open-app">
+          {disabled ? label : "Place this trade in Dry Powder"}
+        </a>
+        <p className="text-center text-xs text-muted">This browser can&apos;t tell whether the page around this card hides it, so trades open in Dry Powder&apos;s own tab.</p>
+      </div>
+    );
+  }
 
   if (shownAt === null || busy) {
     return (

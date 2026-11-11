@@ -41,3 +41,13 @@ test("the confirm arms only after the pause and a movement, and never while cove
   // Covered, faded or transformed: never, however long and however much the pointer moves.
   assert.deepEqual(confirmVerdict({ shownAt, now: late + 60_000, moved: true, visible: false }), { ready: false, reason: "covered" });
 });
+
+test("visibility tracking is IntersectionObserver v2's isVisible, and nothing else", async () => {
+  const { tracksVisibility } = await import("../src/lib/framing.ts");
+  class V2 {}
+  Object.defineProperty(V2.prototype, "isVisible", { get: () => true, configurable: true });
+  class V1 {}
+  assert.equal(tracksVisibility({ IntersectionObserverEntry: V2 }), true);
+  assert.equal(tracksVisibility({ IntersectionObserverEntry: V1 }), false);
+  assert.equal(tracksVisibility({}), false);
+});

@@ -2,7 +2,7 @@
 
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
-import { useConnect, useReadContract } from "wagmi";
+import { useAccount, useConnect, useReadContract } from "wagmi";
 import type { Address } from "viem";
 import { GuardedPlace } from "@/components/frame-guard";
 import { useApp } from "@/components/providers";
@@ -21,6 +21,7 @@ import { perpEngineAbi } from "@/lib/abi";
 import { TEST_MINT_AMOUNT, submitSetReferrer, submitTestMint } from "@/lib/actions";
 import { UserFacingError } from "@/lib/errors";
 import { openFlow } from "@/lib/flows";
+import { PASSKEY_CONNECTOR_ID } from "@/lib/passkey-wallet";
 import { USDC_DECIMALS, fmtBps, fmtNum, fmtPrice, fmtUsdc, parseAmount } from "@/lib/format";
 import { isExpired, isSettled, type Instrument } from "@/lib/instruments";
 import { BPS, DIRECT_MAX_LEVERAGE, absDiff, baseFee, liquidationPrice, maxOpenFee, needsKeeperOrders, ratio } from "@/lib/math";
@@ -397,10 +398,14 @@ export function SimpleTradeAction({
   onSetUpInstant?: () => void;
   gate?: ReactNode;
   referrer?: Address | null;
-  /** In another site's frame: an instant trade (no wallet window) needs a deliberate second click (lib/framing.ts). */
-  guarded?: boolean;
+  /** In another site's frame: a trade no wallet window follows needs a deliberate second click (lib/framing.ts);
+   *  `openHref` is the trade in the full app, for browsers that cannot judge visibility. */
+  guarded?: { openHref: string };
 }) {
   const { view, wallet, trading, tx, connecting, connectors, signIn, getPractice, place, cfg, sym, blocking, needsFunds, required, dir, margin, lev } = trade;
+  // No wallet window follows the click with instant trading, nor with the passkey wallet (its approval is in-page).
+  const { connector } = useAccount();
+  const silent = view.instant || connector?.id === PASSKEY_CONNECTOR_ID;
 
   let action: ReactNode;
   if (gate) {
@@ -417,7 +422,7 @@ export function SimpleTradeAction({
         {tx.busy ? "Adding…" : `Get ${fmtUsdc(TEST_MINT_AMOUNT, 0)} practice ${sym} to trade`}
       </button>
     );
-  } else if (guarded && view.instant) {
+  } else if (guarded && silent) {
     const order = `${dir === "up" ? "Up" : "Down"} with ${fmtUsdc(margin)} at ${lev}x`;
     action = (
       <GuardedPlace
@@ -427,6 +432,7 @@ export function SimpleTradeAction({
         disabled={blocking !== null || needsFunds}
         busy={tx.busy}
         onPlace={() => place({ onPlaced, referrer })}
+        openHref={guarded.openHref}
       />
     );
   } else {
