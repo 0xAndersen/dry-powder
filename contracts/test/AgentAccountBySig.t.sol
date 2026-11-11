@@ -8,6 +8,7 @@ import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {Base} from "./Base.t.sol";
+import {SetupSpec} from "./SetupSpec.sol";
 import {AgentAccount, AgentAccountFactory} from "../src/AgentAccount.sol";
 
 /// @notice A smart wallet with one signing key (ERC-1271), standing in for a Safe or a smart account.
@@ -29,8 +30,8 @@ contract RefusesGas {}
 
 /// @notice The one-signature set-up: `AgentAccountFactory.createAccountWithAgentBySig`, relayed by someone who
 ///         pays the gas, and the factory-only hook it uses on the account. Signatures here are made over the
-///         message as specified, rebuilt in this file ({_specMessage}), so every accepted signature also checks
-///         the factory against the specification.
+///         message as specified, rebuilt without the factory's code ({_specMessage}, {SetupSpec}), so every
+///         accepted signature also checks the factory against the specification.
 contract AgentAccountBySigTest is Base {
     struct Setup {
         address owner;
@@ -41,8 +42,8 @@ contract AgentAccountBySigTest is Base {
         uint256 deadline;
     }
 
-    string internal constant TEXT =
-        "Dry Powder\nLet a trading key on this device trade for you. It can never withdraw.\n\nApproval ";
+    /// @dev Bytes after the "Until" line: "\n\n", then "Approval 0x" and the hash's 64 hex digits.
+    uint256 internal constant HASH_LINES = 77;
     bytes32 internal constant TYPEHASH = keccak256(
         "DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint256 nonce,uint256 deadline)"
     );
@@ -90,13 +91,24 @@ contract AgentAccountBySigTest is Base {
         );
     }
 
-    /// @dev The set-up message as specified: the fixed text, then the hash as 0x-prefixed lowercase hex.
+    /// @dev The set-up message as specified: the text, the key and its policy, then the hash as 0x-prefixed
+    ///      lowercase hex.
     function _specMessage(Setup memory s, uint256 nonce, address f, uint256 chainId)
         internal
         pure
         returns (bytes memory)
     {
-        return bytes(string.concat(TEXT, vm.toString(_specHash(s, nonce, f, chainId))));
+        return SetupSpec.message(s.agent, s.expiry, s.maxLeverage, s.maxMargin, _specHash(s, nonce, f, chainId));
+    }
+
+    /// @dev What a wallet shows above the hash line of `s`'s message: the text, the key and its policy.
+    function _shown(Setup memory s) internal view returns (bytes memory text) {
+        bytes memory message =
+            factory.setupMessage(s.owner, s.agent, s.expiry, s.maxLeverage, s.maxMargin, 0, s.deadline);
+        text = new bytes(message.length - HASH_LINES);
+        for (uint256 i; i < text.length; ++i) {
+            text[i] = message[i];
+        }
     }
 
     /// @dev What `personal_sign` returns for the message: r, s, v (27 or 28) over its EIP-191 digest.
@@ -141,22 +153,73 @@ contract AgentAccountBySigTest is Base {
 
     // ───────────────────────────── The message ─────────────────────────────
 
-    function test_setupMessage_isTheFixedTextThenTheHashInLowercaseHex() public view {
+    function test_setupMessage_spellsOutTheKeyAndThePolicy_thenTheHash() public view {
         Setup memory s = _setup();
-        bytes32 hash = factory.setupHash(trader, agent, s.expiry, s.maxLeverage, s.maxMargin, 7, s.deadline);
+        s.agent = address(0xC0FFEE);
+        s.expiry = 1_794_441_599; // 2026-11-11 23:59:59 UTC
+        s.maxMargin = 1_500_000;
+        bytes32 hash = factory.setupHash(trader, s.agent, s.expiry, s.maxLeverage, s.maxMargin, 7, s.deadline);
         assertEq(hash, _specHash(s, 7, address(factory), block.chainid));
         assertEq(factory.SETUP_TYPEHASH(), TYPEHASH);
 
-        bytes memory message = factory.setupMessage(trader, agent, s.expiry, s.maxLeverage, s.maxMargin, 7, s.deadline);
+        bytes memory message =
+            factory.setupMessage(trader, s.agent, s.expiry, s.maxLeverage, s.maxMargin, 7, s.deadline);
+        assertEq(
+            string(message),
+            string.concat(
+                "Dry Powder\nLet this trading key trade for you. It can never withdraw.\n\n",
+                "Key: 0x0000000000000000000000000000000000c0ffee\n",
+                "Up to 50x and 1.5 USDC an order\n",
+                "Until 2026-11-11 23:59 UTC\n\n",
+                "Approval ",
+                vm.toString(hash)
+            )
+        );
         assertEq(message, _specMessage(s, 7, address(factory), block.chainid));
-        assertEq(message.length, bytes(TEXT).length + 66);
-        assertEq(message.length, 158);
-        for (uint256 i = bytes(TEXT).length + 2; i < message.length; ++i) {
+        for (uint256 i = message.length - 64; i < message.length; ++i) {
             bytes1 c = message[i];
             assertTrue((c >= "0" && c <= "9") || (c >= "a" && c <= "f"), "lowercase hex");
         }
-        // Every parameter, the chain and the factory change the hash.
-        assertNotEq(factory.setupHash(trader, agent, s.expiry, s.maxLeverage, s.maxMargin, 8, s.deadline), hash);
+        // What the text leaves out (here the nonce) still changes the hash.
+        assertNotEq(factory.setupHash(trader, s.agent, s.expiry, s.maxLeverage, s.maxMargin, 8, s.deadline), hash);
+    }
+
+    /// @dev The finding this text answers: with a fixed sentence and a hash, a page could ask for its own key under
+    ///      the widest policy and the wallet showed the same words. Now the key and every cap read differently.
+    function test_setupMessage_anotherKeyUnderTheWidestPolicy_readsDifferently() public view {
+        Setup memory honest = _setup();
+        Setup memory phish = _copy(honest);
+        phish.agent = stranger;
+        phish.expiry = type(uint64).max;
+        phish.maxLeverage = type(uint16).max;
+        phish.maxMargin = type(uint128).max;
+        assertEq(
+            string(_shown(phish)),
+            string.concat(
+                SetupSpec.TEXT,
+                "Key: ",
+                vm.toLowercase(vm.toString(stranger)),
+                "\nUp to 65535x and 340282366920938463463374607431768.211455 USDC an order",
+                "\nUntil 584554051223-11-09 07:00 UTC"
+            )
+        );
+        assertNotEq(_shown(phish), _shown(honest));
+    }
+
+    /// @dev Any other key, leverage cap, margin cap, or expiry in another minute changes what the wallet shows above
+    ///      the hash, not only the hash.
+    function testFuzz_setupMessage_anyOtherKeyOrPolicyChangesTheText(uint8 field, uint256 change) public view {
+        Setup memory s = _setup();
+        Setup memory t = _copy(s);
+        field = uint8(bound(field, 0, 3));
+        if (field == 0) t.agent = address(uint160(s.agent) ^ uint160(bound(change, 1, type(uint160).max)));
+        if (field == 1) {
+            t.expiry = uint64(bound(change, 0, type(uint64).max));
+            vm.assume(t.expiry / 60 != s.expiry / 60);
+        }
+        if (field == 2) t.maxLeverage = s.maxLeverage ^ uint16(bound(change, 1, type(uint16).max));
+        if (field == 3) t.maxMargin = s.maxMargin ^ uint128(bound(change, 1, type(uint128).max));
+        assertNotEq(_shown(t), _shown(s));
     }
 
     // ───────────────────────────── A valid signature ─────────────────────────────
@@ -520,8 +583,9 @@ contract AgentAccountBySigTest is Base {
         console2.log("new account, one signature (createAccountWithAgentBySig): ", bySigNew);
         console2.log("existing account, owner's transaction (setAgent):         ", ownerExisting);
         console2.log("existing account, one signature (BySig):                  ", bySigExisting);
-        // The signature costs the relayer a few tens of thousands of gas over the owner's own transaction.
-        assertLt(bySigNew, ownerNew + 60_000);
-        assertLt(bySigExisting, ownerExisting + 60_000);
+        // The signature costs the relayer a few tens of thousands of gas over the owner's own transaction; about 18k
+        // of it is the text that shows the wallet the key and its policy, over half of that the key's hex.
+        assertLt(bySigNew, ownerNew + 75_000);
+        assertLt(bySigExisting, ownerExisting + 75_000);
     }
 }
