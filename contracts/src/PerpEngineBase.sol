@@ -188,7 +188,7 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
     mapping(address trader => address) public referrerOf;
 
     /// @dev Each market's leverage bands, the first `Market.bandCount` of them in use (`getLeverageBands`), one word
-    ///      of 64 bits per band (`_packBand`) so that four share a storage slot: a struct per band would take a slot
+    ///      of 64 bits per band (`_unpackBand`) so that four share a storage slot: a struct per band would take a slot
     ///      each, and every band an open looks past would cost a cold read.
     mapping(bytes32 marketId => uint64[MAX_BANDS]) internal _bands;
     /// @dev May cap a market's leverage for new risk for up to an hour at a time (`guardian`, `setLeverageGuard`).
