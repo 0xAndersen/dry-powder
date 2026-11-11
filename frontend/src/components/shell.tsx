@@ -22,8 +22,10 @@ import { currentRoute } from "@/lib/nav";
 export function Shell({ children }: { children: ReactNode }) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
-  // Simple mode is a different room: its own palette (on the root, so portals follow) and its own chrome.
-  const simple = currentRoute(usePathname() ?? "") === "simple";
+  // Simple mode is a different room: its own palette (on the root, so portals follow) and its own chrome. The trade
+  // widget (embed, framed by other sites) wears the same palette and no chrome at all.
+  const route = currentRoute(usePathname() ?? "");
+  const simple = route === "simple" || route === "embed";
   useEffect(() => {
     const root = document.documentElement;
     if (simple) root.dataset.ui = "simple";
@@ -39,6 +41,18 @@ export function Shell({ children }: { children: ReactNode }) {
         <main className="mx-auto flex h-64 w-full max-w-[1760px] items-center justify-center gap-2 text-muted" role="status">
           <span className="spinner" aria-hidden="true" /> Loading
         </main>
+      </>
+    );
+  }
+
+  if (route === "embed") {
+    // Only the card and the referral capture: no menus, alerts, notifications, palette or service worker in a frame.
+    return (
+      <>
+        <main id="main" className="embed-main">
+          {children}
+        </main>
+        <ReferralCapture />
       </>
     );
   }
