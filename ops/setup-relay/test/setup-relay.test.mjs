@@ -1,11 +1,12 @@
 // The set-up relay's two host entries over real requests: the Worker (worker.mjs) and plain Node (server.mjs), with a
-// fake chain in place of an RPC. CORS, the client IP each one trusts, the body cap, a live (non-test) deployment,
-// and refusing to start half-configured. The handler itself is tested in keeper/test/setup-relay.test.mjs.
+// fake chain in place of an RPC (its factory has a message of its own; the relay checks whatever setupMessage returns).
+// CORS, the client IP each one trusts, the body cap, a live (non-test) deployment, and refusing to start
+// half-configured. The handler itself is tested in keeper/test/setup-relay.test.mjs.
 //   node --test ops/setup-relay/test/*.test.mjs        (needs `npm ci` in keeper/, for viem)
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { relayFromEnv, setupMessage } from "../../../keeper/src/setup-relay.mjs";
+import { relayFromEnv } from "../../../keeper/src/setup-relay.mjs";
 import { startServer } from "../server.mjs";
 import { makeWorker } from "../worker.mjs";
 
@@ -18,6 +19,8 @@ const APP = "https://you.github.io";
 const FACTORY = "0x000000000000000000000000000000000000FaC7";
 const ENV = { CHAIN_ID: "5042002", AGENT_FACTORY_ADDRESS: FACTORY, USDC_ADDRESS: "0x0000000000000000000000000000000000005dC0", COLLATERAL: "test", ALLOWED_ORIGINS: APP };
 const throwaway = (label) => privateKeyToAccount(keccak256(toHex(`dry-powder ops relay test ${label}`)));
+/** The fake factory's setupMessage: bytes that bind every parameter and the nonce. */
+const fakeMessage = (p, nonce) => toHex(`fake set-up ${JSON.stringify([p.owner, p.agent, String(p.expiry), Number(p.maxLeverage), String(p.maxMargin), String(nonce), String(p.deadline)])}`);
 const quiet = () => undefined;
 
 /** The factory in memory: checks the signature at the owner's nonce, as the contract does. */
@@ -30,6 +33,7 @@ function fakeChain() {
     relayer: "0x000000000000000000000000000000000000bEe1",
     fees: async () => fees,
     nonce: async (owner) => nonces.get(owner.toLowerCase()) ?? 0n,
+    setupMessage: async (s, nonce) => fakeMessage(s, nonce),
     accountOf: async () => null,
     policy: async () => ({ expiry: 0n, maxLeverage: 0, maxMargin: 0n }),
     hasCode: async () => false,
@@ -38,7 +42,7 @@ function fakeChain() {
     venueMaxLeverage: async () => 1000,
     async simulateSetup(s) {
       const nonce = nonces.get(s.owner.toLowerCase()) ?? 0n;
-      const signer = await recoverMessageAddress({ message: setupMessage({ chainId: 5042002, factory: FACTORY, ...s, nonce }), signature: s.signature });
+      const signer = await recoverMessageAddress({ message: { raw: fakeMessage(s, nonce) }, signature: s.signature });
       if (signer !== s.owner) throw Object.assign(new Error("reverted"), { data: { errorName: "InvalidSignature" } });
       return { gas: 2_000_000n, ...fees };
     },
@@ -61,7 +65,7 @@ function fakeChain() {
 async function setupBody(owner, nonce = 0n) {
   const now = Math.floor(Date.now() / 1000);
   const p = { owner: owner.address, agent: throwaway(`key ${Math.random()}`).address, expiry: BigInt(now + 86_400), maxLeverage: 100, maxMargin: 1_000_000_000n, deadline: BigInt(now + 600) };
-  const signature = await owner.signMessage({ message: setupMessage({ chainId: 5042002, factory: FACTORY, ...p, nonce }) });
+  const signature = await owner.signMessage({ message: { raw: fakeMessage(p, nonce) } });
   return { ...p, expiry: String(p.expiry), maxMargin: String(p.maxMargin), deadline: String(p.deadline), signature };
 }
 
@@ -146,9 +150,11 @@ test("Node: the same handler over HTTP, the 2 KB cap, X-Forwarded-For only with 
   };
   const first = await post(await setupBody(throwaway("node owner")), { "x-forwarded-for": "10.9.9.9, 198.51.100.40" });
   assert.equal(first.status, 200, JSON.stringify(first.body));
-  // The proxy's view of the client (the last hop) is what counts: five from 198.51.100.40, then 429.
-  for (let i = 0; i < 4; i += 1) assert.equal((await post(await setupBody(throwaway(`node ip ${i}`)), { "x-forwarded-for": `10.0.0.${i}, 198.51.100.40` })).status, 200);
+  // The proxy's view of the client (the last hop) is what counts: five from 198.51.100.40, then 429, whatever the
+  // client puts to the left of it or in a CF-Connecting-IP of its own (only the Worker reads that header).
+  for (let i = 0; i < 4; i += 1) assert.equal((await post(await setupBody(throwaway(`node ip ${i}`)), { "x-forwarded-for": `10.0.0.${i}, 198.51.100.40`, "cf-connecting-ip": `10.9.0.${i}` })).status, 200);
   assert.equal((await post(await setupBody(throwaway("node ip 6")), { "x-forwarded-for": "198.51.100.40" })).status, 429);
+  assert.equal((await post(await setupBody(throwaway("node ip 6b")), { "x-forwarded-for": "10.0.0.77, 198.51.100.40", "cf-connecting-ip": "10.9.0.77" })).status, 429);
   assert.equal((await post(await setupBody(throwaway("node ip 7")), { "x-forwarded-for": "198.51.100.41" })).status, 200);
 
   // Live collateral: no practice dollars, and no gas for the key by default.

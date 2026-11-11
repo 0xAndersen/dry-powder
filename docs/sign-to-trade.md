@@ -37,28 +37,23 @@ Other ways in:
 
 ## The message
 
-The owner signs, with `personal_sign` (EIP-191), the text the factory builds (`AgentAccountFactory.setupMessage`):
+The owner signs, with `personal_sign` (EIP-191), the text the factory builds: `AgentAccountFactory.setupMessage`,
+which the app and the SDK build with `agentSetupMessage` (`frontend/src/lib/agent-setup.ts`, `sdk/src/agent-setup.ts`,
+both tested against `contracts/test/fixtures/agent-setup-vectors.json`, which the contract generates). The contract
+and those helpers are the only places its words live; the relay reads the message from the factory with `eth_call`,
+and nothing else here repeats it.
 
-```
-Dry Powder
-Let a trading key on this device trade for you. It can never withdraw.
-
-Approval 0x<64 hex>
-```
-
-The hex is `setupHash`: keccak256 of the ABI encoding of
+What makes it binding is the set-up hash it carries, `setupHash`: keccak256 of the ABI encoding of
 
 ```
 keccak256("DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint256 nonce,uint256 deadline)"),
 chainId, factory, owner, agent, expiry, maxLeverage, maxMargin, nonce, deadline
 ```
 
-so it binds the chain (Arc, whatever network the wallet is on), the factory, the owner, the key, every limit, the
-owner's nonce on the factory (`nonces(owner)`, so a signature works once) and a deadline (the app uses 10 minutes;
-the relay accepts at most 15). A personal message, not EIP-712 typed data, because wallets sign typed data only for
-the chain they are on, which would mean a network switch. The helpers are `agentSetupMessage` / `agentSetupHash` in
-`frontend/src/lib/agent-setup.ts` and `sdk/src/agent-setup.ts`, `setupMessage` in `keeper/src/setup-relay.mjs`; all
-three are tested against `contracts/test/fixtures/agent-setup-vectors.json`, which the contract generates.
+so a signature binds the chain (Arc, whatever network the wallet is on), the factory, the owner, the key, every limit,
+the owner's nonce on the factory (`nonces(owner)`, so a signature works once) and a deadline (the app uses 10
+minutes; the relay accepts at most 15). A personal message, not EIP-712 typed data, because wallets sign typed data
+only for the chain they are on, which would mean a network switch.
 
 The factory checks the deadline (`SignatureExpired`), then the signature at the current nonce (`InvalidSignature`,
 also what a replay gets): ECDSA first (v must be 27 or 28), then ERC-1271 for an owner with code. It then uses the
@@ -99,12 +94,14 @@ In order, before any gas:
 2. **Windows**: the deadline neither past nor more than 15 minutes ahead; the expiry in the future and at most 31
    days ahead; leverage from 1 to the largest maximum any listed market has (read from `EngineLens.getMarkets`);
    margin above 0; the key is not the wallet.
-3. **Limits**: 5 set-ups an hour per client IP (`CF-Connecting-IP`, or the last `X-Forwarded-For` hop, only with
-   `TRUST_PROXY`), 3 a day per wallet (only sends count), and a gas budget, by default 2 native USDC an hour and 20
-   a day (fees plus the gas given to keys). Each refusal is a 429 with `Retry-After`.
-4. **Signer**: reads `nonces(owner)`, rebuilds the message and recovers the signer off-chain; a mismatch is a 401. A
-   signature that matches an earlier nonce is the front-run case below. A contract owner is left to the factory's
-   ERC-1271 check in the simulation.
+3. **Limits**: 5 set-ups an hour per client IP, 3 a day per wallet (only sends count), and a gas budget, by default
+   2 native USDC an hour and 20 a day (fees plus the gas given to keys). Each refusal is a 429 with `Retry-After`.
+   The client IP is the socket's peer; behind `TRUST_PROXY` proxies that append to `X-Forwarded-For`, the entry
+   that many from the right (what the client writes to the left of it counts for nothing). Only the Worker reads
+   `CF-Connecting-IP`, which Cloudflare sets there. An IPv6 address counts by its /64.
+4. **Signer**: reads `nonces(owner)` and the factory's `setupMessage` for these parameters at that nonce, and
+   recovers the signer off-chain; a mismatch is a 401. A signature that matches one of the three nonces before is
+   the front-run case below. A contract owner is left to the factory's ERC-1271 check in the simulation.
 5. **Simulation**: `eth_call` and `eth_estimateGas` of `createAccountWithAgentBySig` from the relayer with
    `msg.value = AGENT_GAS`; the factory's errors come back as codes (`signature-expired`, `invalid-signature`,
    `invalid-policy`, `agent-refused-gas`, `relayer-empty`, …).
@@ -148,7 +145,9 @@ From GitHub Actions, `.github/scripts/keeper-tunnel.sh` gives it a public URL: i
 checks its pinned sha256, runs a Cloudflare quick tunnel (`cloudflared tunnel --no-autoupdate --url
 http://127.0.0.1:$PORT`, no account) and restarts it if it dies. The tunnel's `https://….trycloudflare.com` URL goes
 to `SETUP_RELAY_URL_FILE`, the keeper reports it as `relayUrl` in `/health`, and `keeper-status.sh` publishes that to
-`status/keeper.json` every 5 minutes. The repository variable `KEEPER_RELAY_TUNNEL=false` turns it off.
+`status/keeper.json` every 5 minutes. The repository variable `KEEPER_RELAY_TUNNEL=false` turns it off. The keeper
+runs with `TRUST_PROXY=1`: its port is reachable only through the tunnel, and the last `X-Forwarded-For` entry is the
+address that reached Cloudflare.
 
 This is a testnet convenience, not a service: GitHub's terms for Actions frown on using runners to host services,
 the URL changes with every keeper run (every 5 h 40 min), and after a handover the app sees the new URL only with the
@@ -161,10 +160,11 @@ server (`server.mjs`), with the relayer key as a host secret, behind TLS, named 
 
 ## Phishing
 
-Wallets show the fixed text and a hash; they cannot show what the hash approves. So the app shows it beside the
-request: the new key's address, its leverage and margin limits, its expiry, that it can never withdraw, and the last
-characters of the hash, which the trader can match against the end of the wallet's message. The passkey wallet's
-approval step shows the same lines, and flags a set-up message this page did not prepare.
+A wallet shows the message as text, and the guarantee is the hash it carries: what that hash commits to, the wallet
+cannot check. So the app shows, beside the request, what the signature approves, from the very values it hashed:
+the new key's address, its leverage and margin limits, its expiry, that it can never withdraw, and the last
+characters of the hash, to match against the wallet's prompt. The passkey wallet's approval step lists the same for
+a set-up this page prepared.
 
 What a phished signature could do: approve an attacker's key on the trader's own account, within the signed limits,
 until its expiry. That key cannot withdraw, but it can lose the account's money by trading. Sign a set-up only on the

@@ -49,7 +49,7 @@ Node (a VM, a container; behind a TLS proxy such as Caddy, or a tunnel):
 cd ops/setup-relay
 cp .env.example .env          # RELAYER_KEY, RPC_URL, DEPLOYMENT or the addresses, ALLOWED_ORIGINS
 node --env-file=.env server.mjs
-# behind a proxy that sets CF-Connecting-IP or X-Forwarded-For: TRUST_PROXY=1, so limits see the client's IP
+# behind one proxy that appends to X-Forwarded-For (Caddy, nginx, cloudflared): TRUST_PROXY=1, so limits see the client
 ```
 
 Cloudflare Workers:
@@ -108,7 +108,8 @@ Refusals are `{ ok: false, code, error }`, with a sentence the app can show:
 | `RELAY_PER_IP_HOUR`, `RELAY_PER_OWNER_DAY` | `5`, `3` | set-ups per client IP per hour and per wallet per day (only sends count for a wallet) |
 | `RELAY_GAS_HOUR_USDC`, `RELAY_GAS_DAY_USDC` | `2`, `20` | gas budget per clock hour and UTC day, key gas included |
 | `MIN_FEE_GWEI`, `PRIORITY_FEE_GWEI` | `20`, `1` | fees: max(2 x base fee + tip, floor) |
-| `PORT`, `HOST`, `TRUST_PROXY` | `8790`, `127.0.0.1`, `0` | Node only |
+| `PORT`, `HOST` | `8790`, `127.0.0.1` | Node only |
+| `TRUST_PROXY` | `0` | Node only: how many proxies in front append to `X-Forwarded-For`; the per-IP limit takes the entry that many from the right (0: the socket's peer). `CF-Connecting-IP` is read only by the Worker, where Cloudflare sets it |
 
 On Workers the per-IP limit counts per isolate unless a rate-limiting binding named `RATE_LIMITER` is configured
 (commented out in `wrangler.example.toml`); owner limits and the budget always count per isolate. Signing and
@@ -124,8 +125,10 @@ holds collateral, so the relay spends gas only on the set-up itself. Set `AGENT_
 
 - The relayer key can only pay for set-ups: the signature binds the owner, the key, every limit, the chain, the
   factory, the owner's nonce and a deadline, so the relay cannot change any of them or use one twice.
-- Each request is checked before any gas: the signer is recovered off-chain at `nonces(owner)` and the call is
-  simulated. A contract wallet (ERC-1271) is left to the factory's own check in the simulation.
+- Each request is checked before any gas: the signer is recovered off-chain from the factory's own `setupMessage`
+  (read with `eth_call`) at `nonces(owner)`, and the call is simulated. The relay has no copy of the message's words,
+  so it always checks what the factory checks. A contract wallet (ERC-1271) is left to the factory's own check in the
+  simulation.
 - CORS keeps other sites from using the relay from their visitors' browsers; it is not authentication. The limits
   and the gas budget bound everyone else.
 - Signatures are never logged; owners, accounts and transaction hashes are. Nothing is stored: limits, the budget

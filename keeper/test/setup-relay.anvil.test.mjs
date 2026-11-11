@@ -1,6 +1,7 @@
 // The set-up relay against the real AgentAccountFactory on a local anvil: a wallet with no gas signs once, the relay
 // creates its account, approves the key with its gas and mints the practice dollars; a retry, a front-run, and the
-// factory's own errors decoded. Skipped without anvil (Foundry) or contracts/out (`forge build`).
+// factory's own errors decoded. The owner signs the factory's own setupMessage, whatever its words. Skipped without
+// anvil (Foundry) or contracts/out (`forge build`).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -10,7 +11,7 @@ import test from "node:test";
 import { createPublicClient, createWalletClient, http, keccak256, parseEther, toHex } from "viem";
 import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
-import { relayFromEnv, setupMessage } from "../src/setup-relay.mjs";
+import { relayFromEnv } from "../src/setup-relay.mjs";
 
 const ANVIL = process.env.ANVIL || `${homedir()}/.foundry/bin/anvil`;
 const artifactPath = (file, name) => new URL(`../../contracts/out/${file}/${name}.json`, import.meta.url);
@@ -69,7 +70,8 @@ test("against anvil: one signature from a wallet with no gas creates the account
     const now = Math.max(await chainNow(), Math.floor(Date.now() / 1000));
     const p = { owner: owner.address, agent, expiry: BigInt(now + expiresIn), maxLeverage: 1000, maxMargin: 10_000_000_000n, deadline: BigInt(now + deadlineIn) };
     const n = nonce ?? (await pub.readContract({ address: factory, abi: factoryAbi, functionName: "nonces", args: [owner.address] }));
-    const signature = await owner.signMessage({ message: setupMessage({ chainId: 31337, factory, ...p, nonce: n }) });
+    const raw = await pub.readContract({ address: factory, abi: factoryAbi, functionName: "setupMessage", args: [owner.address, agent, p.expiry, p.maxLeverage, p.maxMargin, n, p.deadline] });
+    const signature = await owner.signMessage({ message: { raw } });
     return { ...p, expiry: String(p.expiry), maxMargin: String(p.maxMargin), deadline: String(p.deadline), signature };
   };
   const post = async (body) => {

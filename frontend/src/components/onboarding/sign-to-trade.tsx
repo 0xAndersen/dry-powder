@@ -13,8 +13,9 @@ import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTx } from "@/hooks/use-tx";
 import { useWallet } from "@/hooks/use-wallet";
 import { UserFacingError } from "@/lib/errors";
-import { fmtDuration, fmtUsdc, shortAddress } from "@/lib/format";
+import { fmtUsdc, shortAddress } from "@/lib/format";
 import { findPracticeOwner, practiceOwnerFor, practiceOwners, practiceSigner } from "@/lib/practice-owner";
+import { durationWords } from "@/lib/setup-display";
 import type { Relay } from "@/lib/setup-relay";
 import { enableBySignature, SIGN_TO_TRADE_POLICY, type PreparedSetup } from "@/lib/sign-to-trade";
 import { toast } from "@/lib/toasts";
@@ -41,7 +42,7 @@ function KeyLimits({ symbol, dollars }: { symbol: string; dollars: string | null
       </li>
       <li>
         <span className="text-text">
-          Up to {p.maxLeverage.toLocaleString("en-US")}x and {fmtUsdc(p.maxMargin, 0)} {symbol} margin per order, for {fmtDuration(p.durationSeconds)}.
+          Up to {p.maxLeverage.toLocaleString("en-US")}x and {fmtUsdc(p.maxMargin, 0)} {symbol} margin per order, for {durationWords(p.durationSeconds)}.
         </span>{" "}
         Revoke it any time.
       </li>
@@ -60,12 +61,19 @@ function KeyLimits({ symbol, dollars }: { symbol: string; dollars: string | null
   );
 }
 
-/** Beside the wallet's prompt: the key, its limits and the hash the message ends with, to match against the wallet's. */
+/** Beside the wallet's prompt: what the signature approves, from the parameters the app hashed, to compare with it. */
 function PendingRequest({ prepared }: { prepared: PreparedSetup }) {
   return (
     <div className="notice grid gap-2 text-[0.8125rem]" data-testid="sign-request">
       <p className="text-text">
-        Your wallet shows a message from Dry Powder ending in <span className="num">{`…${prepared.hash.slice(-6)}`}</span>. Signing it approves only this:
+        Your wallet asks you to sign Dry Powder's approval of this key
+        {prepared.hashShown ? (
+          <>
+            {" "}
+            (its code ends in <span className="num">{`…${prepared.hash.slice(-6)}`}</span>)
+          </>
+        ) : null}
+        . Signing approves only this:
       </p>
       <dl className="grid gap-1.5">
         {prepared.lines.map((line) => (
@@ -82,9 +90,9 @@ function PendingRequest({ prepared }: { prepared: PreparedSetup }) {
 /**
  * The sign-in sheet once a wallet is connected and the set-up relay is healthy: instant trading with one signature,
  * no gas, no faucet and no network switch (docs/sign-to-trade.md). `relay` null while the relay is still being
- * checked. Closes itself once trading is on.
+ * checked. Closes itself once trading is on. `onUseTransaction` switches the sheet to the one-transaction set-up.
  */
-export function SignToTradeSheet({ relay, onClose }: { relay: Relay | null; onClose: () => void }) {
+export function SignToTradeSheet({ relay, onClose, onUseTransaction }: { relay: Relay | null; onClose: () => void; onUseTransaction?: () => void }) {
   const { config: cfg, chain, rpcUrls } = useApp();
   const wagmi = useConfig();
   const wallet = useWallet();
@@ -143,12 +151,17 @@ export function SignToTradeSheet({ relay, onClose }: { relay: Relay | null; onCl
         {prepared ? (
           <PendingRequest prepared={prepared} />
         ) : (
-          <p className="text-xs text-faint">Wallets show only a message's text and a code, so this is where you see what you approve: when you sign, the key and its limits appear here.</p>
+          <p className="text-xs text-faint">While your wallet asks for the signature, the key and its limits appear here, from the same values the app signs for: check them against the request.</p>
         )}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn btn-sm btn-ghost" disabled={tx.busy} onClick={() => disconnect()} data-testid="signin-signout">
             Sign out
           </button>
+          {onUseTransaction ? (
+            <button type="button" className="btn btn-sm btn-ghost" disabled={tx.busy} onClick={onUseTransaction} data-testid="signin-by-transaction">
+              Set up with a transaction instead (needs gas on Arc)
+            </button>
+          ) : null}
         </div>
       </div>
     </Sheet>

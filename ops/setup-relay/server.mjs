@@ -4,9 +4,9 @@
 //
 //   RPC_URL=https://rpc.testnet.arc.io RELAYER_KEY=0x… DEPLOYMENT=../../deployments/arc-testnet.json node server.mjs
 //
-// Serve it over TLS (a reverse proxy or a tunnel): the app is https and may only call https. Behind a proxy set
-// TRUST_PROXY=1 so the per-IP limit sees the client (CF-Connecting-IP, else the last X-Forwarded-For hop), and only
-// then: without a proxy in front, those headers are whatever the client says.
+// Serve it over TLS (a reverse proxy or a tunnel): the app is https and may only call https. Behind proxies that
+// append to X-Forwarded-For set TRUST_PROXY to how many there are (1 for one), so the per-IP limit takes the entry that
+// many from the right; without it, the socket's peer. CF-Connecting-IP is never read here (a client can send it).
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { pathToFileURL } from "node:url";

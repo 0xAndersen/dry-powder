@@ -71,7 +71,8 @@ jobs:
           PORT: "8080"
           # The set-up relay (POST /setup on PORT) through a Cloudflare quick tunnel, published as relayUrl in
           # keeper.json: a testnet convenience (keeper-tunnel.sh); 'false' turns it off. The port is reachable
-          # only through the tunnel, so the relay trusts its CF-Connecting-IP.
+          # only through the tunnel, so the relay counts the last X-Forwarded-For entry (the address that reached
+          # Cloudflare) as the client.
           KEEPER_RELAY_TUNNEL: ${{ vars.KEEPER_RELAY_TUNNEL || 'true' }}
           SETUP_RELAY_URL_FILE: ${{ runner.temp }}/setup-relay-url
           TRUST_PROXY: "1"

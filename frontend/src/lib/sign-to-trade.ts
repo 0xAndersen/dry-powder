@@ -24,8 +24,10 @@ export const SETUP_DEADLINE_SECONDS = 10 * 60;
 export type PreparedSetup = {
   session: Session;
   message: string;
-  /** The hash the message ends with: what the wallet shows. */
+  /** The set-up hash (setupHash), which binds every parameter. */
   hash: Hex;
+  /** The message carries the hash, so its last characters can be matched against the wallet's prompt. */
+  hashShown: boolean;
   nonce: bigint;
   expiry: number;
   deadline: number;
@@ -73,6 +75,8 @@ export async function prepareSetup(ctx: Pick<SignToTradeContext, "cfg" | "chain"
   const deadline = now + SETUP_DEADLINE_SECONDS;
   const params = { chainId: cfg.chainId, factory, owner, agent, expiry, maxLeverage: policy.maxLeverage, maxMargin: policy.maxMargin, nonce, deadline };
   const hash = agentSetupHash(params);
+  const message = agentSetupMessage(params);
+  const hashShown = message.toLowerCase().includes(hash.toLowerCase());
   const session: Session = {
     chainId: cfg.chainId,
     factory,
@@ -88,12 +92,13 @@ export async function prepareSetup(ctx: Pick<SignToTradeContext, "cfg" | "chain"
   };
   return {
     session,
-    message: agentSetupMessage(params),
+    message,
     hash,
+    hashShown,
     nonce,
     expiry,
     deadline,
-    lines: setupLines({ agent, expiry, maxLeverage: policy.maxLeverage, maxMargin: policy.maxMargin, hash, now }, cfg.collateralSymbol),
+    lines: setupLines({ agent, expiry, maxLeverage: policy.maxLeverage, maxMargin: policy.maxMargin, hash, hashShown, now }, cfg.collateralSymbol),
   };
 }
 
@@ -151,6 +156,10 @@ export async function enableBySignature(ctx: SignToTradeContext, policy: Session
     signature = await ctx.sign(prepared.message);
   } finally {
     forgetSetup(prepared.message);
+  }
+  // The relay takes a plain 65-byte signature; a smart wallet's longer one goes the transaction way.
+  if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) {
+    throw new UserFacingError("Your wallet signs in a way the free set-up does not take yet (a smart wallet). Set up with a transaction instead.");
   }
   api.preparing("Setting up your trading account");
   let answer: SetupAnswer;

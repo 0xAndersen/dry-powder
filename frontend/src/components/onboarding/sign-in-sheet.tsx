@@ -63,6 +63,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
   const trading = useTradingAccount();
   // With a healthy set-up relay: one signature, no gas, no network switch (docs/sign-to-trade.md).
   const relay = useSetupRelay(!trading.active);
+  const [byTransaction, setByTransaction] = useState(false);
   const tx = useTx();
   const [list] = useLocalStore(passkeys);
   const credentialId = useSyncExternalStore(subscribeUnlocked, unlockedCredentialId, () => null);
@@ -229,7 +230,9 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
     );
   }
 
-  if (!trading.active && cfg.agentFactory && (relay.relay || relay.checking)) return <SignToTradeSheet relay={relay.relay} onClose={onClose} />;
+  if (!trading.active && !byTransaction && cfg.agentFactory && (relay.relay || relay.checking)) {
+    return <SignToTradeSheet relay={relay.relay} onClose={onClose} onUseTransaction={() => setByTransaction(true)} />;
+  }
 
   // ── Signed in: gas, instant trading, funds ──
   const lowGas = gasValue !== undefined && gasValue < GAS_FLOOR;

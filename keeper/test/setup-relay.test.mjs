@@ -1,24 +1,26 @@
 // The one-signature set-up relay (src/setup-relay.mjs) against a fake chain that checks signatures the way
-// AgentAccountFactory does: the message bytes, input checks, the off-chain signer check before any gas, error codes,
-// CORS, the rate limits and the gas budget, practice dollars once per owner, and the front-run case.
+// AgentAccountFactory does: input checks, the off-chain signer check before any gas, error codes, CORS, the client IP,
+// the rate limits and the gas budget, practice dollars once per owner, and the front-run case. The fake factory has a
+// message of its own: the relay checks whatever the factory's setupMessage returns, so these tests do not depend on
+// its words (the anvil test uses the real contract's).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import test from "node:test";
 import { getAddress, keccak256, parseEther, recoverMessageAddress, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
-  SETUP_TEXT,
-  SETUP_TYPEHASH,
   clientIpOf,
   createSetupRelay,
   gasBudget,
+  ipKey,
   isRelayPath,
+  nodeServe,
   normalizeSignature,
   originAllowed,
   parseSetup,
   readRelaySettings,
-  setupHash,
-  setupMessage,
+  trustedHops,
   windowLimiter,
 } from "../src/setup-relay.mjs";
 
@@ -29,6 +31,10 @@ const USDC = "0x0000000000000000000000000000000000005DC0";
 const throwaway = (label) => privateKeyToAccount(keccak256(toHex(`dry-powder relay test ${label}`)));
 const T0 = Date.UTC(2026, 10, 11, 12, 0, 0);
 const quiet = () => undefined;
+
+/** The fake factory's setupMessage: any bytes that bind every parameter, the chain, the factory and the nonce. */
+const fakeMessage = (settings, p, nonce) =>
+  toHex(`fake set-up ${JSON.stringify([settings.chainId, settings.factory, p.owner, p.agent, String(p.expiry), Number(p.maxLeverage), String(p.maxMargin), String(nonce), String(p.deadline)])}`);
 
 function settingsFor(env = {}) {
   return readRelaySettings({ CHAIN_ID: "5042002", AGENT_FACTORY_ADDRESS: FACTORY, USDC_ADDRESS: USDC, COLLATERAL: "test", APP_URL: `${APP}/dry-powder/`, ...env });
@@ -52,6 +58,9 @@ function fakeChain(settings, clock) {
     async nonce(owner) {
       calls.reads += 1;
       return state.nonces.get(lc(owner)) ?? 0n;
+    },
+    async setupMessage(s, nonce) {
+      return fakeMessage(settings, s, nonce);
     },
     async accountOf(owner) {
       return state.accounts.get(lc(owner)) ?? null;
@@ -77,7 +86,7 @@ function fakeChain(settings, clock) {
       if (chain.simulateError) throw chain.simulateError;
       if (Math.floor(clock() / 1000) > Number(s.deadline)) throw revert("SignatureExpired");
       const nonce = state.nonces.get(lc(s.owner)) ?? 0n;
-      const signer = await recoverMessageAddress({ message: setupMessage({ chainId: settings.chainId, factory: settings.factory, ...s, nonce }), signature: s.signature });
+      const signer = await recoverMessageAddress({ message: { raw: fakeMessage(settings, s, nonce) }, signature: s.signature });
       if (lc(signer) !== lc(s.owner)) throw revert("InvalidSignature");
       if (state.relayer < value) throw new Error("insufficient funds for gas * price + value");
       return { gas: 2_000_000n, ...fees };
@@ -125,7 +134,7 @@ async function signed(h, owner, { agent = throwaway(`agent ${Math.random()}`).ad
   const now = h.now();
   const p = { owner: owner.address, agent, expiry: BigInt(now + expiresIn), maxLeverage, maxMargin, deadline: BigInt(now + deadlineIn) };
   const n = nonce ?? (h.chain.state.nonces.get(owner.address.toLowerCase()) ?? 0n);
-  let signature = await owner.signMessage({ message: setupMessage({ chainId: h.settings.chainId, factory: h.settings.factory, ...p, nonce: n }) });
+  let signature = await owner.signMessage({ message: { raw: fakeMessage(h.settings, p, n) } });
   if (vZeroOne) signature = `${signature.slice(0, 130)}${(Number.parseInt(signature.slice(130), 16) - 27).toString(16).padStart(2, "0")}`;
   return { owner: p.owner, agent, expiry: String(p.expiry), maxLeverage, maxMargin: String(maxMargin), deadline: String(p.deadline), signature };
 }
@@ -137,19 +146,7 @@ const call = async (h, body, opts = {}) => {
   return { status: res.status, headers: res.headers, body: await res.json() };
 };
 
-// ───────────────────────────── The message ─────────────────────────────
-
-test("the message is the factory's: type hash, text, hash and bytes of the contract's vectors, and their signatures recover", async () => {
-  assert.equal(SETUP_TYPEHASH, fixture.typehash);
-  assert.equal(SETUP_TEXT, fixture.text);
-  for (const v of fixture.vectors) {
-    const p = { chainId: v.chainId, factory: v.factory, owner: v.owner, agent: v.agent, expiry: v.expiry, maxLeverage: v.maxLeverage, maxMargin: v.maxMargin, nonce: v.nonce, deadline: v.deadline };
-    assert.equal(setupHash(p), v.hash, v.name);
-    assert.equal(setupMessage(p), v.message, v.name);
-    assert.equal(toHex(setupMessage(p)), v.messageHex, v.name);
-    assert.equal(await recoverMessageAddress({ message: v.message, signature: v.signature }), v.owner, v.name);
-  }
-});
+// ───────────────────────────── Signatures ─────────────────────────────
 
 test("signatures: 65 bytes only, v 0/1 becomes 27/28, a high s is folded into the low half and still recovers", async () => {
   const v = fixture.vectors[0];
@@ -465,11 +462,58 @@ test("per IP: 5 an hour, then 429 with Retry-After; TRUST_PROXY decides whose IP
   h.advance(3_600_000);
   assert.equal((await call(h, await signed(h, throwaway("owner ip 8")), { ip: "198.51.100.1" })).status, 200);
 
+  // On a plain HTTP host: the socket's peer, or with TRUST_PROXY the X-Forwarded-For entry that many hops from the
+  // right; never CF-Connecting-IP, which only the Worker reads (Cloudflare sets it there).
   const headers = new Headers({ "cf-connecting-ip": "203.0.113.5", "x-forwarded-for": "10.0.0.1, 198.51.100.7" });
-  assert.equal(clientIpOf(headers, "127.0.0.1", false), "127.0.0.1");
-  assert.equal(clientIpOf(headers, "127.0.0.1", true), "203.0.113.5");
+  assert.equal(clientIpOf(headers, "127.0.0.1", 0), "127.0.0.1");
+  assert.equal(clientIpOf(headers, "127.0.0.1", 1), "198.51.100.7");
+  assert.equal(clientIpOf(headers, "127.0.0.1", 2), "10.0.0.1");
+  assert.equal(clientIpOf(headers, "127.0.0.1", 3), "127.0.0.1", "fewer hops than trusted proxies: the peer");
+  assert.equal(clientIpOf(new Headers({ "cf-connecting-ip": "203.0.113.5" }), "127.0.0.1", 1), "127.0.0.1");
   assert.equal(clientIpOf(new Headers({ "x-forwarded-for": "10.0.0.1, 198.51.100.7" }), "::ffff:127.0.0.1", true), "198.51.100.7");
   assert.equal(clientIpOf({ "x-forwarded-for": "1.2.3.4" }, "::ffff:192.0.2.1", false), "192.0.2.1");
+  assert.deepEqual(["1", "true", "2", "0", "", "no", "-1", "x"].map(trustedHops), [1, 1, 2, 0, 0, 0, 0, 0]);
+
+  // IPv6 counts by /64: one subscriber cycling through its block shares one limit.
+  assert.equal(ipKey("2001:db8:abcd:12:1::7"), "2001:db8:abcd:12::/64");
+  assert.equal(ipKey("2001:0db8:abcd:0012:ffff:ffff:ffff:ffff"), "2001:db8:abcd:12::/64");
+  assert.equal(ipKey("2001:db8::1"), "2001:db8:0:0::/64");
+  assert.equal(ipKey("fe80::1%eth0"), "fe80:0:0:0::/64");
+  assert.equal(ipKey("198.51.100.1"), "198.51.100.1");
+  assert.equal(ipKey(""), "unknown");
+  const v6 = harness();
+  for (let i = 0; i < 5; i += 1) assert.equal((await call(v6, await signed(v6, throwaway(`owner v6 ${i}`)), { ip: `2001:db8:abcd:12::${i + 1}` })).status, 200);
+  const rotated = await call(v6, await signed(v6, throwaway("owner v6 rotated")), { ip: "2001:db8:abcd:12:ffff::9" });
+  assert.equal(rotated.status, 429, "another address in the same /64");
+  assert.equal((await call(v6, await signed(v6, throwaway("owner v6 other")), { ip: "2001:db8:abcd:13::1" })).status, 200);
+});
+
+test("over HTTP: a spoofed leftmost X-Forwarded-For entry, rotated, or a CF-Connecting-IP sent by the client, does not escape the per-IP limit", async (t) => {
+  const h = harness({ TRUST_PROXY: "1" });
+  const server = createServer(nodeServe(h.relay.handle, { trustProxy: h.settings.trustProxy })).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = async (body, headers) =>
+    (await fetch(`${base}/setup`, { method: "POST", headers: { origin: APP, "content-type": "application/json", ...headers }, body: JSON.stringify(body) })).status;
+  // The proxy in front appends the address it saw (198.51.100.40); the client makes up everything to its left.
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal(await post(await signed(h, throwaway(`owner xff ${i}`)), { "x-forwarded-for": `10.1.${i}.1, 198.51.100.40`, "cf-connecting-ip": `10.2.${i}.1` }), 200, `request ${i + 1}`);
+  }
+  assert.equal(await post(await signed(h, throwaway("owner xff 6")), { "x-forwarded-for": "10.1.99.1, 198.51.100.40", "cf-connecting-ip": "10.2.99.1" }), 429);
+  assert.equal(await post(await signed(h, throwaway("owner xff 7")), { "x-forwarded-for": "10.1.98.1, 10.1.97.1, 198.51.100.40" }), 429, "more spoofed entries");
+  assert.equal(await post(await signed(h, throwaway("owner xff 8")), { "x-forwarded-for": "198.51.100.41" }), 200, "another client of the proxy");
+
+  // Without TRUST_PROXY the headers do not count at all: the socket's peer (here 127.0.0.1) does.
+  const plain = harness();
+  const direct = createServer(nodeServe(plain.relay.handle, { trustProxy: plain.settings.trustProxy })).listen(0, "127.0.0.1");
+  t.after(() => direct.close());
+  await new Promise((r) => direct.once("listening", r));
+  const directBase = `http://127.0.0.1:${direct.address().port}`;
+  const send = async (body, headers) =>
+    (await fetch(`${directBase}/setup`, { method: "POST", headers: { origin: APP, "content-type": "application/json", ...headers }, body: JSON.stringify(body) })).status;
+  for (let i = 0; i < 5; i += 1) assert.equal(await send(await signed(plain, throwaway(`owner peer ${i}`)), { "x-forwarded-for": `203.0.113.${i}` }), 200);
+  assert.equal(await send(await signed(plain, throwaway("owner peer 6")), { "x-forwarded-for": "203.0.113.77", "cf-connecting-ip": "203.0.113.78" }), 429);
 });
 
 test("per owner: 3 set-ups a day, then 429; refusals before sending do not count", async () => {

@@ -12,71 +12,28 @@
 // (makeRelayChain), so the same code runs inside the keeper (mountSetupRelay, on its PORT server), as a Cloudflare
 // Worker and under plain Node (ops/setup-relay). Rate limits, the gas budget and "minted once" live in memory: a
 // restart forgets them, which on a testnet is fine. Signatures are never logged; owners, accounts and hashes are.
+// The message a signature is checked against is the factory's own (AgentAccountFactory.setupMessage, read with
+// eth_call): this file has no copy of its text, so it always checks what the factory checks. The app and the SDK
+// build the same message with agentSetupMessage (frontend/src/lib/agent-setup.ts, sdk/src/agent-setup.ts).
 // No node: imports at the top, so a Worker bundle can take this file as it is.
 import {
   createPublicClient,
   createWalletClient,
   defineChain,
-  encodeAbiParameters,
   fallback,
   formatEther,
   formatUnits,
   getAddress,
   http,
   isAddress,
-  keccak256,
   parseEther,
   parseEventLogs,
   parseUnits,
   recoverMessageAddress,
   toFunctionSelector,
-  toHex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { agentAccountAbi, agentAccountFactoryAbi, engineLensAbi, testUSDCAbi } from "./abi.mjs";
-
-// ───────────────────────────── The signed message ─────────────────────────────
-// The same bytes as AgentAccountFactory.setupMessage, frontend/src/lib/agent-setup.ts and sdk/src/agent-setup.ts,
-// tested against contracts/test/fixtures/agent-setup-vectors.json.
-
-export const SETUP_TYPE =
-  "DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint256 nonce,uint256 deadline)";
-export const SETUP_TYPEHASH = keccak256(toHex(SETUP_TYPE));
-export const SETUP_TEXT = "Dry Powder\nLet a trading key on this device trade for you. It can never withdraw.\n\nApproval ";
-
-const SETUP_PARAMS = [
-  { type: "bytes32" },
-  { type: "uint256" },
-  { type: "address" },
-  { type: "address" },
-  { type: "address" },
-  { type: "uint64" },
-  { type: "uint16" },
-  { type: "uint128" },
-  { type: "uint256" },
-  { type: "uint256" },
-];
-
-/** AgentAccountFactory.setupHash for these parameters (chain id and factory included). */
-export function setupHash(p) {
-  return keccak256(
-    encodeAbiParameters(SETUP_PARAMS, [
-      SETUP_TYPEHASH,
-      BigInt(p.chainId),
-      p.factory,
-      p.owner,
-      p.agent,
-      BigInt(p.expiry),
-      Number(p.maxLeverage),
-      BigInt(p.maxMargin),
-      BigInt(p.nonce),
-      BigInt(p.deadline),
-    ]),
-  );
-}
-
-/** AgentAccountFactory.setupMessage: the text the owner signs. */
-export const setupMessage = (p) => SETUP_TEXT + setupHash(p);
 
 // ───────────────────────────── Input checks (pure) ─────────────────────────────
 
@@ -222,7 +179,7 @@ export function readRelaySettings(env = {}, deployment = {}) {
       ...originOf(env.APP_URL || deployment.appUrl),
     ]),
     dev: truthy(env.DEV),
-    trustProxy: truthy(env.TRUST_PROXY),
+    trustProxy: trustedHops(env.TRUST_PROXY),
     perIpPerHour: intOr(env.RELAY_PER_IP_HOUR, 5),
     perOwnerPerDay: intOr(env.RELAY_PER_OWNER_DAY, 3),
     gasPerHour: nativeOr(env.RELAY_GAS_HOUR_USDC, "2"),
@@ -250,25 +207,46 @@ export function originAllowed(settings, origin) {
   }
 }
 
-/** The client's IP: Cloudflare's CF-Connecting-IP or the last X-Forwarded-For hop behind a trusted proxy, else the peer. */
-export function clientIpOf(headers, remote = "", trustProxy = false) {
-  const get = (name) => {
-    const v = typeof headers?.get === "function" ? headers.get(name) : headers?.[name];
-    return String((Array.isArray(v) ? v[0] : v) ?? "").trim();
-  };
-  let ip = "";
-  if (trustProxy) {
-    ip = get("cf-connecting-ip");
-    if (!ip) {
-      const hops = get("x-forwarded-for")
-        .split(",")
-        .map((h) => h.trim())
-        .filter(Boolean);
-      ip = hops[hops.length - 1] ?? "";
-    }
-  }
-  ip ||= remote || "";
+/** TRUST_PROXY as a count of proxies in front: "1"/"true" one, a number that many, anything else none. */
+export function trustedHops(raw) {
+  const text = String(raw ?? "").trim().toLowerCase();
+  if (/^(true|yes|on)$/.test(text)) return 1;
+  const n = Number(text);
+  return Number.isSafeInteger(n) && n > 0 ? Math.min(n, 10) : 0;
+}
+
+/**
+ * The client's IP on a plain HTTP host (the keeper's port, ops/setup-relay/server.mjs). Without trusted proxies, the
+ * socket's peer. Behind `trustedHops` proxies that each append the address they saw to X-Forwarded-For, the entry that
+ * many from the right: the entries to its left are whatever the client sent. CF-Connecting-IP is not read here, since
+ * a client can send it too; only the Worker entry, where Cloudflare sets it, uses it.
+ */
+export function clientIpOf(headers, remote = "", trustedProxyHops = 0) {
+  const hopsTrusted = typeof trustedProxyHops === "boolean" ? (trustedProxyHops ? 1 : 0) : Number(trustedProxyHops) || 0;
+  const v = typeof headers?.get === "function" ? headers.get("x-forwarded-for") : headers?.["x-forwarded-for"];
+  const hops = (Array.isArray(v) ? v.join(",") : String(v ?? ""))
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean);
+  const ip = hopsTrusted > 0 && hops.length >= hopsTrusted ? hops[hops.length - hopsTrusted] : remote || "";
   return ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+}
+
+/**
+ * The per-IP limit counts an IPv6 address by its /64, the block one subscriber gets, so cycling through addresses in
+ * it does not reset the limit. IPv4 as it is.
+ */
+export function ipKey(ip) {
+  const text = String(ip ?? "").trim().toLowerCase().replace(/%.*$/, "");
+  if (!text.includes(":")) return text || "unknown";
+  const [head, tail = ""] = text.split("::");
+  const front = head ? head.split(":") : [];
+  const back = text.includes("::") && tail ? tail.split(":") : [];
+  const groups = text.includes("::") ? [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back] : front;
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
 }
 
 // ───────────────────────────── Limits ─────────────────────────────
@@ -417,6 +395,14 @@ export function makeRelayChain({ pub, wallet, settings, log = () => {} }) {
     relayer,
     fees,
     nonce: (owner) => pub.readContract({ address: settings.factory, abi: agentAccountFactoryAbi, functionName: "nonces", args: [owner] }),
+    /** AgentAccountFactory.setupMessage: the exact bytes the owner signs for this set-up at `nonce` (hex). */
+    setupMessage: (s, nonce) =>
+      pub.readContract({
+        address: settings.factory,
+        abi: agentAccountFactoryAbi,
+        functionName: "setupMessage",
+        args: [s.owner, s.agent, s.expiry, s.maxLeverage, s.maxMargin, nonce, s.deadline],
+      }),
     async accountOf(owner) {
       const a = await pub.readContract({ address: settings.factory, abi: agentAccountFactoryAbi, functionName: "accountOf", args: [owner] });
       return /^0x0{40}$/i.test(a) ? null : a;
@@ -534,20 +520,24 @@ export function createSetupRelay({ settings, chain, now = Date.now, log = () => 
     }
   }
 
+  /** Whether `s.signature` is the owner's over the factory's message for this set-up at `nonce`. */
+  async function signedAt(s, nonce) {
+    const raw = await chain.setupMessage(s, nonce);
+    try {
+      const signer = await recoverMessageAddress({ message: { raw }, signature: s.signature });
+      return signer.toLowerCase() === s.owner.toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+
   /** The nonce the owner signed this set-up with: the current one, or one of the three before it (already used). */
   async function signedNonce(s, current) {
-    const floor = current > 3n ? current - 3n : 0n;
-    for (let k = current; k >= floor; k -= 1n) {
-      try {
-        const message = setupMessage({ chainId: settings.chainId, factory: settings.factory, ...s, nonce: k });
-        const signer = await recoverMessageAddress({ message, signature: s.signature });
-        if (signer.toLowerCase() === s.owner.toLowerCase()) return k;
-      } catch {
-        return null;
-      }
-      if (k === 0n) break;
-    }
-    return null;
+    if (await signedAt(s, current)) return current;
+    const earlier = [1n, 2n, 3n].filter((d) => d <= current).map((d) => current - d);
+    const hits = await Promise.all(earlier.map((k) => signedAt(s, k)));
+    const i = hits.indexOf(true);
+    return i >= 0 ? earlier[i] : null;
   }
 
   /** Practice deployments: the practice dollars, once per owner, unless the account already holds that much. In a job. */
@@ -675,7 +665,7 @@ export function createSetupRelay({ settings, chain, now = Date.now, log = () => 
     });
     if (!parsed.ok) return refuse(parsed.status, parsed.code, parsed.error, parsed.field ? { field: parsed.field } : {});
     const s = parsed.setup;
-    const ip = await ipLimit.take(clientIp || "unknown");
+    const ip = await ipLimit.take(ipKey(clientIp));
     if (!ip.ok) return limited("rate-ip", "Too many set-ups from this network. Try again later.", ip.retryAfter);
     const owner = await ownerLimit.peek(s.owner.toLowerCase());
     if (!owner.ok) return limited("rate-owner", "This wallet has set up enough keys for today. Try again tomorrow.", owner.retryAfter);
@@ -688,7 +678,13 @@ export function createSetupRelay({ settings, chain, now = Date.now, log = () => 
       return refuse(503, "rpc-unavailable", "The relay cannot reach the chain right now. Try again in a minute.");
     }
     // Checked here, before any gas: whose signature is this, and at which nonce?
-    const at = await signedNonce(s, current);
+    let at;
+    try {
+      at = await signedNonce(s, current);
+    } catch (e) {
+      failed("setupMessage", e);
+      return refuse(503, "rpc-unavailable", "The relay cannot reach the chain right now. Try again in a minute.");
+    }
     if (at === null && !(await chain.hasCode(s.owner).catch(() => false))) {
       return refuse(401, "signature-mismatch", "The signature is not this wallet's approval of these settings. Sign again.");
     }
