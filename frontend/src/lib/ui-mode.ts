@@ -7,7 +7,7 @@ import type { Route } from "./nav";
  */
 export type UiMode = "simple" | "advanced";
 
-/** The mode the trader chose; null until they choose (the first visit asks). */
+/** The mode the trader chose with the Simple/Advanced switch; null until then (a first visit lands in Simple, unasked). */
 export const uiMode = createLocalStore<UiMode | null>("dp:ui-mode:v1", null, (stored) =>
   stored === "simple" || stored === "advanced" ? stored : null,
 );
