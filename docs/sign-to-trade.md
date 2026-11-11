@@ -124,8 +124,9 @@ approved is a 409. Two identical requests at once are sent once.
 memory and reset on a restart. The full list of codes and settings is in
 [`ops/setup-relay/README.md`](../ops/setup-relay/README.md).
 
-**Measured**: a set-up that creates the account takes about 1.77M gas, one for an existing account about 122k; a
-practice mint about 50k.
+**Measured** (relayed through this code on anvil): a set-up that creates the account 1,767,445 gas, one for an
+existing account 121,723, the practice mint 68,101. At Arc's 20 gwei floor a new trader costs the relay about 0.037
+USDC of fees plus the 0.05 given to the key.
 
 ## How the app finds it
 

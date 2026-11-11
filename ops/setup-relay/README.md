@@ -30,9 +30,9 @@ Both need `npm ci` in `keeper/` (viem; wrangler bundles it from there).
    USDC for gas. It is a host secret: `wrangler secret put RELAYER_KEY`, a secret store, or a `.env` outside git.
    It can be the keeper's derived `role("relayer")` (`DEPLOYER_KEY=… node keeper/scripts/forge-deployment.mjs
    roles` prints its address), but then never run this and the keeper's built-in relay at the same time.
-2. **Budget its gas.** A set-up that creates the account costs about 1.77M gas (an existing account about 122k),
-   plus `AGENT_GAS` for the key: at Arc's 20 gwei floor about 0.04 USDC of fees plus 0.05 for the key. The default
-   budget, 2 USDC an hour and 20 a day, is about 15 set-ups an hour.
+2. **Budget its gas.** A set-up that creates the account costs 1.77M gas (an existing account 122k, the practice
+   mint 68k), plus `AGENT_GAS` for the key: at Arc's 20 gwei floor about 0.037 USDC of fees plus 0.05 for the key.
+   The default budget, 2 USDC an hour and 20 a day, is about 20 new traders an hour and 230 a day.
 3. **Deploy it over https** (below) with the deployment's addresses and `ALLOWED_ORIGINS` (or `APP_URL`).
 4. **Tell the app where it is**: `"setupRelayUrl": "https://relay.example"` in the deployment file
    (`frontend/scripts/config-from-deployment.mjs` copies it into `config.json`), `config.json` directly, or
