@@ -54,7 +54,9 @@ export function stopEffectText(e: StopEffect, sym: string): string {
     case "closed-by-stop":
       return `Your stop closed it at ${money(e.actual, sym)}: the loss you planned for.`;
     case "stop-in-place":
-      return `A stop was in place; the trade ended another way, at ${money(e.actual, sym)}.`;
+      return e.liquidated
+        ? `A stop was in place, but the trade was liquidated before the stop filled, at ${money(e.actual, sym)}.`
+        : `A stop was in place; the trade closed before the stop was reached, at ${money(e.actual, sym)}.`;
     case "half-margin":
       return `It had no stop. A stop at half the margin would have closed it at about ${money(e.withStop, sym)}, instead of ${money(e.actual, sym)}.`;
     case "smaller-than-half":

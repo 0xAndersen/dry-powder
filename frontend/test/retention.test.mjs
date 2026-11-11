@@ -389,7 +389,8 @@ test("the weekly summary: net after fees, share with a stop, the biggest loss an
 test("what a stop did: closed by it, in place, under half the margin already, or unknown", () => {
   const t = (net, extra) => ({ trade: trade("x", NOW, usd(net), extra), stop: "none", closedByStop: false });
   assert.equal(stopEffectOf({ ...t(-25), stop: "stop", closedByStop: true }).kind, "closed-by-stop");
-  assert.equal(stopEffectOf({ ...t(-30), stop: "stop" }).kind, "stop-in-place");
+  assert.deepEqual(stopEffectOf({ ...t(-30), stop: "stop" }), { kind: "stop-in-place", actual: usd(-30), liquidated: false });
+  assert.equal(stopEffectOf({ ...t(-50, { liquidated: true }), stop: "stop" }).liquidated, true);
   assert.deepEqual(stopEffectOf(t(-10)), { kind: "smaller-than-half", actual: usd(-10) });
   assert.deepEqual(stopEffectOf(t(-51, { liquidated: true })), { kind: "half-margin", actual: usd(-51), withStop: usd(-26) });
   assert.equal(stopEffectOf({ ...t(-10), stop: "unknown" }).kind, "unknown");

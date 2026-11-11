@@ -82,7 +82,7 @@ week can still be reviewed until the end of this one (repair, S-5).
   the exit's own transaction, so that cancellation does not count as removing the stop; a stop taken off earlier
   does. A trade whose open is outside the history read is "not known" and left out of the share.
 - **What the stop would have done**, for the biggest loss: closed by its stop (the loss you planned for); a stop was
-  in place but the trade ended another way; no stop, and a stop at half the margin (Simple's "Stop at half") would
+  in place but the trade closed before the stop was reached, or was liquidated before it filled; no stop, and a stop at half the margin (Simple's "Stop at half") would
   have closed it at about half the margin plus its fees; or no stop, but the loss stayed under half the margin, so
   such a stop changes nothing. It is about limiting a loss, never "if you had held".
 - **One thing to try**, from the week's facts in this order: lower leverage after a liquidation; a stop on every

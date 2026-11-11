@@ -147,7 +147,7 @@ export type WeekTrade = {
 /**
  * What a stop did, or would have done, on the week's biggest loss:
  *   closed-by-stop      the stop closed it: the loss planned;
- *   stop-in-place       a stop was in place, but the trade ended another way;
+ *   stop-in-place       a stop was in place, but the trade closed before it was reached, or was liquidated first;
  *   half-margin         no stop: a stop at half the margin (Simple's "Stop at half") would have closed it at about
  *                       `withStop` (half the margin plus the trade's fees) instead of `actual`;
  *   smaller-than-half   no stop, but the loss was already under half the margin: such a stop changes nothing;
@@ -155,7 +155,7 @@ export type WeekTrade = {
  */
 export type StopEffect =
   | { kind: "closed-by-stop"; actual: bigint }
-  | { kind: "stop-in-place"; actual: bigint }
+  | { kind: "stop-in-place"; actual: bigint; liquidated: boolean }
   | { kind: "half-margin"; actual: bigint; withStop: bigint }
   | { kind: "smaller-than-half"; actual: bigint }
   | { kind: "unknown"; actual: bigint };
@@ -199,7 +199,7 @@ export function stopEffectOf(w: WeekTrade): StopEffect {
   const actual = w.trade.net;
   if (w.stop === "unknown") return { kind: "unknown", actual };
   if (w.closedByStop) return { kind: "closed-by-stop", actual };
-  if (w.stop === "stop") return { kind: "stop-in-place", actual };
+  if (w.stop === "stop") return { kind: "stop-in-place", actual, liquidated: w.trade.liquidated };
   const margin = w.trade.margin;
   if (margin === null || margin <= 0n) return { kind: "unknown", actual };
   const withStop = -(margin / 2n) - (w.trade.fees ?? 0n);
