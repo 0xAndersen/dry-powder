@@ -358,8 +358,29 @@ test("status: native balance per key, the hour's gas spend, the runway, and one 
   }
 });
 
-test("top-ups: a funder short of a top-up is counted and said once, then left alone for 30 minutes", async () => {
+test("top-ups: a funder short of a full top-up sends what it can spare, keeping a little for its own fee", async () => {
   // Anvil's development account #1 as the funder (local chains only).
+  const funderAccount = privateKeyToAccount("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d");
+  const eth = marketView({ symbol: "ETH-USD", key: "ETH", price: 4_000 });
+  const { st, op, close } = await setup({
+    markets: [eth],
+    prices: { ETH: { price: 4_000 } },
+    funder: { account: funderAccount },
+    opts: { slowTickMs: 50, minGas: 1, topUp: 3 },
+    balances: { [account.address]: 5n * 10n ** 17n, [funderAccount.address]: 2n * 10n ** 18n }, // 0.5 and 2 USDC
+  });
+  try {
+    await waitFor(async () => (await op.tick(), await sleep(60), st.sent.some((s) => s.functionName === "transfer")), 3_000, "a partial top-up");
+    const t = st.sent.find((s) => s.functionName === "transfer");
+    assert.equal(t.to.toLowerCase(), account.address.toLowerCase());
+    assert.equal(t.value, 2n * 10n ** 18n - 5n * 10n ** 16n, "2 USDC less the 0.05 reserve");
+    assert.equal(op.stats.errors.topUp ?? 0, 0);
+  } finally {
+    await close();
+  }
+});
+
+test("top-ups: a funder with too little to spare is counted and said once, then left alone for 30 minutes", async () => {
   const funderAccount = privateKeyToAccount("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d");
   const eth = marketView({ symbol: "ETH-USD", key: "ETH", price: 4_000 });
   const warnings = [];
@@ -369,7 +390,7 @@ test("top-ups: a funder short of a top-up is counted and said once, then left al
     funder: { account: funderAccount },
     opts: { slowTickMs: 50, balanceEveryMs: 3_600_000, minGas: 1, topUp: 3 },
     warn: (m) => warnings.push(m),
-    balances: { [account.address]: 5n * 10n ** 17n, [funderAccount.address]: 2n * 10n ** 18n }, // 0.5 and 2 USDC
+    balances: { [account.address]: 5n * 10n ** 17n, [funderAccount.address]: 2n * 10n ** 17n }, // 0.5 and 0.2 USDC
   });
   const transfers = () => st.sent.filter((s) => s.functionName === "transfer");
   try {
@@ -379,7 +400,7 @@ test("top-ups: a funder short of a top-up is counted and said once, then left al
     }
     assert.equal(transfers().length, 0);
     assert.equal(op.stats.errors.topUp, 1, "counted once");
-    assert.equal(warnings.filter((w) => /less than a top-up/.test(w)).length, 1);
+    assert.equal(warnings.filter((w) => /too little to top up/.test(w)).length, 1);
     st.balances.set(funderAccount.address.toLowerCase(), 10n ** 21n);
     for (let i = 0; i < 4; i += 1) {
       await op.tick();

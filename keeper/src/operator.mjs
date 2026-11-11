@@ -1376,12 +1376,17 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
       const bal = await pub.getBalance({ address: a });
       if (bal >= min) continue;
       const own = await pub.getBalance({ address: self });
-      if (own < amount + parseEther("0.01")) {
+      // A funder short of a full top-up still sends what it can spare (keeping a little for its own fee), so one
+      // empty key does not stall while the funder holds enough for hundreds of pushes.
+      const reserve = parseEther("0.05");
+      const spare = own > reserve ? own - reserve : 0n;
+      const send = spare < amount ? spare : amount;
+      if (send < parseEther("0.25")) {
         // The funder itself is short: counted and said once, then a look every 30 minutes instead of every 5.
         if (!funderShort) {
           funderShort = true;
           count(stats.errors, "topUp");
-          stats.lastError = `topUp: the funder ${funder.account.address} holds ${usd(own)} USDC, less than a top-up of ${o.topUp ?? 3}`;
+          stats.lastError = `topUp: the funder ${funder.account.address} holds ${usd(own)} USDC, too little to top up ${a}`;
           warn(`WARNING ${stats.lastError}`);
         }
         nextTopUpAt = Date.now() + 1_800_000;
@@ -1389,11 +1394,11 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
       }
       funderShort = false;
       try {
-        await sender.transfer(funder, a, amount);
+        await sender.transfer(funder, a, send);
         stats.topUps += 1;
-        toppedUp.push({ t: Date.now(), wei: amount });
+        toppedUp.push({ t: Date.now(), wei: send });
         while (toppedUp.length && Date.now() - toppedUp[0].t > 3_600_000) toppedUp.shift();
-        log("gas", `topped up ${a} with ${o.topUp ?? 3} USDC`);
+        log("gas", `topped up ${a} with ${usd(send)} USDC${send < amount ? ` (all the funder could spare of ${o.topUp ?? 3})` : ""}`);
       } catch (e) {
         count(stats.errors, "topUp");
         stats.lastError = `topUp: ${short(e)}`;
