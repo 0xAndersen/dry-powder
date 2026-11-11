@@ -63,11 +63,13 @@ jobs:
           DEPLOYMENT: ../deployments/arc-testnet.json
           RUN_SECONDS: "20400"
           HANDOFF_SECONDS: "19800"
-          # Reader pushes only: fills and liquidations carry their own signed price, and the app quotes from the
-          # exchanges' tape. A 60 s heartbeat and 5 bp moves sent a push nearly every tick (about 70 testnet USDC of
-          # gas a day) and drained the publisher.
-          HEARTBEAT_SECONDS: ${{ vars.KEEPER_HEARTBEAT_SECONDS || '600' }}
-          MOVE_BPS: ${{ vars.KEEPER_MOVE_BPS || '50' }}
+          # Reader pushes only, and only where someone needs them: fills and liquidations carry their own signed
+          # price, and the app quotes from the exchanges' tape. Markets with open interest or orders get a push on a
+          # MOVE_BPS move or every HEARTBEAT_SECONDS; idle markets every IDLE_HEARTBEAT_SECONDS. (Pushing every
+          # market on every 5 bp move drained the testnet publisher: about 70 USDC of gas a day.)
+          HEARTBEAT_SECONDS: ${{ vars.KEEPER_HEARTBEAT_SECONDS || '60' }}
+          MOVE_BPS: ${{ vars.KEEPER_MOVE_BPS || '10' }}
+          IDLE_HEARTBEAT_SECONDS: ${{ vars.KEEPER_IDLE_HEARTBEAT_SECONDS || '1800' }}
           PORT: "8080"
         run: |
           ../.github/scripts/keeper-status.sh &
