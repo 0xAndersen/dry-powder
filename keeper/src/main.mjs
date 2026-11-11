@@ -206,8 +206,17 @@ const venues = [
   ...(sourceNames.includes("bitstamp") ? [makeBitstamp({ restUrl: env.BITSTAMP_URL || undefined, ...venue(wsUrl("BITSTAMP_URL", "BITSTAMP_WS_URL", BITSTAMP_WS_URL)) })] : []),
 ];
 const disagreeLogged = new Map();
+const loneLogged = new Map();
 const kraken = makeMedianSource(venues, {
   maxDeviationBps: num("MAX_SOURCE_DEVIATION_BPS", 50),
+  loneDriftBps: num("LONE_SOURCE_DRIFT_BPS", 25),
+  // Two of three venues gone, or a lone venue far from the last agreed price: the feed pauses; said once a minute.
+  onLone: (feed, info) => {
+    const t = Date.now();
+    if (t - (loneLogged.get(feed.key) ?? 0) < 60_000) return;
+    loneLogged.set(feed.key, t);
+    log("sources", `${feed.key}: one venue left (${info.listed} list it${info.driftBps === null ? ", no agreed price yet" : `, ${info.driftBps.toFixed(1)} bp from the last agreed price`}); not publishing`);
+  },
   onDisagree: (feed, mids) => {
     // At most once a minute per feed: quotes stream in many times a second.
     const t = Date.now();
