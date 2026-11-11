@@ -408,6 +408,21 @@ export const perpEngineAbi = [
             "internalType": "uint64"
           },
           {
+            "name": "bandCount",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "guardLeverage",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "guardUntil",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
             "name": "feedId",
             "type": "bytes32",
             "internalType": "bytes32"
@@ -419,6 +434,11 @@ export const perpEngineAbi = [
           },
           {
             "name": "maxOiPerSide",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "maxPositionSize",
             "type": "uint256",
             "internalType": "uint256"
           },
@@ -635,6 +655,21 @@ export const perpEngineAbi = [
             "internalType": "uint64"
           },
           {
+            "name": "liquidationThresholdBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "profitShareBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "minHold",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
             "name": "entryFundingIndex",
             "type": "int256",
             "internalType": "int256"
@@ -709,6 +744,21 @@ export const perpEngineAbi = [
             "name": "closeOrderId",
             "type": "uint64",
             "internalType": "uint64"
+          },
+          {
+            "name": "liquidationThresholdBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "profitShareBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "minHold",
+            "type": "uint16",
+            "internalType": "uint16"
           },
           {
             "name": "entryFundingIndex",
@@ -1300,6 +1350,91 @@ export const perpEngineAbi = [
   },
   {
     "type": "event",
+    "name": "GuardianSet",
+    "inputs": [
+      {
+        "name": "guardian",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "LeverageBandsSet",
+    "inputs": [
+      {
+        "name": "priceId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "bands",
+        "type": "tuple[]",
+        "indexed": false,
+        "internalType": "struct LeverageBand[]",
+        "components": [
+          {
+            "name": "maxLeverage",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "liquidationThresholdBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "profitShareBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "minHold",
+            "type": "uint16",
+            "internalType": "uint16"
+          }
+        ]
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "LeverageGuardSet",
+    "inputs": [
+      {
+        "name": "priceId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "maxLeverage",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      },
+      {
+        "name": "until",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
+      },
+      {
+        "name": "by",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "MarginAdded",
     "inputs": [
       {
@@ -1477,6 +1612,25 @@ export const perpEngineAbi = [
       },
       {
         "name": "settlementPrice",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "MaxPositionSizeSet",
+    "inputs": [
+      {
+        "name": "priceId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "maxPositionSize",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -2165,6 +2319,11 @@ export const perpEngineAbi = [
   },
   {
     "type": "error",
+    "name": "HoldNotOver",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "InsufficientMargin",
     "inputs": []
   },
@@ -2226,6 +2385,11 @@ export const perpEngineAbi = [
   {
     "type": "error",
     "name": "MarketOiCapExceeded",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotGuardian",
     "inputs": []
   },
   {
@@ -2328,6 +2492,11 @@ export const perpEngineAbi = [
   {
     "type": "error",
     "name": "PositionNotFound",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "PositionTooLarge",
     "inputs": []
   },
   {
@@ -2524,6 +2693,19 @@ export const perpEngineAbi = [
   },
   {
     "type": "function",
+    "name": "clearLeverageGuard",
+    "inputs": [
+      {
+        "name": "marketId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "currentFundingIndex",
     "inputs": [
       {
@@ -2562,6 +2744,47 @@ export const perpEngineAbi = [
   },
   {
     "type": "function",
+    "name": "getLeverageBands",
+    "inputs": [
+      {
+        "name": "marketId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "out",
+        "type": "tuple[]",
+        "internalType": "struct LeverageBand[]",
+        "components": [
+          {
+            "name": "maxLeverage",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "liquidationThresholdBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "profitShareBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "minHold",
+            "type": "uint16",
+            "internalType": "uint16"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "getMarketIds",
     "inputs": [],
     "outputs": [
@@ -2569,6 +2792,19 @@ export const perpEngineAbi = [
         "name": "",
         "type": "bytes32[]",
         "internalType": "bytes32[]"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "guardian",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
       }
     ],
     "stateMutability": "view"
@@ -2690,6 +2926,50 @@ export const perpEngineAbi = [
   },
   {
     "type": "function",
+    "name": "quoteTerms",
+    "inputs": [
+      {
+        "name": "trader",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "marketId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "size",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "margin",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "liquidationThresholdBps",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "profitShareBps_",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "minHold",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "removeMargin",
     "inputs": [
       {
@@ -2754,6 +3034,82 @@ export const perpEngineAbi = [
   },
   {
     "type": "function",
+    "name": "setGuardian",
+    "inputs": [
+      {
+        "name": "guardian_",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setLeverageBands",
+    "inputs": [
+      {
+        "name": "marketId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "bands",
+        "type": "tuple[]",
+        "internalType": "struct LeverageBand[]",
+        "components": [
+          {
+            "name": "maxLeverage",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "liquidationThresholdBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "profitShareBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "minHold",
+            "type": "uint16",
+            "internalType": "uint16"
+          }
+        ]
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setLeverageGuard",
+    "inputs": [
+      {
+        "name": "marketId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "maxLeverage",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "duration",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setMarket",
     "inputs": [
       {
@@ -2798,6 +3154,24 @@ export const perpEngineAbi = [
         "name": "mode",
         "type": "uint8",
         "internalType": "enum FeeMode"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setMaxPositionSize",
+    "inputs": [
+      {
+        "name": "marketId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "maxPositionSize",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "outputs": [],
@@ -3046,6 +3420,21 @@ export const engineLensAbi = [
                 "internalType": "uint64"
               },
               {
+                "name": "bandCount",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "guardLeverage",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "guardUntil",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
                 "name": "feedId",
                 "type": "bytes32",
                 "internalType": "bytes32"
@@ -3057,6 +3446,11 @@ export const engineLensAbi = [
               },
               {
                 "name": "maxOiPerSide",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "maxPositionSize",
                 "type": "uint256",
                 "internalType": "uint256"
               },
@@ -3148,6 +3542,38 @@ export const engineLensAbi = [
                 "internalType": "uint256"
               }
             ]
+          },
+          {
+            "name": "bands",
+            "type": "tuple[]",
+            "internalType": "struct LeverageBand[]",
+            "components": [
+              {
+                "name": "maxLeverage",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "liquidationThresholdBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "profitShareBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "minHold",
+                "type": "uint16",
+                "internalType": "uint16"
+              }
+            ]
+          },
+          {
+            "name": "maxLeverageNow",
+            "type": "uint256",
+            "internalType": "uint256"
           }
         ]
       }
@@ -3371,6 +3797,21 @@ export const engineLensAbi = [
                 "internalType": "uint64"
               },
               {
+                "name": "liquidationThresholdBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "profitShareBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "minHold",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
                 "name": "entryFundingIndex",
                 "type": "int256",
                 "internalType": "int256"
@@ -3384,6 +3825,21 @@ export const engineLensAbi = [
           },
           {
             "name": "liquidationPrice",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "liquidationThresholdBps",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "profitShareBps",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "holdUntil",
             "type": "uint256",
             "internalType": "uint256"
           }
@@ -3560,6 +4016,21 @@ export const engineLensAbi = [
                 "internalType": "uint64"
               },
               {
+                "name": "liquidationThresholdBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "profitShareBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "minHold",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
                 "name": "entryFundingIndex",
                 "type": "int256",
                 "internalType": "int256"
@@ -3573,6 +4044,21 @@ export const engineLensAbi = [
           },
           {
             "name": "liquidationPrice",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "liquidationThresholdBps",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "profitShareBps",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "holdUntil",
             "type": "uint256",
             "internalType": "uint256"
           }

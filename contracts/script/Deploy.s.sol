@@ -22,11 +22,12 @@ import {PrizeDistributor} from "../src/PrizeDistributor.sol";
 import {Strategies} from "../src/Strategies.sol";
 import {TrailingStops} from "../src/TrailingStops.sol";
 import {TwapOrders} from "../src/TwapOrders.sol";
-import {FeeMode, MarketConfig} from "../src/Types.sol";
+import {FeeMode, LeverageBand, MarketConfig} from "../src/Types.sol";
 
 /// @notice Deploys the protocol (PythOracle adapter, HouseVault, RewardToken, the engine as PerpEngineExt plus
 ///         PerpEngine, EngineLens, agent accounts and the order add-ons) and lists the twelve launch markets: eight
-///         Standard markets and four Turbo markets (Upside fee mode: no fee unless you win, up to 5000x).
+///         Standard markets and four Turbo markets (Upside fee mode: no fee unless you win, up to 5000x, priced by
+///         leverage band).
 ///
 /// Usage (Arc Testnet):
 ///   forge script script/Deploy.s.sol:Deploy --rpc-url arc_testnet --broadcast --account <keystore-name>
@@ -46,6 +47,9 @@ import {FeeMode, MarketConfig} from "../src/Types.sol";
 ///   EPOCH_SECONDS          default: 86400 (minimum time between staker-yield settlements)
 ///   STREAM_SECONDS         default: 86400 (time over which each settled amount is streamed to stakers)
 ///   MAX_PRICE_AGE_SECONDS  default: 10 (maximum age of an oracle price accepted by the engine)
+///   KEEPER_ADDRESS         the engine's guardian, which may cap a market's leverage for up to an hour at a time
+///                          (the keeper does when volatility spikes or it falls behind). Default: the deployer. The
+///                          deploy workflow derives it from the deployer key (keeper/scripts/forge-deployment.mjs).
 ///   FUTURE_EXPIRY          unix time at which the dated BTC future expires. Default (unset or 0): the next
 ///                          Friday 08:00 UTC that is strictly more than 24 hours away.
 ///
@@ -77,6 +81,8 @@ contract Deploy is Script {
     ///      and a large skew scale keeps funding negligible for positions that live minutes, not days.
     uint256 internal constant TURBO_MAX_OI_PER_SIDE = 1_000_000_000e6;
     uint256 internal constant TURBO_SKEW_SCALE = 1_000_000_000e6;
+    /// @dev No one Turbo position above $5M of notional, so a farm needs hundreds of accounts to hold a side.
+    uint256 internal constant TURBO_MAX_POSITION_SIZE = 5_000_000e6;
     uint256 internal constant MARKET_COUNT = 12;
 
     struct Deployment {
@@ -95,6 +101,7 @@ contract Deploy is Script {
         Strategies strategies;
         AgentRegistry agentRegistry;
         PrizeDistributor prizes;
+        address guardian;
         uint64 futureExpiry;
         bytes32[] marketIds;
         string[] marketSymbols;
@@ -144,6 +151,8 @@ contract Deploy is Script {
         d.agentRegistry = new AgentRegistry(d.agentFactory);
         d.prizes = new PrizeDistributor(IERC20(d.usdc), owner);
         _listMarkets(d);
+        d.guardian = vm.envOr("KEEPER_ADDRESS", deployer);
+        d.engine.setGuardian(d.guardian);
         if (testCollateral) _seedVault(d, deployer, vm.envOr("VAULT_SEED", uint256(0)));
 
         // Price staleness window. The engine's built-in 3s suits keeper-submitted transactions; a person
@@ -220,24 +229,52 @@ contract Deploy is Script {
             keccak256(bytes(futureSymbol)),
             MarketConfig(futureSymbol, BTC_USD, 0, false, 250, d.futureExpiry, MAX_OI_PER_SIDE, SKEW_SCALE)
         );
-        // Turbo markets: Upside fee mode (no fee unless you win, mid-price fills, keeper orders only).
-        // Leverage per market is set by how far the price can run past a liquidation between two keeper ticks. With
-        // no spread and no fee, a hedged pair on two accounts keeps that overshoot on its winning leg while the
-        // liquidated leg loses only its margin: at the keeper's ~3 s tick it pays on BTC and ETH above about 1000x,
-        // and stays a loss for the pair on EUR at 5000x and gold at 2500x even on a day twice as volatile
-        // (the v3.2 simulation; SECURITY.md). A one-second keeper would allow 2000x on BTC and ETH.
-        _listTurbo(d, 8, "BTC-USD-TURBO", BTC_USD, 1000);
-        _listTurbo(d, 9, "ETH-USD-TURBO", ETH_USD, 1000);
-        _listTurbo(d, 10, "EUR-USD-TURBO", EUR_USD, 5000);
-        _listTurbo(d, 11, "XAU-USD-TURBO", XAU_USD, 2500);
+        // Turbo markets: Upside fee mode (no fee unless you win, mid-price fills, keeper orders only), priced by
+        // leverage band. Between two keeper actions the price can run past a liquidation. With no spread and no fee, a
+        // hedged pair on two accounts keeps that overshoot on its winning leg while the liquidated leg loses only its
+        // margin, and the overshoot grows with leverage: so each band up keeps more of a win and liquidates sooner.
+        // The v3.3 model (a keeper acting within 0.5 s, a day twice as volatile, self-referred pairs) leaves the house
+        // at least 0.10 of a margin per hedged pair in every BTC and ETH band (SECURITY.md). Above 1000x a position is
+        // also held 10 s before a voluntary close, against traders who see the next price coming on faster venues, and
+        // the guardian (the keeper) caps new opens at 1000x when volatility spikes or the keeper falls behind. EUR at
+        // 5000x and gold at 2500x stay a loss for the pair on the v3.2 terms: one band each, at those terms.
+        _listTurbo(d, 8, "BTC-USD-TURBO", BTC_USD, 5000, turboBands(false));
+        _listTurbo(d, 9, "ETH-USD-TURBO", ETH_USD, 5000, turboBands(true));
+        _listTurbo(d, 10, "EUR-USD-TURBO", EUR_USD, 5000, oneBand(5000));
+        _listTurbo(d, 11, "XAU-USD-TURBO", XAU_USD, 2500, oneBand(2500));
     }
 
-    function _listTurbo(Deployment memory d, uint256 i, string memory symbol, bytes32 feed, uint16 maxLeverage)
-        internal
-    {
+    function _listTurbo(
+        Deployment memory d,
+        uint256 i,
+        string memory symbol,
+        bytes32 feed,
+        uint16 maxLeverage,
+        LeverageBand[] memory bands
+    ) internal {
         bytes32 id = keccak256(bytes(symbol));
         _list(d, i, id, MarketConfig(symbol, feed, 0, false, maxLeverage, 0, TURBO_MAX_OI_PER_SIDE, TURBO_SKEW_SCALE));
         d.engine.setMarketFeeMode(id, FeeMode.Upside);
+        d.engine.setLeverageBands(id, bands);
+        d.engine.setMaxPositionSize(id, TURBO_MAX_POSITION_SIZE);
+    }
+
+    /// @notice The BTC (`eth` false) and ETH Turbo bands, up to 1000x / 2000x / 3000x / 5000x: liquidation at a loss
+    ///         of 90% / 90% / 80% / 80% of margin; the house keeps 20% / 26% / 26% / 42% of a win on BTC and 20% / 29%
+    ///         / 31% / 48% on ETH; held 0 / 10 / 10 / 10 s. The model's BTC 3000x share is 25%, below its 2000x band's
+    ///         26%; a band never keeps less than the one below it, so it is listed at 26%.
+    function turboBands(bool eth) public pure returns (LeverageBand[] memory b) {
+        b = new LeverageBand[](4);
+        b[0] = LeverageBand(1000, 9000, 2000, 0);
+        b[1] = LeverageBand(2000, 9000, eth ? 2900 : 2600, 10);
+        b[2] = LeverageBand(3000, 8000, eth ? 3100 : 2600, 10);
+        b[3] = LeverageBand(5000, 8000, eth ? 4800 : 4200, 10);
+    }
+
+    /// @notice One band up to `maxLeverage` on the v3.2 terms: liquidation at a 90% loss, 20% of a win, no hold.
+    function oneBand(uint16 maxLeverage) public pure returns (LeverageBand[] memory b) {
+        b = new LeverageBand[](1);
+        b[0] = LeverageBand(maxLeverage, 9000, 2000, 0);
     }
 
     /// @dev Test collateral only: mints `amount` (TestUSDC caps each mint at 1,000,000) and deposits it as the house.
@@ -273,6 +310,7 @@ contract Deploy is Script {
         console2.log("Strategies:          ", address(d.strategies));
         console2.log("AgentRegistry:       ", address(d.agentRegistry));
         console2.log("PrizeDistributor:    ", address(d.prizes));
+        console2.log("Guardian:            ", d.guardian);
         console2.log("Dated future:        ", d.marketSymbols[7]);
 
         string memory json = "deployment";
@@ -295,6 +333,7 @@ contract Deploy is Script {
         vm.serializeAddress(json, "strategies", address(d.strategies));
         vm.serializeAddress(json, "agentRegistry", address(d.agentRegistry));
         vm.serializeAddress(json, "prizeDistributor", address(d.prizes));
+        vm.serializeAddress(json, "guardian", d.guardian);
         vm.serializeUint(json, "futureExpiry", d.futureExpiry);
         vm.serializeBytes32(json, "marketIds", d.marketIds);
         string memory out = vm.serializeString(json, "marketSymbols", d.marketSymbols);

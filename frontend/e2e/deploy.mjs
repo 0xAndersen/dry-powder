@@ -1,11 +1,23 @@
 // Deploys the protocol to the local anvil exactly as on testnet: PublisherOracle in place of Pyth, TestUSDC as
 // collateral, vault/token/engine at addresses predicted from the deployer nonce (the engine is its extension plus
 // the contract that forwards to it), then the lens and the launch markets (perps, a cross, an inverted FX pair, a
-// dated future and the Turbo markets: Upside fee mode, BTC and ETH to 1000x, EUR to 5000x, gold to 2500x).
+// dated future and the Turbo markets: Upside fee mode, BTC and ETH to 5000x priced by leverage band, EUR to 5000x
+// and gold to 2500x on one band each, $5M per position), with the keeper (BOT) as the engine's guardian.
 import { getContractAddress, keccak256, parseUnits, toHex, zeroHash } from "viem";
 import { BOT, DEPLOYER, FEEDS, UI_TRADER, artifact, log, publicClient, walletClient } from "./lib.mjs";
 
 const usd = (n) => parseUnits(String(n), 6);
+
+/** Leverage bands, as contracts/script/Deploy.s.sol lists them (turboBands, oneBand): up to `maxLeverage`, liquidated
+ *  at a loss of `liquidationThresholdBps` of margin, the house keeps `profitShareBps` of a win, held `minHold` s. */
+const band = (maxLeverage, liquidationThresholdBps, profitShareBps, minHold) => ({ maxLeverage, liquidationThresholdBps, profitShareBps, minHold });
+export const TURBO_BANDS = {
+  BTC: [band(1000, 9000, 2000, 0), band(2000, 9000, 2600, 10), band(3000, 8000, 2600, 10), band(5000, 8000, 4200, 10)],
+  ETH: [band(1000, 9000, 2000, 0), band(2000, 9000, 2900, 10), band(3000, 8000, 3100, 10), band(5000, 8000, 4800, 10)],
+  EUR: [band(5000, 9000, 2000, 0)],
+  XAU: [band(2500, 9000, 2000, 0)],
+};
+const TURBO_MAX_POSITION_SIZE = usd(5_000_000);
 
 export async function deploy({ lockSeconds, epochSeconds, streamSeconds, expirySeconds, vaultDeposit }) {
   const pub = publicClient();
@@ -58,10 +70,10 @@ export async function deploy({ lockSeconds, epochSeconds, streamSeconds, expiryS
     { symbol: "ETH-BTC", marketId: id("ETH-BTC"), feedId: FEEDS.ETH.id, quoteFeedId: FEEDS.BTC.id, invert: false, maxLeverage: 100, expiry: 0 },
     { symbol: datedSymbol, marketId: id(datedSymbol), feedId: FEEDS.BTC.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 250, expiry },
     // Turbo: no fee unless you win, mid-price keeper fills, notional far above margin (see Deploy.s.sol).
-    { symbol: "BTC-USD-TURBO", marketId: id("BTC-USD-TURBO"), feedId: FEEDS.BTC.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 1000, expiry: 0, turbo: true },
-    { symbol: "ETH-USD-TURBO", marketId: id("ETH-USD-TURBO"), feedId: FEEDS.ETH.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 1000, expiry: 0, turbo: true },
-    { symbol: "EUR-USD-TURBO", marketId: id("EUR-USD-TURBO"), feedId: FEEDS.EUR.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 5000, expiry: 0, turbo: true },
-    { symbol: "XAU-USD-TURBO", marketId: id("XAU-USD-TURBO"), feedId: FEEDS.XAU.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 2500, expiry: 0, turbo: true },
+    { symbol: "BTC-USD-TURBO", marketId: id("BTC-USD-TURBO"), feedId: FEEDS.BTC.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 5000, expiry: 0, turbo: TURBO_BANDS.BTC },
+    { symbol: "ETH-USD-TURBO", marketId: id("ETH-USD-TURBO"), feedId: FEEDS.ETH.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 5000, expiry: 0, turbo: TURBO_BANDS.ETH },
+    { symbol: "EUR-USD-TURBO", marketId: id("EUR-USD-TURBO"), feedId: FEEDS.EUR.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 5000, expiry: 0, turbo: TURBO_BANDS.EUR },
+    { symbol: "XAU-USD-TURBO", marketId: id("XAU-USD-TURBO"), feedId: FEEDS.XAU.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 2500, expiry: 0, turbo: TURBO_BANDS.XAU },
   ];
   const turboCap = usd(1_000_000_000);
   for (const m of markets) {
@@ -69,8 +81,13 @@ export async function deploy({ lockSeconds, epochSeconds, streamSeconds, expiryS
       m.marketId,
       { symbol: m.symbol, feedId: m.feedId, quoteFeedId: m.quoteFeedId, invert: m.invert, maxLeverage: m.maxLeverage, expiry: BigInt(m.expiry), maxOiPerSide: m.turbo ? turboCap : cap, skewScale: m.turbo ? turboCap : skew },
     ]);
-    if (m.turbo) await send(engine, "PerpEngine", "setMarketFeeMode", [m.marketId, 1]);
+    if (!m.turbo) continue;
+    await send(engine, "PerpEngine", "setMarketFeeMode", [m.marketId, 1]);
+    await send(engine, "PerpEngine", "setLeverageBands", [m.marketId, m.turbo]);
+    await send(engine, "PerpEngine", "setMaxPositionSize", [m.marketId, TURBO_MAX_POSITION_SIZE]);
   }
+  // The keeper may cap a market's leverage for new risk for up to an hour at a time (Deploy.s.sol: KEEPER_ADDRESS).
+  await send(engine, "PerpEngine", "setGuardian", [BOT.address]);
 
   // Seed the house. TestUSDC mints at most 1,000,000 per call.
   let remaining = vaultDeposit;

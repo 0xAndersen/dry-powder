@@ -31,12 +31,13 @@ contract HighLeverageTest is Base {
         engine.executeOrder(orderId, _noBytes());
     }
 
-    function test_marketAcceptsUpTo5000x_notMore() public {
+    /// v3.3: the ceiling is 10,000x, so governance can widen a market's bands without a redeploy.
+    function test_marketAcceptsUpTo10000x_notMore() public {
         assertEq(engine.getMarket(BTC).maxLeverage, 1000);
         vm.startPrank(owner);
-        engine.setMarket(BTC, true, 5000, MAX_OI_PER_SIDE, SKEW_SCALE);
+        engine.setMarket(BTC, true, 10_000, MAX_OI_PER_SIDE, SKEW_SCALE);
         vm.expectRevert(PerpEngineBase.InvalidParam.selector);
-        engine.setMarket(BTC, true, 5001, MAX_OI_PER_SIDE, SKEW_SCALE);
+        engine.setMarket(BTC, true, 10_001, MAX_OI_PER_SIDE, SKEW_SCALE);
         vm.stopPrank();
     }
 

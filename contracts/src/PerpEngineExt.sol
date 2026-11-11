@@ -13,7 +13,7 @@ import {IRewardToken} from "./interfaces/IRewardToken.sol";
 import {PositionMath} from "./libraries/PositionMath.sol";
 import {PerpEngineBase} from "./PerpEngineBase.sol";
 import {PythOracle} from "./PythOracle.sol";
-import {FeeMode, Market, MarketConfig, OraclePrice, Order, Position, PriceStatus} from "./Types.sol";
+import {FeeMode, LeverageBand, Market, MarketConfig, OraclePrice, Order, Position, PriceStatus} from "./Types.sol";
 
 /// @title PerpEngineExt
 /// @notice The part of the engine that is not on the trading path: listing and configuring markets, fee and risk
@@ -74,7 +74,8 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
         emit MarketConfigured(marketId, true, cfg.invert, cfg.maxLeverage, cfg.maxOiPerSide, cfg.skewScale);
     }
 
-    /// @notice Updates a market's risk parameters. Disabling only blocks new positions.
+    /// @notice Updates a market's risk parameters. Disabling only blocks new positions. In a banded market the
+    ///         maximum leverage can be lowered freely but never raised above the top band (new bands come first).
     function setMarket(bytes32 marketId, bool enabled, uint16 maxLeverage, uint256 maxOiPerSide, uint256 skewScale)
         external
         delegated
@@ -82,6 +83,8 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
     {
         Market storage m = _existingMarket(marketId);
         _checkMarketParams(maxLeverage, skewScale);
+        uint256 n = m.bandCount;
+        if (n != 0 && maxLeverage > _bands[marketId][n - 1].maxLeverage) revert InvalidParam();
         _accrueFunding(m); // skewScale feeds the funding rate; settle at the old value first
         m.enabled = enabled;
         m.maxLeverage = maxLeverage;
@@ -153,11 +156,86 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
     }
 
     /// @notice Sets the share of profit Upside markets keep from a winning close (at most 50%). With the referral
-    ///         parameters it must leave the house at least 15% of a self-referred trader's profit.
+    ///         parameters it must leave the house at least 15% of a self-referred trader's profit. It applies to
+    ///         positions without a band of their own, and is the floor of every band's share: it cannot rise above
+    ///         the lowest band of any market (raise those first).
     function setProfitShare(uint256 profitShareBps_) external delegated onlyOwner {
         _checkShares(profitShareBps_, referralShareBps, referralDiscountBps);
+        uint256 n = _marketIds.length;
+        for (uint256 i; i < n; ++i) {
+            bytes32 id = _marketIds[i];
+            if (_markets[id].bandCount != 0 && _bands[id][0].profitShareBps < profitShareBps_) revert InvalidParam();
+        }
         profitShareBps = profitShareBps_;
         emit ProfitShareSet(profitShareBps_);
+    }
+
+    /// @notice Replaces a market's leverage bands (at most six; an empty list removes them). Each band covers the
+    ///         leverage above the one before it up to its own `maxLeverage`; positions take a band's terms when they
+    ///         open and keep them, so new bands apply to new positions (and to increases, where stricter).
+    /// @dev Leverage rises from band to band, and the top band reaches the market's maximum (it may sit above a
+    ///      maximum lowered with `setMarket`, which can come back up to it). Thresholds lie within 50%..90% and never
+    ///      rise; shares lie within `profitShareBps`..50% and never fall; holds lie within 0..300 s and never fall.
+    function setLeverageBands(bytes32 marketId, LeverageBand[] calldata bands) external delegated onlyOwner {
+        Market storage m = _existingMarket(marketId);
+        uint256 n = bands.length;
+        if (n > MAX_BANDS || (n != 0 && bands[n - 1].maxLeverage < m.maxLeverage)) revert InvalidParam();
+        // The bounds for the first band: above zero, at most the default threshold, at least the default share.
+        LeverageBand memory prev = LeverageBand(0, uint16(LIQUIDATION_THRESHOLD_BPS), uint16(profitShareBps), 0);
+        LeverageBand[MAX_BANDS] storage stored = _bands[marketId];
+        for (uint256 i; i < n; ++i) {
+            LeverageBand calldata b = bands[i];
+            if (
+                b.maxLeverage <= prev.maxLeverage || b.maxLeverage > MAX_LEVERAGE
+                    || b.liquidationThresholdBps > prev.liquidationThresholdBps
+                    || b.liquidationThresholdBps < MIN_LIQUIDATION_THRESHOLD_BPS
+                    || b.profitShareBps < prev.profitShareBps || b.profitShareBps > MAX_SHARE_BPS
+                    || b.minHold < prev.minHold || b.minHold > MAX_MIN_HOLD
+            ) revert InvalidParam();
+            stored[i] = b;
+            prev = b;
+        }
+        m.bandCount = uint8(n);
+        emit LeverageBandsSet(marketId, bands);
+    }
+
+    /// @notice Caps the notional of any one position in a market (0: no cap). Applies to opens and increases from
+    ///         now on; positions already larger stay open and can be reduced.
+    function setMaxPositionSize(bytes32 marketId, uint256 maxPositionSize) external delegated onlyOwner {
+        _existingMarket(marketId).maxPositionSize = maxPositionSize;
+        emit MaxPositionSizeSet(marketId, maxPositionSize);
+    }
+
+    /// @notice Sets the guardian (zero for none): a key, such as the keeper's, that may cap a market's leverage for
+    ///         new risk for up to an hour at a time, and lift the cap. It can never raise a market's leverage.
+    function setGuardian(address guardian_) external delegated onlyOwner {
+        _guardian = guardian_;
+        emit GuardianSet(guardian_);
+    }
+
+    /// @notice Caps opens and increases in `marketId` at `maxLeverage` (at least 1x, below the market's maximum) for
+    ///         `duration` seconds from now (at most an hour), replacing any cap in place. Positions already open are
+    ///         untouched, and orders resting above the cap wait for it to lapse. Guardian or owner.
+    /// @dev The cap lasts while block time is below `until = now + duration` (whole seconds).
+    function setLeverageGuard(bytes32 marketId, uint16 maxLeverage, uint32 duration) external delegated {
+        _onlyGuardian();
+        Market storage m = _existingMarket(marketId);
+        if (maxLeverage == 0 || maxLeverage >= m.maxLeverage || duration == 0 || duration > MAX_GUARD_DURATION) {
+            revert InvalidParam();
+        }
+        uint64 until = uint64(block.timestamp + duration);
+        m.guardLeverage = maxLeverage;
+        m.guardUntil = until;
+        emit LeverageGuardSet(marketId, maxLeverage, until, msg.sender);
+    }
+
+    /// @notice Lifts a market's leverage cap at once. Guardian or owner.
+    function clearLeverageGuard(bytes32 marketId) external delegated {
+        _onlyGuardian();
+        Market storage m = _existingMarket(marketId);
+        m.guardLeverage = 0;
+        m.guardUntil = 0;
+        emit LeverageGuardSet(marketId, 0, 0, msg.sender);
     }
 
     /// @notice Sets the referrer's share of a referred trader's fees and the referred trader's discount (each at
@@ -187,7 +265,8 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
     ///      on-chain, however old (with no usable price at all it is allowed): margin added to a winner would lift
     ///      its profit cap. Leverage can be brought down to 1x, not below ({LeverageOutOfRange}). Restarts
     ///      `openedAt` like an increase: margin can bring a keeper-only position under `DIRECT_MAX_LEVERAGE`, and
-    ///      the direct close that then becomes possible must not use a price from before the top-up.
+    ///      the direct close that then becomes possible must not use a price from before the top-up. A minimum
+    ///      hold runs again from it too. The position keeps its band's terms: lower leverage never loosens them.
     function addMargin(bytes32 marketId, uint256 amount) external nonReentrant delegated {
         bytes32 key = positionKey(msg.sender, marketId);
         Position storage pos = _positions[key];
@@ -216,7 +295,8 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
     ///      most `DIRECT_MAX_LEVERAGE` (the check reads a stored price, which a keeper-only leverage must never
     ///      rely on), and cover any loss at the exit price (bid for a long, ask for a short) plus the initial
     ///      margin at that leverage ({InsufficientMargin}). Unrealised profit never counts, so margin can come out
-    ///      but profit cannot. The price must be newer than the position's last open, increase or top-up.
+    ///      but profit cannot. The price must be newer than the position's last open, increase or top-up. In a
+    ///      banded market the higher leverage takes its band's terms where they are stricter than the position's.
     function removeMargin(bytes32 marketId, uint256 amount, bytes[] calldata priceUpdate)
         external
         payable
@@ -244,6 +324,14 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
         if (margin < loss + Math.ceilDiv(pos.size, maxLeverage)) revert InsufficientMargin();
 
         stored.margin = margin;
+        uint256 n = m.bandCount;
+        if (n != 0) {
+            pos.margin = margin;
+            _applyBand(marketId, n, pos);
+            stored.liquidationThresholdBps = pos.liquidationThresholdBps;
+            stored.profitShareBps = pos.profitShareBps;
+            stored.minHold = pos.minHold;
+        }
         uint256 exposureBefore = _exposure(m);
         if (pos.isLong) m.longMargin = _subFloor(m.longMargin, amount);
         else m.shortMargin = _subFloor(m.shortMargin, amount);
@@ -430,6 +518,38 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
         return _currentFundingIndex(_existingMarket(marketId));
     }
 
+    /// @notice A market's leverage bands, lowest leverage first; empty when it has none.
+    function getLeverageBands(bytes32 marketId) external view delegated returns (LeverageBand[] memory out) {
+        uint256 n = _markets[marketId].bandCount;
+        out = new LeverageBand[](n);
+        for (uint256 i; i < n; ++i) {
+            out[i] = _bands[marketId][i];
+        }
+    }
+
+    /// @notice May cap a market's leverage for new risk for up to an hour at a time ({setLeverageGuard}).
+    function guardian() external view delegated returns (address) {
+        return _guardian;
+    }
+
+    /// @notice The terms `trader`'s position in `marketId` would have after an open of `size` on `margin` now (an
+    ///         increase when they hold the market on the side they open), as the engine sets them: the liquidation
+    ///         threshold and the Upside profit share in bps (before any referral discount) and the minimum hold in
+    ///         seconds. Pass address(0) for a new position. The defaults where the market has no bands.
+    function quoteTerms(address trader, bytes32 marketId, uint256 size, uint256 margin)
+        external
+        view
+        delegated
+        returns (uint256 liquidationThresholdBps, uint256 profitShareBps_, uint256 minHold)
+    {
+        uint256 n = _existingMarket(marketId).bandCount;
+        Position memory pos = _positions[positionKey(trader, marketId)];
+        pos.size += size;
+        pos.margin += margin;
+        if (n != 0 && pos.margin != 0) _applyBand(marketId, n, pos);
+        return (PositionMath.liquidationThreshold(pos), PositionMath.profitShare(pos, profitShareBps), pos.minHold);
+    }
+
     // ───────────────────────────── Internal ─────────────────────────────
 
     /// @dev `pnl` of one side held between -`margin` (losses stop at margin) and `margin * multiple` (the cap).
@@ -441,6 +561,10 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
 
     function _checkMarketParams(uint16 maxLeverage, uint256 skewScale) private pure {
         if (maxLeverage == 0 || maxLeverage > MAX_LEVERAGE || skewScale == 0) revert InvalidParam();
+    }
+
+    function _onlyGuardian() private view {
+        if (msg.sender != _guardian && msg.sender != owner()) revert NotGuardian();
     }
 
     /// @dev Bounds each parameter to 50% and keeps what the house nets from a self-referred Upside win (the profit
