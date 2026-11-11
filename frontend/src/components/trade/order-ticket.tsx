@@ -2,7 +2,7 @@
 
 import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
-import { useConnect, useReadContract, useSwitchChain } from "wagmi";
+import { useReadContract, useSwitchChain } from "wagmi";
 import { useApp } from "@/components/providers";
 import { ConfirmDialog, type ConfirmLine } from "@/components/trade/confirm-dialog";
 import { CostBySize } from "@/components/trade/cost-by-size";
@@ -12,13 +12,14 @@ import type { AccountData, PositionView } from "@/hooks/use-account-data";
 import { useTradeContext } from "@/hooks/use-action-context";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { useMarketData, type MarketPrice } from "@/hooks/use-market-data";
+import { useSignIn } from "@/hooks/use-sign-in";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTwaps } from "@/hooks/use-twap";
 import { useTx } from "@/hooks/use-tx";
 import { useWallet, type AccountView } from "@/hooks/use-wallet";
 import { perpEngineAbi } from "@/lib/abi";
 import { marketableTrigger, type OpenRequest } from "@/lib/actions";
-import { UserFacingError } from "@/lib/errors";
+import { UserFacingError, humanizeError } from "@/lib/errors";
 import { closeFlow, openFlow, waitFor } from "@/lib/flows";
 import { PRICE_DECIMALS, USDC_DECIMALS, fmtAge, fmtBps, fmtPercent, fmtPrice, fmtQty, fmtUsdc, numToPrice, parseAmount, toInputString } from "@/lib/format";
 import { isExpired, isSettled, type Instrument } from "@/lib/instruments";
@@ -177,7 +178,7 @@ export const OrderTicket = forwardRef<
   const { config: cfg, chain } = useApp();
   const { params, error: paramsError } = useMarketData();
   const wallet = useWallet();
-  const { connect, connectors, isPending: connecting } = useConnect();
+  const { signIn, connecting, error: signInError } = useSignIn();
   const { switchChain, isPending: switching } = useSwitchChain();
   const tx = useTx({ autoDismissMs: 12000 });
   const actionContext = useTradeContext();
@@ -867,11 +868,17 @@ export const OrderTicket = forwardRef<
       </button>
     );
   } else if (!view.instant && !wallet.connected) {
-    const connector = connectors[0];
     button = (
-      <button type="button" className="btn btn-primary btn-lg" disabled={connecting || !connector} onClick={() => connector && connect({ connector, chainId: chain.id })}>
-        {connecting ? "Connecting" : "Connect wallet to trade"}
-      </button>
+      <>
+        <button type="button" className="btn btn-primary btn-lg" disabled={connecting} onClick={signIn} data-testid="ticket-sign-in">
+          {connecting ? "Connecting" : "Connect wallet to trade"}
+        </button>
+        {signInError ? (
+          <p role="alert" className="mt-1.5 text-xs text-short">
+            {humanizeError(signInError)}
+          </p>
+        ) : null}
+      </>
     );
   } else if (!view.instant && wallet.wrongNetwork) {
     button = (

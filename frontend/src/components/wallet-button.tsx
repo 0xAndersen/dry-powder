@@ -1,17 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useAccount, useConnect, useDisconnect, useReadContract, useSwitchChain } from "wagmi";
+import { useAccount, useDisconnect, useReadContract, useSwitchChain } from "wagmi";
 import { FundsSheet } from "@/components/onboarding/funds-sheet";
 import { FUNDS_EVENT, SIGN_IN_EVENT, type FundsTab } from "@/components/onboarding/open-sheets";
 import { SignInSheet } from "@/components/onboarding/sign-in-sheet";
 import { useApp } from "@/components/providers";
-import { useLocalStore } from "@/hooks/use-local-store";
+import { useSignIn } from "@/hooks/use-sign-in";
 import { useWallet } from "@/hooks/use-wallet";
 import { erc20Abi } from "@/lib/abis-extra";
 import { humanizeError } from "@/lib/errors";
 import { fmtUsdc, shortAddress } from "@/lib/format";
-import { PASSKEY_CONNECTOR_ID, passkeys, rememberedPasskeys } from "@/lib/passkey-wallet";
+import { PASSKEY_CONNECTOR_ID } from "@/lib/passkey-wallet";
 
 function connectErrorMessage(error: unknown): string {
   const name = error instanceof Error ? error.name : "";
@@ -21,25 +21,31 @@ function connectErrorMessage(error: unknown): string {
   return humanizeError(error);
 }
 
-const hasBrowserWallet = () => typeof window !== "undefined" && !!(window as { ethereum?: unknown }).ethereum;
+function PasskeyIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="12" r="3.5" />
+      <path d="M11.5 12H21M18 12v3M15 12v2" />
+    </svg>
+  );
+}
 
 /**
- * Connect / switch-network / account menu, and the home of the sign-in and funds sheets. With a browser wallet
- * installed, Connect connects it at once (as before); without one, or once a passkey has been used here, Connect
- * opens the sign-in sheet (passkey or browser wallet). Other screens open the sheets with `openSignIn()` and
- * `openFunds()` from components/onboarding/open-sheets.
+ * Connect / switch-network / account menu, and the home of the sign-in and funds sheets. Connect follows
+ * useSignIn(): the browser wallet at once when it is the trader's way in, otherwise the sign-in sheet (passkey,
+ * browser wallet, practice on this device). The passkey way in is offered at every width. Other screens open the
+ * sheets with `openSignIn()` and `openFunds()` from components/onboarding/open-sheets.
  */
 export function WalletButton() {
   const { config, chain } = useApp();
   const wallet = useWallet();
   const { connector: activeConnector } = useAccount();
-  const { connect, connectors, isPending: connecting, error: connectError, reset: resetConnect } = useConnect();
+  const { signIn: connectDirect, direct, connecting, error: connectError } = useSignIn();
   const { disconnect } = useDisconnect();
   const { switchChain, isPending: switching, error: switchError, reset: resetSwitch } = useSwitchChain();
   const [open, setOpen] = useState(false);
   const [signIn, setSignIn] = useState(false);
   const [funds, setFunds] = useState<FundsTab | null>(null);
-  const [knownPasskeys] = useLocalStore(passkeys);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -83,7 +89,6 @@ export function WalletButton() {
     if (wallet.connected) setOpen(false);
   }, [wallet.connected]);
 
-  const connector = connectors.find((c) => c.id !== PASSKEY_CONNECTOR_ID) ?? connectors[0];
   const viaPasskey = activeConnector?.id === PASSKEY_CONNECTOR_ID;
   const sheets = (
     <>
@@ -98,16 +103,17 @@ export function WalletButton() {
 
   if (!wallet.connected) {
     return (
-      <div className="relative flex items-center gap-2" ref={rootRef}>
+      <div className="relative flex items-center gap-1.5 sm:gap-2" ref={rootRef}>
         <button
           type="button"
-          className="btn hidden h-8 px-2.5 xl:inline-flex"
+          className="btn h-8 gap-1.5 px-2 sm:px-2.5"
           aria-label="Sign in with a passkey"
           title="Sign in with a passkey: no extension, no seed phrase"
           onClick={() => setSignIn(true)}
           data-testid="open-sign-in"
         >
-          Passkey
+          <PasskeyIcon />
+          <span className="hidden sm:inline">Passkey</span>
         </button>
         <button
           type="button"
@@ -115,14 +121,13 @@ export function WalletButton() {
           aria-label="Connect wallet"
           disabled={connecting}
           onClick={() => {
-            // No extension here, or a passkey was used on this site before: offer both ways in.
-            if (!connector || !hasBrowserWallet() || rememberedPasskeys(knownPasskeys).length > 0) {
+            // No extension here, or another way in was used on this site before: the sheet offers them all.
+            if (!direct) {
               setSignIn(true);
               return;
             }
-            resetConnect();
             setOpen(true);
-            connect({ connector, chainId: chain.id });
+            connectDirect();
           }}
         >
           {connecting ? <span className="spinner" aria-hidden="true" /> : null}

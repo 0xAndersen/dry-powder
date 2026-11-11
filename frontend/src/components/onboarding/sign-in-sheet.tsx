@@ -26,6 +26,7 @@ import {
   unlockedCredentialId,
 } from "@/lib/passkey-wallet";
 import { SESSION_DURATIONS, SESSION_GAS_TOP_UP } from "@/lib/session";
+import { signInChoice } from "@/lib/sign-in";
 import { enableInstantTrading } from "@/lib/session-flows";
 
 /** Room for the setup transaction itself, on top of the gas handed to the trading key. */
@@ -46,6 +47,14 @@ function passkeyError(error: unknown): string {
 const noBrowserWallet = () => typeof window === "undefined" || !("ethereum" in window) || !(window as { ethereum?: unknown }).ethereum;
 
 /**
+ * HOOK for the sign-once set-up (lib/session-flows.ts): "Practice on this device, no wallet". That set-up creates a
+ * practice identity on this device (a key kept here, gas paid by the relayer) and signs in with it; replace this
+ * `start` with its entry point and record `signInChoice.set("device")` once it succeeds. Null: not available yet, and
+ * the option says so instead of failing.
+ */
+const devicePractice: { start: (() => Promise<void>) | null } = { start: null };
+
+/**
  * Signing in, then everything a new trader needs before the first order: a passkey (Face ID, Touch ID or a
  * security key; no extension, no seed phrase) or a browser wallet; gas on Arc (native USDC) from the faucet or
  * another chain; instant trading with test funds in one confirmation.
@@ -62,8 +71,9 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
   const [list] = useLocalStore(passkeys);
   const credentialId = useSyncExternalStore(subscribeUnlocked, unlockedCredentialId, () => null);
   const [support, setSupport] = useState<{ webauthn: boolean; prf: boolean | null } | null>(null);
-  const [busy, setBusy] = useState<null | "create" | "unlock" | "browser" | "reveal">(null);
+  const [busy, setBusy] = useState<null | "create" | "unlock" | "browser" | "reveal" | "device">(null);
   const [error, setError] = useState<string | null>(null);
+  const [deviceNote, setDeviceNote] = useState(false);
   const [copied, setCopied] = useState(false);
   const [revealed, setRevealed] = useState<string | null>(null);
 
@@ -86,6 +96,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
     try {
       await job();
       await connectAsync({ connector: passkeyConnector, chainId: chain.id });
+      signInChoice.set("passkey");
     } catch (e) {
       setError(passkeyError(e));
     } finally {
@@ -99,6 +110,24 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
     setBusy("browser");
     try {
       await connectAsync({ connector: browserConnector, chainId: chain.id });
+      signInChoice.set("browser");
+    } catch (e) {
+      setError(humanizeError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const practiceOnDevice = async () => {
+    setError(null);
+    const start = devicePractice.start;
+    if (!start) {
+      setDeviceNote(true);
+      return;
+    }
+    setBusy("device");
+    try {
+      await start();
     } catch (e) {
       setError(humanizeError(e));
     } finally {
@@ -209,6 +238,17 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
             {noBrowserWallet() ? (
               <p role="alert" className="notice text-[0.8125rem]" data-tone="warn">
                 No browser wallet found. Install a wallet extension such as MetaMask or Rabby, then reload, or use a passkey above.
+              </p>
+            ) : null}
+          </section>
+          <section className="grid gap-2" aria-label="Practice without a wallet">
+            <button type="button" className="btn btn-ghost w-full" disabled={busy !== null} onClick={() => void practiceOnDevice()} data-testid="practice-device">
+              {busy === "device" ? <span className="spinner" aria-hidden="true" /> : null}
+              Practice on this device, no wallet
+            </button>
+            {deviceNote ? (
+              <p className="notice text-[0.8125rem]" role="status" data-testid="practice-device-note">
+                Not ready yet: this will keep a practice key on this device, for practice dollars only. Until then a passkey works the same way, with no extension and no seed phrase.
               </p>
             ) : null}
           </section>
