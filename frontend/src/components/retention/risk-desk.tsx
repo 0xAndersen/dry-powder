@@ -89,7 +89,10 @@ function AmountLimit({ limitKey, desk, sym, onRequest }: { limitKey: "dailyLoss"
       className="flex items-end gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!invalid && !same) onRequest(limitKey, value as number | null);
+        if (invalid || same) return;
+        onRequest(limitKey, value as number | null);
+        // The field shows the value in force; a raise that waits is shown under it.
+        setText(current === null ? "" : String(current));
       }}
     >
       <label className="block min-w-0 flex-1" htmlFor={`${id}-v`}>

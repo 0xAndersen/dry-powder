@@ -210,7 +210,7 @@ export const PAUSE_LENGTHS: readonly { key: string; label: string; seconds: numb
   { key: "1d", label: "1 day", seconds: DAY },
   { key: "7d", label: "1 week", seconds: 7 * DAY },
   { key: "30d", label: "30 days", seconds: 30 * DAY },
-  { key: "open", label: "Until I lift it", seconds: null },
+  { key: "open", label: "Until lifted", seconds: null },
 ];
 
 /** When the pause stops refusing new positions: its own end or a requested lift, whichever comes first. */

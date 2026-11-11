@@ -275,6 +275,9 @@ test("a session ends after half an hour without trading or positions, and is rec
   assert.equal(activeBetween([end.ended, { start: NOW - WEEK, end: NOW - WEEK + 100, active: 100 }], weekStart(NOW), weekStart(NOW) + WEEK), 60);
   // No position and no recent trade: nothing starts.
   assert.equal(tickSession(null, { now: NOW, visible: true, hasPositions: false, lastTradeAt: NOW - SESSION_GAP - 5, interval: 3_600 }).state, null);
+  // Started by a trade a moment ago: the session starts at the trade, so its fees count in the session's result.
+  assert.equal(tickSession(null, { now: NOW, visible: true, hasPositions: true, lastTradeAt: NOW - 8, interval: 3_600 }).state.start, NOW - 8);
+  assert.equal(tickSession(null, { now: NOW, visible: true, hasPositions: true, lastTradeAt: null, interval: 3_600 }).state.start, NOW);
 });
 
 // ─────────────────────────────── Weeks and stops ───────────────────────────────

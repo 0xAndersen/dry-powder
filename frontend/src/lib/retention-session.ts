@@ -59,8 +59,10 @@ export function tickSession(state: SessionState | null, t: SessionTick): Session
   }
   if (!activeNow) return { state: next, ended, due: false };
   if (!next) {
-    // A session starts with active trading: a trade just now, or a position held while the app is open.
-    return { state: { start: t.now, last: t.now, active: 0, checkedAt: 0 }, ended, due: false };
+    // A session starts with active trading: at the trade that started it (so its fees count in the session's
+    // result), or now for a position held while the app is open.
+    const start = recent ? Math.min(t.now, t.lastTradeAt!) : t.now;
+    return { state: { start, last: t.now, active: 0, checkedAt: 0 }, ended, due: false };
   }
   const step = Math.max(0, Math.min(MAX_STEP, t.now - next.last));
   next = { ...next, last: t.now, active: next.active + step };
