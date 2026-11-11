@@ -1,4 +1,5 @@
 export { DryPowder, closeSizeOf, retryTransient, withGasHeadroom, type AgentPolicyInput, type DryPowderOptions, type Market, type MarketKind, type Order, type Position, type Quote, type TradeIntent, type TxResult } from "./client.js";
+export { AGENT_SETUP_TEXT, AGENT_SETUP_TYPE, AGENT_SETUP_TYPEHASH, type AgentSetupParams, agentSetupHash, agentSetupMessage } from "./agent-setup.js";
 export { ARC_TESTNET_DEPLOYMENT_URL, ARC_TESTNET_RPCS, type Deployment, loadDeployment } from "./deployment.js";
 export { DryPowderError, ERROR_HINTS, errorNameOf, toDryPowderError } from "./errors.js";
 export {
