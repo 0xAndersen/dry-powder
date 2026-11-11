@@ -161,6 +161,15 @@ await agent.agentBudget(account, agentKey.address); // { perDay, spentToday, rem
 transaction); `revokeAgent` removes one at once. The margin cap applies per call and the budget per day; margin
 coming back from closes does not refill the budget, so it bounds what an agent can lose in a day.
 
+With no gas for the owner, one signature does the same set-up (v3.3). Read `nonces(owner)` on the factory, build
+the message with `agentSetupMessage(params)` (`chainId`, `factory`, `owner`, `agent`, `expiry`, `maxLeverage`,
+`maxMargin`, `nonce`, `deadline`; the message names the key, its caps and expiry, then `agentSetupHash`), and have
+the owner sign it with `personal_sign` on any network. Anyone may then send
+`createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, deadline, signature)` on the factory
+(`agentAccountFactoryAbi`), paying the gas and any `msg.value` for the key. Each signature works once, until its
+deadline (`SignatureExpired`, else `InvalidSignature`). The app sends it through the venue's set-up relay
+([`docs/sign-to-trade.md`](../docs/sign-to-trade.md)).
+
 ### Strategies
 
 The Strategies contract runs trend, mean-reversion and copy agents on-chain for an agent account: anyone (the

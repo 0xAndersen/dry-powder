@@ -1,9 +1,10 @@
-# Security notes (v3.2)
+# Security notes (v3.3)
 
 Not professionally audited. v1 was reviewed adversarially by an independent reviewer; v2 was reviewed again by
-the engineer who rebuilt the test-suite, who also fixed two defects found on the way. Every claim below has a
-test: fixes in `contracts/test/Regressions.t.sol`, open issues as passing proofs-of-concept in
-`contracts/test/KnownIssues.t.sol` (`forge test --match-contract "Regressions|KnownIssues" -vv`).
+the engineer who rebuilt the test-suite, who also fixed two defects found on the way; v3.3 was reviewed by an
+independent agent (findings and status below). Every claim below has a test: fixes in
+`contracts/test/Regressions.t.sol` (v3.3's in the suites its sections name), open issues as passing proofs-of-concept
+in `contracts/test/KnownIssues.t.sol` (`forge test --match-contract "Regressions|KnownIssues" -vv`).
 
 Custody held on every path tested, including an invariant suite: the engine holds exactly open margins plus
 order escrows plus deferred payments, and the vault holds exactly its house balance plus unclaimed staker
@@ -115,7 +116,8 @@ The engine no longer fits in one contract, so it is split in two.
   launch lists BTC and ETH Turbo at 1000x, where the house keeps 0.16 to 0.18 of a margin per pair (0.06 to 0.11
   on the volatile day); a one-second keeper would allow 2000x. Raising any Turbo cap needs the same check, and
   `setMarket` can lower one. Tests: one basis point past the liquidation leaves a pair +0.9 on 20 of margin at
-  5000x and -2.3 at 1000x (`test_upside_hedgedPairKeepsTheOvershoot_at5000x`, `..._at1000x`).
+  5000x and -2.3 at 1000x (`test_upside_hedgedPairKeepsTheOvershoot_at5000x`, `..._at1000x`). v3.3 prices this per
+  band (below).
 - **The mark holds each side between its margin and its capped profit** (fixes N-03). Unrealised losses beyond
   margin no longer offset winners in the vault's marked value, so an LP cannot leave ahead of a gap at an inflated
   price. Regression: `test_N03_markBoundsEachSideSoAnUncollectableLossNoLongerMasksAWinner`.
@@ -128,7 +130,8 @@ The engine no longer fits in one contract, so it is split in two.
   `min(market maximum, 100x)`, and requires the rest to cover any loss at the exit price plus the initial margin at
   that leverage (`InsufficientMargin`); unrealised profit never counts, and the price must be newer than the last
   open, increase or top-up. It reads the on-chain price; the 1% initial-margin buffer at 100x is far wider than how
-  far a usable price can lag (10 s at most, and the publisher pushes every 5 bp move).
+  far a usable price can lag (10 s at most, and in a market with open interest the publisher pushes on a 10 bp move
+  or every 60 s; on every 5 bp move in v3.2).
 - **Referrals.** A trader sets a referrer once (`setReferrer`; not themselves). From then on their fees are
   `referralDiscountBps` (5%) lower and the referrer is credited `referralShareBps` (10%) of each fee, collected with
   `claim`. In Upside markets the referrer's part comes out of the house's share, and if the vault cannot pay a
@@ -142,7 +145,9 @@ The engine no longer fits in one contract, so it is split in two.
   pair on two accounts still mints on the losing account, so farming is now about eight times dearer per DRY but
   not closed (`test_N07_hedgedPairsStillBuyDryAtAProductionCost`).
 - **Latency.** Direct trades (Standard markets, 100x and below) accept an on-chain price up to 10 s old (30 s in
-  v3.1), and the keeper publishes on any 5 bp move (15 bp in v3.1).
+  v3.1), and the keeper publishes on any 5 bp move (15 bp in v3.1). From v3.3 it pushes only where a price is needed:
+  on a 10 bp move or every 60 s in markets with open interest or orders, every 30 minutes in idle ones. Fills and
+  liquidations carry their own signed price.
 - **A second keeper.** The keeper has an executor-only mode (`KEEPER_MODE=executor`) so someone other than the
   publisher can fill orders and liquidate; fills never depend on one operator's uptime.
 - **Prizes.** `PrizeDistributor` holds season prize pools (anyone can fund one) and pays them out from a Merkle
@@ -152,6 +157,125 @@ The engine no longer fits in one contract, so it is split in two.
   whose proposer is a Safe. It is built and tested; the testnet deployment stays with its deployer key.
 - Tests: `contracts/test/EngineV32.t.sol`, `PrizeDistributor.t.sol`, `Governance.t.sol`, and the earlier suites
   updated for the new fee paths; the invariant suite runs over the split engine.
+
+## Leverage bands and the top-band gate (v3.3)
+
+v3.2 capped BTC and ETH Turbo at 1000x because a hedged pair keeps what the price runs past a liquidation before the
+keeper acts. v3.3 prices that overshoot instead: each band up keeps more of a win, liquidates sooner and holds a
+position longer, and the top bands stay closed until the keeper is measured fast enough for them. The BTC and ETH
+Turbo schedule (`Deploy.s.sol`, `turboBands`), with what the model below leaves the house per hedged pair:
+
+| Band, up to | 1000x | 2000x | 3000x | 5000x |
+| --- | --- | --- | --- | --- |
+| Liquidation at a loss of | 90% | 90% | 80% | 80% |
+| House share of a win, BTC / ETH | 20% / 20% | 26% / 29% | 26% / 31% | 42% / 48% |
+| Minimum hold | 5 s | 10 s | 10 s | 10 s |
+| House edge per pair, 0.5 s keeper, volatile day, BTC / ETH | +0.16 / +0.14 | +0.15 / +0.15 | +0.17 / +0.17 | +0.20 / +0.20 |
+| Break-even overshoot, BTC / ETH | 2.8 / 2.8 bp | 1.8 / 2.0 bp | 1.5 / 1.8 bp | 1.5 / 1.7 bp |
+
+EUR Turbo (5000x) and gold Turbo (2500x) keep one band each on the v3.2 terms (90%, 20%, no hold), where the pair
+loses even on the volatile day.
+
+- **Terms by band.** A position takes the terms of the band its leverage `ceil(size / margin)` falls in, stored
+  with it at open. An increase takes the merged position's band and a margin removal the higher leverage's, each
+  keeping the stricter of every term; a top-up never loosens them. Bands only get stricter as leverage rises
+  (`setLeverageBands`: up to six; thresholds 50% to 90% and never rising, shares from `profitShareBps` to 50% and
+  never falling, holds 0 to 300 s and never falling), and `setMarket` cannot raise a market's maximum above its top
+  band. `quoteTerms(trader, marketId, size, margin)` gives the terms an open would get. Tests:
+  `contracts/test/EngineV33.t.sol`.
+- **The farm, priced.** A hedged pair on two accounts, both self-referred to a third: one leg is liquidated past its
+  threshold and the other closes on the same move. Per pair, in margins of one leg, the house keeps
+  `0.98 - (1 - 0.855 s) * min(lambda * move, 10)`: the liquidated margin less the 2% liquidator fee the farmer takes
+  back as keeper (0.98), against the winning leg's profit at leverage `lambda` on the move it is paid on (the
+  liquidation distance plus the overshoot), capped at 10 margins, less the band's share `s` after the 5% referral
+  discount and the 10% referral share (0.855 = 0.95 x 0.9). With the keeper filling on the first published price
+  past the liquidation within 0.5 s, the mean overshoot on a day twice as volatile as usual is 0.8 to 1.1 bp and
+  every band is ahead (the table). With a keeper held to one price a second, the model's worst case on that day
+  falls to +0.025 (BTC) and +0.004 (ETH) at 5000x, while 2000x stays near +0.08 (+0.07 on ETH): hence the 2000x
+  launch. `contracts/test/BandFarm.t.sol` reproduces it: the engine pays the farm what the formula says in every
+  band, within a thousandth of a margin; every band is ahead 1 bp past the liquidation and the 3000x and 5000x bands
+  are behind at 2 bp; the launch refuses 3000x and 5000x legs; the 1000x winner waits its 5 s.
+- **The hold.** 5 s in the 1000x band and 10 s above, in block time from the last open, increase or top-up (or a
+  margin removal that lengthened it). Closes, take-profits, stop-losses and close orders inside it revert
+  `HoldNotOver`, and an order stays on the book until it is over; liquidation and settlement never wait, so a hold
+  never shields a loser. It is aimed at traders who see the next price coming on faster venues: at 1000x one who
+  sees it 0.3 bp ahead makes +0.025 of a margin per round trip with no hold, and 5 s halves that on a normal day and
+  leaves nothing on a volatile one.
+- **The cap.** At most $5M of notional in one Turbo position (`setMaxPositionSize`, `PositionTooLarge`), so a farm
+  needs hundreds of accounts to hold a side.
+- **The guardian's limits.** The guardian (the keeper's key at deploy; `setGuardian`) can cap opens and increases in
+  a market below its maximum for at most an hour per call (`setLeverageGuard(marketId, maxLeverage, duration)`:
+  `maxLeverage` at least 1x and below the market's, `duration` 1 to 3,600 s) and lift the cap
+  (`clearLeverageGuard`). It cannot raise leverage, open a band, change terms or touch open positions; orders resting
+  above the cap wait for it to lapse. The owner can do the same and can always clear it. The keeper's volatility
+  guard (`GUARD=1`, off by default) uses it to cap BTC and ETH Turbo at 1000x while the median's 1 s volatility runs
+  above twice the normal day's or a single 1 s move passes 6 sigma, and while the keeper's own p95 is over 1 s, its
+  loop stalls or a feed goes quiet; it re-arms before the hour lapses and clears after a 60 s cool-down.
+  `contracts/test/GuardianCalls.t.sol` encodes the calls as the keeper does.
+- **The gate.** The 3000x and 5000x bands of BTC and ETH Turbo are listed but closed: the markets' maximum is 2000x,
+  and an open above it reverts `LeverageOutOfRange`. They open together, one owner call per market
+  (`setMarket(id, true, 5000, 1e15, 1e15)`; `setMarket(..., 2000, ...)` closes them again), once all three hold:
+  the live keeper's `/health` (published as `status/keeper.json`) shows `latency.liquidation.p95Ms` at most 500 and
+  `noise.BTC` and `noise.ETH` at most 0.5 bp, and the guard has armed and cleared on testnet (a `LeverageGuardSet`
+  from the guardian with a cap, then one with none). `keeper.yml` does not set `GUARD`, so the testnet keeper needs
+  `GUARD=1` first. The guardian cannot open the bands.
+- **What remains.** The overshoot is a distribution: the bands break even 1.5 to 3 bp past the liquidation, and the
+  tail is heavy, since a pair caught by a large jump can cost the house up to about 5 to 7 margins (the profit cap).
+  At the top bands a 2 bp overshoot already puts the house behind. A keeper that falls behind, a feed that pauses or
+  a spike the guard misses can turn a band negative while it lasts: the house is ahead on average at the model's
+  parameters, not on every pair. Once the top bands are open, keep watching the gate's three numbers, and close them
+  again with `setMarket(..., 2000, ...)` if they slip.
+
+## One-signature set-up and the relay
+
+A trading key can be approved by one owner signature that anyone sends
+(`AgentAccountFactory.createAccountWithAgentBySig`; `docs/sign-to-trade.md`). What it rests on, and what it leaves
+open:
+
+- **Trust in the deploying factory.** An account takes a key from its owner (`setAgent`) or from the factory that
+  deployed it (`setAgentFromFactory`; anyone else gets `NotFactory`), and that factory calls it only for a set-up the
+  owner signed. So only the deploying factory can approve a key besides the owner. Fund only accounts of the venue's
+  factory (`accountOf(owner)` on the `agentFactory` in the deployment file), never one deployed by anyone else.
+- **What a signature binds.** The message ends with `setupHash`: the chain, the factory, the owner, the key, its
+  expiry and caps, the owner's nonce (`nonces`) and a deadline. It works once and only until the deadline
+  (`SignatureExpired`; a replay, another signer or other parameters get `InvalidSignature`). ECDSA is tried first,
+  so an owner with an EIP-7702 delegation signs as an EOA, then ERC-1271 for an owner with code. `setAgent`'s checks
+  apply, and nothing moves from the owner: `msg.value` goes to the key as gas.
+- **Not stopped.** The message names the key, its leverage and margin caps and its expiry before the hash (review
+  MEDIUM-6), so a page cannot widen the limits unseen. A look-alike page can still ask the owner to approve its own
+  key: the address in the wallet is then the attacker's, and a trader cannot tell one key's address from another's
+  unless they compare it with what the app shows. Such a key can trade the account, and lose its money, within the
+  signed limits until its expiry; it can never withdraw. Revoke unknown keys. The relayer chooses `msg.value` (the
+  key's first gas) and when to send. Keep deadlines short: the app signs for 10 minutes and the relay takes at most
+  15 (the test vectors use 30).
+- **Per-run budgets.** The relay (`keeper/src/setup-relay.mjs`) checks the request's shape, windows, limits and
+  signer, and simulates the call before it spends gas: 5 set-ups an hour per client IP (behind a trusted proxy, read
+  from the right of `X-Forwarded-For`), 3 a day per wallet, and a gas budget of 2 native USDC an hour and 20 a day.
+  These live in memory, so inside the keeper on GitHub Actions they count per keeper run, about four runs a day: a
+  day can see about four times the daily budget (about 80 native USDC). The 10,000 practice dollars are minted once
+  per owner and run, unless the account already holds that much.
+- **The tunnel is for testnet only.** The keeper run is reached through a Cloudflare quick tunnel
+  (`.github/scripts/keeper-tunnel.sh`) whose URL changes every run, and GitHub's terms for Actions are not meant for
+  hosting services. A live deployment runs `ops/setup-relay` (a Cloudflare Worker or a Node server) behind TLS, with
+  the relayer key in a secret store and rate-limit counters shared across instances.
+
+## Independent review, 11 November 2026
+
+An independent agent reviewed the v3.3 release (contracts, keeper, relay and app) and wrote a proof of concept for
+each high finding; the fixes turn them round into regression tests.
+
+| Finding | Status |
+| --- | --- |
+| HIGH-1 The keeper's volatility guard called functions the engine does not have, so it could never arm | Fixed: the engine's `setLeverageGuard(bytes32,uint16,uint32)`, with a duration, and `clearLeverageGuard`; an ABI test (`GuardianCalls.t.sol`, `keeper/test/guard.test.mjs`) and an end-to-end arm and clear |
+| HIGH-2 Thin house edge at the top bands | Fixed: a 5 s hold on the 1000x band; the 3000x and 5000x bands closed at launch behind measured gates (`BandFarm.t.sol`) |
+| MEDIUM-3 The onramp session server's rate limit could be dodged with a spoofed `X-Forwarded-For` | Fixed: the client IP is read from the right, the entry the trusted proxy appended |
+| MEDIUM-4 Clickjacking of framed widget trades in browsers without IntersectionObserver v2 | Fixed: those browsers get a link that places the trade in the app's own tab |
+| MEDIUM-5 The median collapsed to one venue when the other two went quiet | Fixed: a feed three venues list needs two of them; a lone venue counts only within 25 bp of the last agreed price |
+| MEDIUM-6 Phishing surface of sign-to-trade: the wallet showed a fixed text and a hash | Fixed in the v3.3 contracts: the message names the key, its limits and its expiry; live with the next deployment |
+| L-7 A self-liquidation takes back the 2% liquidator fee | Counted in the farm model (the 0.98 above) |
+| L-8 A margin removal into a band with a longer hold did not restart the hold | Fixed (`EngineV33.t.sol`) |
+| L-9 The keeper does not replace a transaction stuck unmined | Open |
+| INFO-10 to INFO-12 | Noted |
 
 ## Closed in v2
 
@@ -178,9 +302,13 @@ Found and fixed while testing v2:
 
 **Medium**
 - **Turbo's margin of safety depends on keeper speed and volatility.** The overshoot a hedged pair keeps grows with
-  leverage x volatility x the square root of the keeper's tick. At the launch caps it is a loss for the pair even on
-  a day twice as volatile as usual, but a keeper that falls behind or a much larger volatility spike can turn it.
-  Watch the keeper's tick, and lower the cap (`setMarket`) or pause before a known event.
+  leverage x volatility x the square root of the keeper's delay. The keeper no longer works on a tick: it reacts to
+  each quote and sends a crossed liquidation with its price inside, at worst at the turn of the next whole second
+  (the oracle takes one price per feed per second). At the launch caps (2000x on BTC and ETH Turbo) it is a loss for
+  the pair even on a day twice as volatile as usual, but a keeper that falls behind, a feed that pauses or a much
+  larger spike can turn it, and every band breaks even 1.5 to 3 bp past the liquidation. Watch the keeper's
+  `/health`: `latency.liquidation.p95Ms`, `slow` (the last hour's p95 over 2 s) and the gas runway; lower the cap
+  (`setMarket`, or the guardian's `setLeverageGuard`) or pause before a known event.
 - **Hedged pairs can still buy DRY** (N-07, reduced in v3.2). Minting on net results with a 1%-of-notional cap
   and decay makes it about eight times dearer, but a pair on two accounts still mints on its losing account.
   LPs are not harmed; honest stakers are diluted.
@@ -193,7 +321,12 @@ Found and fixed while testing v2:
 - Direct trades (Standard markets, 100x and below) can use an on-chain price up to 10 s old. A bot that sees a
   jump of 12 bp or more on the exchanges before the publisher pushes it can trade the old price; the v3.2
   simulation puts that at about +$27k a month for 5% of accounts racing it. Keeper orders, which the app always
-  uses, fill at a newer price and close it; a pull oracle (Pyth, Stork) does the same for direct trades.
+  uses, fill at a newer price and close it; a pull oracle (Pyth, Stork) does the same for direct trades. That
+  estimate assumed a push on every 5 bp move; v3.3 pushes on a 10 bp move or every 60 s where there is open interest
+  or an order, so the stored price can trail further between pushes. In an idle market it can be 30 minutes old, and
+  a direct trade there reverts `OraclePriceStale` until the next push.
+- The keeper does not replace a transaction stuck unmined at a higher fee: it gives up on the receipt and re-reads
+  the key's pending nonce, so later sends from that key queue behind it (review L-9).
 - The reserve nets only within a market (a perp long against a future short on the same asset still reserves).
 - An expired future is not settled until someone calls, and settles at the first price submitted afterwards.
 - A price stamped in the future stays usable for up to twice `maxPriceAge`.
@@ -207,10 +340,14 @@ Found and fixed while testing v2:
 
 ## Trust assumptions
 
-- **Testnet oracle.** `PublisherOracle` trusts its publisher key completely. It must not secure real funds.
-- **Owner.** Can list markets, set a market's fee mode while it has no open interest, and change fees, the
-  profit share and referral terms within hard-coded bounds; cannot move user funds. Ownership is two-step. Use a
-  multisig and a timelock (`script/Governance.s.sol`).
+- **Testnet oracle.** `PublisherOracle` trusts its publisher key completely. It must not secure real funds. The
+  publisher signs the median of Kraken, Coinbase and Bitstamp: a feed three venues list needs two of them, and a lone
+  venue counts only within 25 bp of the last price two agreed on (review MEDIUM-5).
+- **Owner.** Can list markets, set a market's fee mode while it has no open interest, set leverage bands, position
+  caps and the guardian, and change fees, the profit share and referral terms within hard-coded bounds; cannot move
+  user funds. Ownership is two-step. Use a multisig and a timelock (`script/Governance.s.sol`).
+- **Guardian.** Can cap a market's leverage for new risk for at most an hour per call, and lift the cap; nothing
+  else (above).
 - **Keepers.** Liquidation, order execution and settlement are permissionless but someone has to do them.
 - **Arc.** USDC can blocklist addresses; payouts to a blocklisted trader are parked, never redirected. If the
   engine or vault were blocklisted the system would stop; the wiring is immutable.
@@ -231,5 +368,6 @@ to run with the owner's key.
 
 ## Testnet operations
 
-The deploy workflow derives every role key (publisher, keeper, agents) from `DEPLOYER_KEY`, so that one GitHub
-secret is the whole key set. It is a throwaway testnet key: rotate by redeploying with a new one.
+The deploy workflow derives every role key (publisher, keeper and guardian, the set-up relayer, agents) from
+`DEPLOYER_KEY`, so that one GitHub secret is the whole key set. It is a throwaway testnet key: rotate by
+redeploying with a new one.
