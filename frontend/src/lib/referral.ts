@@ -1,4 +1,5 @@
 import { getAddress, isAddress, type Address } from "viem";
+import { dismissReferral, referralDismissed } from "./chain-scope";
 import { hrefFor, staticBaseUrl, stickyQuery } from "./nav";
 import { createLocalStore } from "./storage";
 
@@ -28,15 +29,7 @@ export const referralStore = createLocalStore<StoredReferral | null>("dp:referre
   return { referrer: getAddress(s.referrer), at: typeof s.at === "number" ? s.at : 0, dismissed: s.dismissed === true, dismissedOn };
 });
 
-/** The trader set this referral aside on `chainId` (`practice`: the legacy flag counts there). */
-export function referralDismissed(stored: StoredReferral, chainId: number, practice: boolean): boolean {
-  return (stored.dismissedOn ?? []).includes(chainId) || (practice && stored.dismissed === true);
-}
-
-/** `stored`, set aside on `chainId` only. */
-export function dismissReferral(stored: StoredReferral, chainId: number): StoredReferral {
-  return { ...stored, dismissedOn: [...new Set([...(stored.dismissedOn ?? []), chainId])] };
-}
+export { dismissReferral, referralDismissed };
 
 /** Reads `?ref=` from `search` and remembers it, unless a referral is already remembered (first touch wins). */
 export function captureReferral(search: string): void {

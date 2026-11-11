@@ -12,6 +12,7 @@ import {
   type WalletClient,
 } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
+import { tradeFromFor, tradeFromKey } from "./chain-scope";
 import { createLocalStore } from "./storage";
 
 /**
@@ -76,12 +77,7 @@ export const tradeFrom = createLocalStore<Record<string, "account" | "wallet">>(
   return out;
 });
 
-const tradeFromKey = (chainId: number, owner: string) => `${chainId}:${owner.toLowerCase()}`;
-
-/** The stored choice for `owner` on `chainId`; `legacy` also accepts an owner-only entry (Practice). */
-export function tradeFromFor(map: Readonly<Record<string, "account" | "wallet">>, chainId: number, owner: string, legacy: boolean): "account" | "wallet" | undefined {
-  return map[tradeFromKey(chainId, owner)] ?? (legacy ? map[owner.toLowerCase()] : undefined);
-}
+export { tradeFromFor };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
