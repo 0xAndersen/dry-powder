@@ -24,6 +24,7 @@ every trade at the oracle price, so there is no order book: any size up to the m
 - BTC and ETH Turbo price leverage by band: above 1000x the house keeps more of a win (up to 42% on BTC and 48% on
   ETH at 5000x), positions above 2000x are liquidated at an 80% loss of margin instead of 90%, and above 1000x a
   position cannot be closed for 10 s after it fills (liquidation does not wait). dp_quote states the band's terms.
+  A band above the market's maxLeverage (dp_markets) is listed but not open yet.
 - Positions are liquidated once losses reach 90% of margin (a 0.09% move at 1000x), or their band's threshold (80%:
   0.016% at 5000x). Profit per position is capped at 10x margin. The most a trade can lose is its margin plus fees.
 - Guardrails: per-order notional cap, max leverage, allowed markets, slippage cap and a price band. Strategies
