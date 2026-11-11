@@ -13,8 +13,9 @@
   on the v3.2 terms: 90%, 20%, no hold.
 - At launch BTC and ETH Turbo open at 2000x, with the 3000x and 5000x bands listed but closed. One owner call per
   market opens them, `setMarket(id, true, 5000, 1e15, 1e15)` (`setMarket(..., 2000, ...)` closes them again), sent
-  only once the live keeper's `/health` shows `latency.liquidation.p95Ms` at most 500 and `noise.BTC` and
-  `noise.ETH` at most 0.5 bp, and the guard has armed and cleared on testnet (SECURITY.md).
+  only once the live keeper's `/health` shows `latency.liquidation.p95Ms` at most 500 and the median's noise
+  estimate for BTC and ETH at most 0.5 bp (the larger of `etaAcBp` and `etaSigBp` under `noise`; `sd1sBp` is the
+  plain 1 s move), and the guard has armed and cleared on testnet (SECURITY.md).
 - The hold (`HoldNotOver`): closes, take-profits, stop-losses and close orders wait for it, in block time, and an
   order stays on the book until it is over. Liquidation and settlement never wait. An increase, a top-up
   (`addMargin`) and a margin removal into a longer hold restart it.

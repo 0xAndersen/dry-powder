@@ -216,9 +216,11 @@ loses even on the volatile day.
   and an open above it reverts `LeverageOutOfRange`. They open together, one owner call per market
   (`setMarket(id, true, 5000, 1e15, 1e15)`; `setMarket(..., 2000, ...)` closes them again), once all three hold:
   the live keeper's `/health` (published as `status/keeper.json`) shows `latency.liquidation.p95Ms` at most 500 and
-  `noise.BTC` and `noise.ETH` at most 0.5 bp, and the guard has armed and cleared on testnet (a `LeverageGuardSet`
-  from the guardian with a cap, then one with none). `keeper.yml` does not set `GUARD`, so the testnet keeper needs
-  `GUARD=1` first. The guardian cannot open the bands.
+  the median's noise estimate at most 0.5 bp for BTC and for ETH (the larger of `noise.<feed>.etaAcBp` and
+  `etaSigBp`; `sd1sBp` is the plain 1 s move, ordinary volatility that the edge model already carries), and the
+  guard has armed and cleared on testnet (a `LeverageGuardSet` from the guardian with a cap, then one with none).
+  `keeper.yml` runs the testnet keeper with `GUARD=1` (the repository variable `KEEPER_GUARD=0` turns it off). The
+  guardian cannot open the bands.
 - **What remains.** The overshoot is a distribution: the bands break even 1.5 to 3 bp past the liquidation, and the
   tail is heavy, since a pair caught by a large jump can cost the house up to about 5 to 7 margins (the profit cap).
   At the top bands a 2 bp overshoot already puts the house behind. A keeper that falls behind, a feed that pauses or

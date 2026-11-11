@@ -34,7 +34,8 @@ import {FeeMode, LeverageBand, MarketConfig} from "../src/Types.sol";
 /// first price past a liquidation within about 0.5 s and a median-of-three price whose noise stays at or below 0.5 bp.
 /// They open together, with one owner call per market (one Safe batch for both), once all three hold:
 ///   - the live keeper's /health (published as status/keeper.json) shows `latency.liquidation.p95Ms` at most 500,
-///   - and `noise.BTC` and `noise.ETH` at most 0.5 (bp),
+///   - and the median's noise estimate for BTC and ETH at most 0.5 bp (the larger of `noise.<feed>.etaAcBp` and
+///     `etaSigBp`; `sd1sBp` is the plain 1 s move, not noise),
 ///   - and the volatility guard has armed and cleared on testnet (a `LeverageGuardSet` from the guardian with a cap,
 ///     then one with none).
 ///   cast send <engine> "setMarket(bytes32,bool,uint16,uint256,uint256)" $(cast keccak BTC-USD-TURBO) true 5000 \
