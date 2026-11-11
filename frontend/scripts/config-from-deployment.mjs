@@ -33,6 +33,10 @@ function networkFrom(d) {
     krakenUrl: "https://api.kraken.com",
     explorerUrl: d.explorerUrl,
     ...(d.deployedAt ? { deployedAt: d.deployedAt } : {}),
+    // Card payments (docs/card-payments.md): the deployment's session server (ops/onramp-session) and Ramp's
+    // publishable key. Per network: Practice's card tab offers the practice deposit, Live's real purchases.
+    ...(d.onrampSessionUrl ? { onrampSessionUrl: d.onrampSessionUrl } : {}),
+    ...(d.rampHostApiKey ? { rampHostApiKey: d.rampHostApiKey } : {}),
   };
 }
 

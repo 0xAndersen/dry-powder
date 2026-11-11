@@ -48,7 +48,10 @@ export const ERROR_HINTS: Readonly<Record<string, string>> = {
   DailyBudgetExceeded: "the agent's daily margin budget is used up for today (UTC); it resets at midnight UTC",
   MarketNotAllowed: "the account does not let agents trade this market",
   GasTopUpFailed: "the agent could not receive the gas sent with its approval",
+  NotFactory: "only the factory that deployed the account can approve a key from the owner's signature",
   AccountExists: "this owner already has an agent account",
+  SignatureExpired: "the owner's signed set-up is past its deadline: sign a new one",
+  InvalidSignature: "not the owner's signature over this set-up at their current nonce (another signer, changed parameters, another chain or factory, or already used): read nonces(owner) and sign again",
   // Strategies
   NotAllowed: "only the account's owner or one of its active agents can manage its strategies",
   AgentPolicyExceeded: "the strategy's margin or leverage is above your own agent caps",

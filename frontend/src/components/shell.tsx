@@ -12,6 +12,8 @@ import { ServiceWorkerManager } from "@/components/pwa";
 import { RiskWatcher } from "@/components/risk-watcher";
 import { SiteFooter } from "@/components/site-footer";
 import { Toasts } from "@/components/toasts";
+import { FramedNotice } from "@/components/frame-guard";
+import { framing } from "@/lib/framing";
 import { currentRoute } from "@/lib/nav";
 
 /**
@@ -44,6 +46,10 @@ export function Shell({ children }: { children: ReactNode }) {
       </>
     );
   }
+
+  // Another site framing the app could lay a disguise over it and steer clicks into trades (lib/framing.ts): only the
+  // trade widget runs in its frames, and it confirms instant trades with a deliberate second click.
+  if (route !== "embed" && framing() === "cross-origin") return <FramedNotice />;
 
   if (route === "embed") {
     // Only the card and the referral capture: no menus, alerts, notifications, palette or service worker in a frame.

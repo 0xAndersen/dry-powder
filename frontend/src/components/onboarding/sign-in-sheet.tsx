@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useAccount, useBalance, useConfig, useConnect, useDisconnect } from "wagmi";
 import { formatEther } from "viem";
+import { CardTabButton } from "@/components/onboarding/card-tab";
 import { openFunds } from "@/components/onboarding/open-sheets";
 import { useApp } from "@/components/providers";
 import { TxStatus } from "@/components/tx-status";
@@ -329,6 +330,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
               <button type="button" className="btn btn-sm" onClick={() => { onClose(); openFunds("bridge"); }} data-testid="signin-bridge">
                 Bring USDC from another chain
               </button>
+              <CardTabButton onOpen={() => { onClose(); openFunds("card"); }} />
               <span className="inline-flex items-center gap-1.5 text-xs text-muted">
                 <span className="spinner" aria-hidden="true" /> Watching for it to arrive
               </span>

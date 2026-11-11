@@ -7,6 +7,7 @@ import { writeContract, simulateContract } from "wagmi/actions";
 import {
   CCTP,
   addressToBytes32,
+  cctpNetworkFor,
   feesUrl,
   messagesUrl,
   nextStatus,
@@ -84,10 +85,10 @@ export const cctpTransfers = createLocalStore<PendingTransfer[]>("dp:cctp:v1", [
 export { transfersTo };
 
 /** Circle's fee quote for a route. Throws a readable error when the attestation service cannot be reached. */
-export async function fetchFees(sourceDomain: number, forward: boolean): Promise<IrisFee[]> {
+export async function fetchFees(sourceDomain: number, forward: boolean, iris: string = CCTP.iris): Promise<IrisFee[]> {
   let response: Response;
   try {
-    response = await fetch(feesUrl(sourceDomain, CCTP.arcDomain, forward), { headers: { accept: "application/json" } });
+    response = await fetch(feesUrl(sourceDomain, CCTP.arcDomain, forward, iris), { headers: { accept: "application/json" } });
   } catch {
     throw new UserFacingError("Could not reach Circle's attestation service. Check your connection and try again.");
   }
@@ -98,8 +99,8 @@ export async function fetchFees(sourceDomain: number, forward: boolean): Promise
 }
 
 /** The burn's message from Circle's attestation service (null until it has seen the burn). */
-export async function fetchMessage(sourceDomain: number, burnTx: Hex): Promise<IrisMessage | null> {
-  const response = await fetch(messagesUrl(sourceDomain, burnTx), { headers: { accept: "application/json" } });
+export async function fetchMessage(sourceDomain: number, burnTx: Hex, iris: string = CCTP.iris): Promise<IrisMessage | null> {
+  const response = await fetch(messagesUrl(sourceDomain, burnTx, iris), { headers: { accept: "application/json" } });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Attestation lookup failed (${response.status})`);
   return readIrisMessage(await response.json());
@@ -153,13 +154,15 @@ export async function startCctpDeposit(input: {
   onStep: DepositStep;
 }): Promise<{ transfer: PendingTransfer; plan: BurnPlan }> {
   const { provider, source, amount, recipient, fast, forward, homeChain, onStep } = input;
+  // Testnet contracts for testnet sources; Circle's mainnet ones for a mainnet source (Base, after a card purchase).
+  const net = cctpNetworkFor(source.chain.id);
   onStep("Asking your browser wallet for its account");
   const accounts = (await provider.request({ method: "eth_requestAccounts" })) as Address[];
   const from = accounts[0];
   if (!from) throw new UserFacingError("Your browser wallet did not share an account.");
 
   onStep(`Getting Circle's fee for ${source.chain.name} to Arc`);
-  const plan = planBurn(amount, await fetchFees(source.domain, forward), { fast, forward });
+  const plan = planBurn(amount, await fetchFees(source.domain, forward, net.iris), { fast, forward });
 
   onStep(`Switching your wallet to ${source.chain.name}`);
   await switchWalletChain(provider, source.chain);
@@ -168,22 +171,22 @@ export async function startCctpDeposit(input: {
 
   const balance = await pub.readContract({ address: source.usdc, abi: erc20Abi, functionName: "balanceOf", args: [from] });
   if (balance < plan.burn) {
-    throw new UserFacingError(`Not enough USDC on ${source.chain.name}: ${Number(plan.burn) / 1e6} needed (including Circle's fee), ${Number(balance) / 1e6} held. Get testnet USDC at faucet.circle.com.`);
+    throw new UserFacingError(`Not enough USDC on ${source.chain.name}: ${Number(plan.burn) / 1e6} needed (including Circle's fee), ${Number(balance) / 1e6} held.${source.chain.testnet ? " Get testnet USDC at faucet.circle.com." : ""}`);
   }
-  const allowance = await pub.readContract({ address: source.usdc, abi: erc20Abi, functionName: "allowance", args: [from, CCTP.tokenMessenger] });
+  const allowance = await pub.readContract({ address: source.usdc, abi: erc20Abi, functionName: "allowance", args: [from, net.tokenMessenger] });
   if (allowance < plan.burn) {
     onStep(`Approve ${Number(plan.burn) / 1e6} USDC for CCTP in your wallet`);
-    const approval = await wallet.writeContract({ address: source.usdc, abi: erc20Abi, functionName: "approve", args: [CCTP.tokenMessenger, plan.burn] });
+    const approval = await wallet.writeContract({ address: source.usdc, abi: erc20Abi, functionName: "approve", args: [net.tokenMessenger, plan.burn] });
     onStep("Waiting for the approval", approval);
     const r = await pub.waitForTransactionReceipt({ hash: approval });
     if (r.status !== "success") throw new UserFacingError("The approval reverted on the source chain.");
   }
 
   onStep("Confirm the burn in your wallet");
-  const common = [plan.burn, CCTP.arcDomain, addressToBytes32(recipient), source.usdc, ZERO_BYTES32, plan.maxFee, plan.threshold] as const;
+  const common = [plan.burn, net.arcDomain, addressToBytes32(recipient), source.usdc, ZERO_BYTES32, plan.maxFee, plan.threshold] as const;
   const burnTx = forward
-    ? await wallet.writeContract({ address: CCTP.tokenMessenger, abi: TOKEN_MESSENGER_ABI, functionName: "depositForBurnWithHook", args: [...common, CCTP.forwardHookData] })
-    : await wallet.writeContract({ address: CCTP.tokenMessenger, abi: TOKEN_MESSENGER_ABI, functionName: "depositForBurn", args: [...common] });
+    ? await wallet.writeContract({ address: net.tokenMessenger, abi: TOKEN_MESSENGER_ABI, functionName: "depositForBurnWithHook", args: [...common, CCTP.forwardHookData] })
+    : await wallet.writeContract({ address: net.tokenMessenger, abi: TOKEN_MESSENGER_ABI, functionName: "depositForBurn", args: [...common] });
   const transfer: PendingTransfer = {
     burnTx,
     destChainId: homeChain.id,
@@ -218,7 +221,7 @@ export async function startCctpDeposit(input: {
 /** Polls Circle once and stores the transfer's new status. */
 export async function refreshTransfer(t: PendingTransfer): Promise<PendingTransfer> {
   if (t.status === "done" || t.status === "failed") return t;
-  const msg = await fetchMessage(t.sourceDomain, t.burnTx);
+  const msg = await fetchMessage(t.sourceDomain, t.burnTx, cctpNetworkFor(t.sourceChainId).iris);
   const next: PendingTransfer = { ...t, ...nextStatus(t, msg, Date.now()) };
   cctpTransfers.set((list) => list.map((x) => (x.burnTx === t.burnTx ? next : x)));
   return next;
@@ -228,7 +231,7 @@ export async function refreshTransfer(t: PendingTransfer): Promise<PendingTransf
 export async function claimOnArc(wagmi: Config, chainId: number, account: Address, t: PendingTransfer): Promise<Hex> {
   if (!t.message || !t.attestation) throw new UserFacingError("This transfer is not attested yet.");
   const { request } = await simulateContract(wagmi, {
-    address: CCTP.messageTransmitter,
+    address: cctpNetworkFor(t.sourceChainId).messageTransmitter,
     abi: MESSAGE_TRANSMITTER_ABI,
     functionName: "receiveMessage",
     args: [t.message, t.attestation],
