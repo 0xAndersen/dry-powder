@@ -73,6 +73,9 @@ jobs:
           # Gas the deployer sends a role key that drops under 1 USDC: small, so a lightly funded deployer can keep
           # every key going (a push needs about 0.01 USDC of headroom, a fill or liquidation about 0.03).
           TOP_UP_USDC: ${{ vars.KEEPER_TOP_UP_USDC || '1' }}
+          # Top a key up only once it is nearly empty: at 1 USDC the publisher (about 0.15 USDC a day) was refilled
+          # while it still had a week of gas, draining the deployer that the next deploy needs.
+          MIN_GAS_USDC: ${{ vars.KEEPER_MIN_GAS_USDC || '0.25' }}
           PORT: "8080"
         run: |
           ../.github/scripts/keeper-status.sh &
