@@ -94,7 +94,7 @@ test("against anvil: one signature from a wallet with no gas creates the account
   assert.equal(r.body.account, account);
   const [expiry, maxLeverage, maxMargin] = await pub.readContract({ address: account, abi: accountAbi, functionName: "agents", args: [agent] });
   assert.deepEqual([String(expiry), Number(maxLeverage), String(maxMargin)], [body.expiry, 1000, body.maxMargin]);
-  assert.equal(await pub.getBalance({ address: agent }), parseEther("0.02"));
+  assert.equal(await pub.getBalance({ address: agent }), parseEther("0.03"));
   assert.equal(await pub.readContract({ address: usdc, abi: usdcAbi, functionName: "balanceOf", args: [account] }), 10_000_000_000n);
   assert.equal(await pub.getBalance({ address: owner.address }), 0n, "the trader paid nothing");
   const receipt = await pub.getTransactionReceipt({ hash: r.body.txHash });
@@ -116,8 +116,8 @@ test("against anvil: one signature from a wallet with no gas creates the account
   const front = await post(body2);
   assert.equal(front.status, 200, JSON.stringify(front.body));
   assert.equal(front.body.alreadyDone, true);
-  assert.equal(front.body.gas.sent, "0.02");
-  assert.equal(await pub.getBalance({ address: agent2 }), parseEther("0.02"));
+  assert.equal(front.body.gas.sent, "0.03");
+  assert.equal(await pub.getBalance({ address: agent2 }), parseEther("0.03"));
 
   // The factory's own checks, decoded. The chain's clock runs 10 minutes ahead of the relay's here, so these pass the
   // relay's own checks and reach the factory: a deadline the chain has passed, then a key expiry it has passed.

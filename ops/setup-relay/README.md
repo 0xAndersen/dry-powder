@@ -31,7 +31,7 @@ Both need `npm ci` in `keeper/` (viem; wrangler bundles it from there).
    It can be the keeper's derived `role("relayer")` (`DEPLOYER_KEY=… node keeper/scripts/forge-deployment.mjs
    roles` prints its address), but then never run this and the keeper's built-in relay at the same time.
 2. **Budget its gas.** A set-up that creates the account costs 1.77M gas (an existing account 122k, the practice
-   mint 68k), plus `AGENT_GAS` for the key: at Arc's 20 gwei floor about 0.037 USDC of fees plus 0.02 for the key.
+   mint 68k), plus `AGENT_GAS` for the key: at Arc's 20 gwei floor about 0.037 USDC of fees plus 0.03 for the key.
    The default budget, 2 USDC an hour and 20 a day, is about 35 new traders an hour and 350 a day. The limits and
    the budget live in memory, per process: inside the keeper on GitHub Actions that means per keeper run (one every
    5 h 40 min, about 4 a day).
@@ -102,10 +102,10 @@ Refusals are `{ ok: false, code, error }`, with a sentence the app can show:
 | `RPC_URL`, `RPC_URLS` | none | RPCs, tried in order |
 | `DEPLOYMENT` | none | Node only: a deployment file for the next four and `collateral`, `appUrl` |
 | `CHAIN_ID`, `AGENT_FACTORY_ADDRESS`, `USDC_ADDRESS`, `ENGINE_LENS_ADDRESS` | from `DEPLOYMENT` | the deployment's values |
-| `COLLATERAL` | the deployment's, else `usdc` | `test`: practice (practice dollars on, `AGENT_GAS` 0.02); anything else is live |
+| `COLLATERAL` | the deployment's, else `usdc` | `test`: practice (practice dollars on, `AGENT_GAS` 0.03); anything else is live |
 | `ALLOWED_ORIGINS`, `APP_URL` | the deployment's `appUrl` origin | origins browsers may call from |
 | `DEV` | `0` | `1` also allows `http://localhost:*` and `http://127.0.0.1:*` |
-| `AGENT_GAS` | `0.02` practice, `0` live | native USDC forwarded to each new key (0 is allowed); the keeper's gas sponsor tops keys up once their account holds collateral |
+| `AGENT_GAS` | `0.03` practice, `0` live | native USDC forwarded to each new key (0 is allowed); the keeper's gas sponsor tops keys up once their account holds collateral |
 | `PRACTICE_DOLLARS` | `10000` | minted once per owner after a practice set-up, unless the account holds that much already; never on live |
 | `RELAY_PER_IP_HOUR`, `RELAY_PER_OWNER_DAY` | `5`, `3` | set-ups per client IP per hour and per wallet per day (only sends count for a wallet) |
 | `RELAY_GAS_HOUR_USDC`, `RELAY_GAS_DAY_USDC` | `2`, `20` | gas budget per clock hour and UTC day, key gas included |

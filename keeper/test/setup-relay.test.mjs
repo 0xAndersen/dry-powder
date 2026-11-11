@@ -265,7 +265,7 @@ test("CORS: only the app's origin (from appUrl), localhost with DEV; preflight; 
   assert.equal(info.ok, true);
   assert.equal(info.chainId, 5042002);
   assert.equal(info.factory, getAddress(FACTORY));
-  assert.equal(info.agentGas, "0.02");
+  assert.equal(info.agentGas, "0.03");
   assert.equal(info.practiceDollars, "10000");
   assert.equal(info.limits.perIpPerHour, 5);
   assert.equal(info.limits.perOwnerPerDay, 3);
@@ -286,12 +286,12 @@ test("a signed set-up is sent with AGENT_GAS for the key, then 10,000 practice d
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.ok, true);
   assert.equal(r.body.owner, owner.address);
-  assert.equal(r.body.agentGas, "0.02");
+  assert.equal(r.body.agentGas, "0.03");
   assert.match(r.body.txHash, /^0x[a]{63}1$/);
   const account = h.chain.state.accounts.get(owner.address.toLowerCase());
   assert.equal(r.body.account, account);
-  assert.deepEqual(h.chain.calls.sendSetup.map((x) => x.value), [parseEther("0.02")]);
-  assert.equal(h.chain.state.gas.get(body.agent.toLowerCase()), parseEther("0.02"));
+  assert.deepEqual(h.chain.calls.sendSetup.map((x) => x.value), [parseEther("0.03")]);
+  assert.equal(h.chain.state.gas.get(body.agent.toLowerCase()), parseEther("0.03"));
   assert.deepEqual(r.body.practice, { minted: "10000", txHash: `0x${"b".repeat(63)}1` });
   assert.equal(h.chain.state.collateral.get(account.toLowerCase()), 10_000_000_000n);
   assert.equal(h.relay.stats.setups, 1);
@@ -360,8 +360,8 @@ test("front-run: the nonce moved past the signed one and the key is approved, so
   assert.equal(r.body.alreadyDone, true);
   assert.equal(h.chain.calls.sendSetup.length, before, "the set-up is not sent again");
   // The front-runner sent no gas: the relay sends the key its AGENT_GAS, and the practice dollars.
-  assert.deepEqual(h.chain.calls.sendGas.map((x) => [x.to, x.value]), [[body.agent, parseEther("0.02")]]);
-  assert.equal(r.body.gas.sent, "0.02");
+  assert.deepEqual(h.chain.calls.sendGas.map((x) => [x.to, x.value]), [[body.agent, parseEther("0.03")]]);
+  assert.equal(r.body.gas.sent, "0.03");
   assert.equal(r.body.practice.minted, "10000");
   // A retry of the same request: nothing more is sent (the key holds its gas, the dollars were minted once).
   const again = await call(h, body);
@@ -441,9 +441,9 @@ test("practice dollars: once per owner, skipped when the account already holds t
   assert.equal(lr.body.agentGas, "0");
   assert.equal(live.chain.calls.mint.length, 0);
   assert.deepEqual(live.chain.calls.sendSetup.map((x) => x.value), [0n]);
-  // AGENT_GAS=0 is allowed on a test deployment too; 0.02 is the practice default.
+  // AGENT_GAS=0 is allowed on a test deployment too; 0.03 is the practice default.
   assert.equal(harness({ AGENT_GAS: "0" }).settings.agentGas, 0n);
-  assert.equal(harness().settings.agentGas, parseEther("0.02"));
+  assert.equal(harness().settings.agentGas, parseEther("0.03"));
 });
 
 // ───────────────────────────── Rate limits and the gas budget ─────────────────────────────
