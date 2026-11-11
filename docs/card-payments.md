@@ -49,6 +49,8 @@ minutes. The app shows it in an iframe with `allow="camera; microphone; payment"
 Apple Pay and Google Pay need `payment`) and the default referrer policy, which the provider uses to check the
 domain. It reads Transak's window events (`TRANSAK_ORDER_SUCCESSFUL` and the rest) only from that frame and that
 origin. "Open it in a new window instead" creates a fresh session in a pop-up that has no handle back to the app.
+Inside the trade widget (the funds sheet in another site's frame) the window always opens that way: a frame on a
+third party's page gets no camera, microphone or payment to pass on, and Transak does not run nested in one.
 
 **Ramp**: Ramp's hosted window opens in a pop-up with the browser wallet's address and USDC on Base preselected
 (Ramp's key is publishable, so no server). Once the USDC shows on Base, "Move it to Arc" runs the app's existing

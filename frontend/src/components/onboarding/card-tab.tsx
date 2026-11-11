@@ -170,6 +170,9 @@ export function CardTab({ onDone }: { onDone: () => void }) {
 
   const providers = useMemo(() => availableProviders(cfg), [cfg]);
   const [choice, setChoice] = useState<OnrampProviderId | null>(providers[0] ?? null);
+  // Inside another site's frame (the trade widget) a provider's window cannot be nested: its frame gets no camera,
+  // microphone or payment, and Transak refuses to run inside a third party's frame. It opens as a window instead.
+  const framed = useMemo(() => typeof window !== "undefined" && window.parent !== window, []);
   const practice = choice === "practice";
   const sessionInfo = useQuery({
     queryKey: ["onramp-session-info", cfg.onrampSessionUrl],
@@ -376,8 +379,10 @@ export function CardTab({ onDone }: { onDone: () => void }) {
 
   const startTrading = () => {
     onDone();
+    // From a page that is not a trading screen, go to the trader's mode; a frame (the widget) is its own screen.
     const route = currentRoute(window.location.pathname);
-    if (route !== "trade" && route !== "simple") window.location.assign(hrefFor(MODE_HOME[mode ?? "simple"], stickyQuery(new URLSearchParams(window.location.search))));
+    if (framed || route === "trade" || route === "simple" || route === "embed") return;
+    window.location.assign(hrefFor(MODE_HOME[mode ?? "simple"], stickyQuery(new URLSearchParams(window.location.search))));
   };
 
   if (!choice) {
@@ -409,7 +414,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
             ? "Paying through Base needs a browser wallet (MetaMask, Rabby, …) that can sign there and holds a little ETH on Base for gas."
             : null;
   const ready = wallet.connected && !blocker && !noGas && check.ok && (choice !== "session" || sessionInfo.data !== undefined);
-  const pay = () => (practice ? beginPractice() : choice === "session" ? beginSession(false) : beginRamp());
+  const pay = () => (practice ? beginPractice() : choice === "session" ? beginSession(framed) : beginRamp());
   const arrivedSym = practice ? sym : "USDC";
 
   return (
