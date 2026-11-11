@@ -3,6 +3,8 @@
 import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useReadContract, useSwitchChain } from "wagmi";
+import { EligibilitySheet, useEligibility } from "@/components/network/eligibility";
+import { PracticeMark } from "@/components/network/practice-mark";
 import { useApp } from "@/components/providers";
 import { ConfirmDialog, type ConfirmLine } from "@/components/trade/confirm-dialog";
 import { CostBySize } from "@/components/trade/cost-by-size";
@@ -20,6 +22,7 @@ import { useWallet, type AccountView } from "@/hooks/use-wallet";
 import { perpEngineAbi } from "@/lib/abi";
 import { marketableTrigger, type OpenRequest } from "@/lib/actions";
 import { UserFacingError, humanizeError } from "@/lib/errors";
+import { leverageCeiling } from "@/lib/first-trade";
 import { closeFlow, openFlow, waitFor } from "@/lib/flows";
 import { PRICE_DECIMALS, USDC_DECIMALS, fmtAge, fmtBps, fmtPercent, fmtPrice, fmtQty, fmtUsdc, numToPrice, parseAmount, toInputString } from "@/lib/format";
 import { isExpired, isSettled, type Instrument } from "@/lib/instruments";
@@ -220,8 +223,11 @@ export const OrderTicket = forwardRef<
   const sizeInputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  // The market's maximum, or the trader's own lower cap from Settings.
-  const maxLeverage = preferences.maxLeverage !== null ? Math.max(1, Math.min(instrument.maxLeverage, preferences.maxLeverage)) : instrument.maxLeverage;
+  // The market's maximum, or the trader's own lower cap from Settings; in Live, 1000x until leverage above it is earned.
+  const eligibility = useEligibility();
+  const [eligibilityOpen, setEligibilityOpen] = useState(false);
+  const ownMaxLeverage = preferences.maxLeverage !== null ? Math.max(1, Math.min(instrument.maxLeverage, preferences.maxLeverage)) : instrument.maxLeverage;
+  const maxLeverage = leverageCeiling({ live: eligibility.applies, marketMax: instrument.maxLeverage, personalCap: preferences.maxLeverage, eligible: eligibility.eligible });
   const sideWord = isLong ? "long" : "short";
   const expired = isExpired(instrument, chainNow);
   const settled = isSettled(instrument);
@@ -498,9 +504,11 @@ export const OrderTicket = forwardRef<
     levX10 < 10
       ? "Leverage starts at 1x"
       : levX10 > maxLeverage * 10
-        ? maxLeverage < instrument.maxLeverage
-          ? `Your own cap is ${maxLeverage}x (Settings)`
-          : `${instrument.symbol} allows up to ${maxLeverage}x`
+        ? maxLeverage < ownMaxLeverage
+          ? `Above ${maxLeverage}x needs eligibility in Live`
+          : maxLeverage < instrument.maxLeverage
+            ? `Your own cap is ${maxLeverage}x (Settings)`
+            : `${instrument.symbol} allows up to ${maxLeverage}x`
         : null;
   const limitError = kind === "market" || limitText.trim() === "" ? null : !limitPrice ? "Enter a price greater than zero" : null;
   // Order expiry needs a v3.2 engine (which also has the Upside profit share).
@@ -1338,6 +1346,17 @@ export const OrderTicket = forwardRef<
             ))}
           </div>
           {levError ? <p className="mt-1 text-xs text-short">{levError}</p> : null}
+          {maxLeverage < ownMaxLeverage ? (
+            <p className="mt-1 text-xs text-muted" data-testid="ticket-eligibility">
+              Above {maxLeverage}x is an eligibility in Live: a short knowledge check, then it opens 24 hours later.{" "}
+              {eligibility.state.state === "pending" ? null : (
+                <button type="button" className="link" onClick={() => setEligibilityOpen(true)}>
+                  Take the check
+                </button>
+              )}
+            </p>
+          ) : null}
+          {eligibilityOpen ? <EligibilitySheet onClose={() => setEligibilityOpen(false)} /> : null}
           {!levError && leverage > DIRECT_MAX_LEVERAGE ? (
             <p className="mt-1.5 text-xs text-warn" data-testid="high-leverage-note">
               {leverage.toFixed(0)}x: a {liqDistance !== null ? fmtPercent(liqDistance, 2) : `${(90 / leverage).toFixed(2)}%`} move against you liquidates the position. Above{" "}
@@ -1416,7 +1435,10 @@ export const OrderTicket = forwardRef<
 
         <div className="risk-card" data-tone={level?.tone ?? "none"} data-testid="risk-summary">
           <div className="flex items-center justify-between gap-2">
-            <span className="risk-card-title">Risk</span>
+            <span className="flex items-center gap-2">
+              <span className="risk-card-title">Risk</span>
+              <PracticeMark />
+            </span>
             <span className="flex items-center gap-2">
               <span className="risk-meter" aria-hidden="true">
                 {[1, 2, 3, 4].map((i) => (

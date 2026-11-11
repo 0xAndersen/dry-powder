@@ -6,10 +6,12 @@ import { AppLink } from "@/components/app-link";
 import { useApp } from "@/components/providers";
 import { InstantTradingSheet } from "@/components/instant-trading";
 import { SettingsSheet } from "@/components/settings-sheet";
-import { ModeChooser } from "@/components/simple/mode-chooser";
+import { NetworkToggle } from "@/components/network/network-toggle";
+import { PracticeMark } from "@/components/network/practice-mark";
 import { ModeSwitch } from "@/components/simple/mode-switch";
 import { ReferralPrompt } from "@/components/referral/referral";
 import { PositionCard } from "@/components/simple/position-card";
+import { TradeResult, TradeReviewSheet, useTradeResult, type TradeResultData } from "@/components/simple/trade-result";
 import { TradeSheet } from "@/components/simple/trade-sheet";
 import { ShareSheet } from "@/components/social/share-sheet";
 import { TxStatus } from "@/components/tx-status";
@@ -38,7 +40,6 @@ import { SIMPLE_CATEGORIES, simpleCategory, simpleName, type SimpleCategory } fr
 import { follows, nicknameOf } from "@/lib/social";
 import { tradeSettings } from "@/lib/storage";
 import { toast } from "@/lib/toasts";
-import { uiMode } from "@/lib/ui-mode";
 
 function Wordmark() {
   return (
@@ -71,13 +72,15 @@ export function SimpleScreen() {
   const tx = useTx({ autoDismissMs: 12_000 });
   const [settings] = useLocalStore(tradeSettings);
   const [followList] = useLocalStore(follows);
-  const [mode] = useLocalStore(uiMode);
   const sym = cfg.collateralSymbol;
 
   const [category, setCategory] = useState<SimpleCategory | "all">("all");
   const [open, setOpen] = useState<Instrument | null>(null);
   const [panel, setPanel] = useState<null | "account" | "instant" | "settings">(null);
   const [share, setShare] = useState<TradeCard | null>(null);
+  // A close, in net terms, once; after a loss the next step offered is a review, never another trade.
+  const closed = useTradeResult(feed, view.watching ? undefined : view.address, params?.executionFee, params?.maxProfitMultiple ?? 10n);
+  const [review, setReview] = useState<TradeResultData | null>(null);
 
   // ?m=BTC-USD opens that market's sheet (links from elsewhere, the share card).
   const wanted = searchParams.get("m");
@@ -130,15 +133,20 @@ export function SimpleScreen() {
   return (
     <div className="min-h-dvh pb-16" data-testid="simple">
       <header className="sticky top-0 z-30 border-b border-line bg-bg/90 backdrop-blur" style={{ paddingTop: "env(safe-area-inset-top)" }}>
-        <div className="mx-auto flex h-14 max-w-[1080px] items-center justify-between gap-3 px-4">
+        {/* Phones: the wordmark and the wallet on one row, Practice | Live and Simple | Advanced on the next. */}
+        <div className="mx-auto flex max-w-[1080px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:h-14 sm:flex-nowrap sm:py-0">
           <Wordmark />
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="order-3 flex w-full items-center justify-between gap-2 sm:order-2 sm:ml-auto sm:w-auto sm:justify-end">
+            <NetworkToggle />
+            <ModeSwitch current="simple" />
+          </div>
+          <div className="order-2 ml-auto flex min-w-0 items-center gap-2 sm:order-3 sm:ml-0">
             {view.canTrade && balance !== undefined ? (
-              <button type="button" className="s-num hidden h-9 items-center rounded-full border border-line bg-panel px-3 text-sm sm:inline-flex" onClick={() => setPanel("account")} data-testid="simple-balance">
+              <button type="button" className="s-num hidden h-9 items-center gap-2 rounded-full border border-line bg-panel px-3 text-sm lg:inline-flex" onClick={() => setPanel("account")} data-testid="simple-balance">
                 {fmtUsdc(balance)} {sym}
+                <PracticeMark compact />
               </button>
             ) : null}
-            <ModeSwitch current="simple" />
             <WalletButton />
           </div>
         </div>
@@ -153,10 +161,11 @@ export function SimpleScreen() {
             Pick a market, choose how much to put in, and see exactly what you can win or lose before you trade.
           </p>
           {view.canTrade && balance !== undefined ? (
-            <div className="mt-4 flex flex-wrap items-center gap-2 sm:hidden">
+            <div className="mt-4 flex flex-wrap items-center gap-2 lg:hidden">
               <button type="button" className="s-num h-9 rounded-full border border-line bg-panel px-3 text-sm" onClick={() => setPanel("account")}>
                 {fmtUsdc(balance)} {sym}
               </button>
+              <PracticeMark />
             </div>
           ) : null}
           {view.canTrade && balance === 0n && positions.length === 0 && cfg.collateralIsTest ? (
@@ -169,6 +178,18 @@ export function SimpleScreen() {
             <ReferralPrompt />
           </div>
         </section>
+
+        {closed.result ? (
+          <TradeResult
+            data={closed.result}
+            instrument={byId.get(closed.result.trade.marketId.toLowerCase())}
+            onReview={() => {
+              setReview(closed.result);
+              closed.acknowledge();
+            }}
+            onDone={closed.acknowledge}
+          />
+        ) : null}
 
         {positions.length > 0 ? (
           <section className="pb-6" aria-labelledby="simple-positions">
@@ -268,7 +289,7 @@ export function SimpleScreen() {
             </div>
           )}
           <p className="mt-6 text-center text-xs text-muted">
-            Practice money on Arc Testnet. Want order types, charts and agents?{" "}
+            {cfg.network === "practice" ? "Practice dollars on Arc Testnet." : "Real USDC on Arc."} Want order types, charts and agents?{" "}
             <AppLink route="trade" className="underline underline-offset-2 hover:text-text">
               Open Advanced
             </AppLink>
@@ -298,6 +319,7 @@ export function SimpleScreen() {
             <p className="s-display text-[2.25rem]">
               {balance !== undefined ? fmtUsdc(balance) : "—"} <span className="text-base font-medium text-muted">{sym}</span>
             </p>
+            <PracticeMark className="self-start" />
             <p className="text-sm text-muted">
               {view.instant
                 ? "In your trading account. Trades go out without a wallet pop-up."
@@ -327,7 +349,7 @@ export function SimpleScreen() {
         </Sheet>
       ) : null}
       {share && view.address ? <ShareSheet card={share} title="Share this trade" text={shareText(share)} link={profileLink(view.address)} onClose={() => setShare(null)} /> : null}
-      {mode === null ? <ModeChooser /> : null}
+      {review ? <TradeReviewSheet data={review} instrument={byId.get(review.trade.marketId.toLowerCase())} onClose={() => setReview(null)} /> : null}
     </div>
   );
 }

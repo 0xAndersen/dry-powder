@@ -2,10 +2,13 @@
 
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
-import { useConnect, useReadContract } from "wagmi";
+import { useReadContract } from "wagmi";
 import type { Address } from "viem";
+import { EligibilitySheet, useEligibility } from "@/components/network/eligibility";
+import { PracticeMark } from "@/components/network/practice-mark";
 import { useApp } from "@/components/providers";
 import { Fuse } from "@/components/simple/fuse";
+import { GasLine, useGasForNextStep } from "@/components/simple/gas-line";
 import { TxStatus } from "@/components/tx-status";
 import { Sparkline } from "@/components/ui/sparkline";
 import { useAccountData } from "@/hooks/use-account-data";
@@ -13,20 +16,23 @@ import { useTradeContext } from "@/hooks/use-action-context";
 import { useDayStats } from "@/hooks/use-day-stats";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { useChainNow, useMarketData, useMarketPrice } from "@/hooks/use-market-data";
+import { useSignIn } from "@/hooks/use-sign-in";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTx } from "@/hooks/use-tx";
 import { useAccountView, useWallet } from "@/hooks/use-wallet";
 import { perpEngineAbi } from "@/lib/abi";
 import { TEST_MINT_AMOUNT, submitSetReferrer, submitTestMint } from "@/lib/actions";
-import { UserFacingError } from "@/lib/errors";
+import { UserFacingError, humanizeError } from "@/lib/errors";
+import { ELIGIBILITY_ABOVE, defaultLeverage, leverageCeiling } from "@/lib/first-trade";
 import { openFlow } from "@/lib/flows";
 import { USDC_DECIMALS, fmtBps, fmtNum, fmtPrice, fmtUsdc, parseAmount } from "@/lib/format";
 import { isExpired, isSettled, type Instrument } from "@/lib/instruments";
 import { BPS, DIRECT_MAX_LEVERAGE, absDiff, baseFee, liquidationPrice, maxOpenFee, needsKeeperOrders, ratio } from "@/lib/math";
 import { prefs } from "@/lib/prefs";
-import { referralStore } from "@/lib/referral";
+import { dismissReferral, referralStore } from "@/lib/referral";
 import { AMOUNT_STEPS, leverageSteps, movePct, simpleName, simpleSubject } from "@/lib/simple";
 import { tradeSettings } from "@/lib/storage";
+import { firstTrades, memoryKey } from "@/lib/trade-memory";
 
 const UNIT = 1_000_000n;
 
@@ -52,7 +58,7 @@ function rejectedInWallet(error: unknown): boolean {
  * trade sheet and the trade widget.
  */
 export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { lossLimit: string | null; start?: SimpleTradeStart }) {
-  const { config: cfg, chain } = useApp();
+  const { config: cfg } = useApp();
   const { params, error: paramsError } = useMarketData();
   const price = useMarketPrice(instrument.id);
   const chainNow = useChainNow(5_000);
@@ -64,19 +70,25 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
   const tx = useTx({ autoDismissMs: 15_000 });
   const [settings] = useLocalStore(tradeSettings);
   const [preferences] = useLocalStore(prefs);
-  const { connect, connectors, isPending: connecting } = useConnect();
+  const { signIn, connecting, error: signInError } = useSignIn();
+  const eligibility = useEligibility();
+  const [firsts] = useLocalStore(firstTrades);
   const day = useDayStats(instrument, price.display);
   const sym = cfg.collateralSymbol;
   const name = simpleName(instrument);
   const subject = simpleSubject(instrument);
 
-  const maxLev = preferences.maxLeverage !== null ? Math.max(1, Math.min(instrument.maxLeverage, preferences.maxLeverage)) : instrument.maxLeverage;
+  // The trader's own cap, then (Live only) 1000x until leverage above it is earned: an eligibility, not a reward.
+  const ownMax = preferences.maxLeverage !== null ? Math.max(1, Math.min(instrument.maxLeverage, preferences.maxLeverage)) : instrument.maxLeverage;
+  const maxLev = leverageCeiling({ live: eligibility.applies, marketMax: instrument.maxLeverage, personalCap: preferences.maxLeverage, eligible: eligibility.eligible });
+  const aboveLocked = maxLev < ownMax;
   const steps = useMemo(() => leverageSteps(maxLev), [maxLev]);
+  // The first trade on this network starts at the lowest preset, with the stop at half on.
+  const firstTrade = !(view.address && firsts[memoryKey(cfg.chainId, view.address)] !== undefined) && (account.data?.positions.length ?? 0) === 0;
   const [dir, setDir] = useState<"up" | "down" | null>(start?.dir ?? null);
   const [amountPick, setAmountPick] = useState<number | "other">(() => (start?.amount ? (isPreset(start.amount) ? start.amount : "other") : 50));
   const [otherText, setOtherText] = useState(() => (start?.amount && !isPreset(start.amount) ? String(start.amount) : ""));
-  // Start at 10x where it is a preset, otherwise at the second preset (a modest step up from the lowest).
-  const [lev, setLev] = useState(() => (steps.includes(10) ? 10 : (steps[1] ?? steps[0] ?? 1)));
+  const [lev, setLev] = useState(() => defaultLeverage(steps, firstTrade));
   const [protect, setProtect] = useState(true);
 
   const isLong = dir !== "down";
@@ -127,6 +139,13 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
   const fees = openFee !== null && executionFees !== null ? openFee + executionFees : null;
   // A Turbo trade also closes through a keeper order: one more execution fee when you cash out.
   const closeExecution = upside && params ? params.executionFee : 0n;
+  // The worst case, first: what you put in plus the fees (Turbo: plus keeper fees), and roughly where the stop leaves it.
+  const maxLoss = margin + (fees ?? 0n) + closeExecution;
+  const lossAtStop = stopLoss ? margin / 2n + (fees ?? 0n) + closeExecution : null;
+
+  // Who pays for the next transaction: the instant-trading key, or the wallet. Without gas the sheet says so in a line.
+  const payer = view.watching ? undefined : view.instant ? trading.session?.agent : wallet.connected ? wallet.address : undefined;
+  const gas = useGasForNextStep(payer);
 
   const expired = isExpired(instrument, chainNow);
   const settled = isSettled(instrument);
@@ -153,11 +172,6 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
     if (view.canTrade && balance === undefined) return "Loading your balance";
     return null;
   })();
-
-  const signIn = () => {
-    const connector = connectors[0];
-    if (connector) connect({ connector, chainId: chain.id });
-  };
 
   const getPractice = () => {
     void tx.run(async (api) => {
@@ -186,7 +200,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
             unlinked = true;
             if (rejectedInWallet(error)) {
               const stored = referralStore.get();
-              if (stored) referralStore.set({ ...stored, dismissed: true });
+              if (stored) referralStore.set(dismissReferral(stored, cfg.chainId));
             }
           }
         }
@@ -205,7 +219,14 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
         });
         return `${dir === "up" ? "Up" : "Down"} on ${name} with ${fmtUsdc(margin)} ${sym} at ${lev}x. A keeper fills it at the next price.${unlinked ? " Your referrer was not linked." : ""}`;
       });
-      if (ok) onPlaced(`${dir === "up" ? "Up" : "Down"} on ${name}: you're in.`);
+      if (!ok) return;
+      const who = view.address;
+      if (who) {
+        const key = memoryKey(cfg.chainId, who);
+        firstTrades.set((map) => (map[key] !== undefined ? map : { ...map, [key]: Math.floor(Date.now() / 1000) }));
+      }
+      // The plan, acknowledged; nothing to celebrate yet.
+      onPlaced(`${dir === "up" ? "Up" : "Down"} on ${name}. ${stopLoss ? "Stop at half in place. " : ""}Most you can lose: ${fmtUsdc(maxLoss)} ${sym}.`);
     })();
   };
 
@@ -215,10 +236,11 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
       : `${lev}x: every 1% ${subject} moves is ${lev}% of what you put in.`;
 
   return {
-    instrument, cfg, sym, name, subject, params, price, day, view, wallet, trading, tx, connecting, connectors, signIn, getPractice, place,
+    instrument, cfg, sym, name, subject, params, price, day, view, wallet, trading, tx, connecting, signIn, signInError, getPractice, place,
     steps, dir, setDir, amountPick, setAmountPick, otherText, setOtherText, lev, setLev, protect, setProtect,
     isLong, upside, shareBps, margin, entry, liq, liqMove, perPercent, maxWin, capMove, protectable, stopLoss,
     fees, closeExecution, required, needsFunds, balance, blocking, levNote,
+    firstTrade, maxLoss, lossAtStop, payer, gas, aboveLocked, eligibility,
   };
 }
 
@@ -230,10 +252,13 @@ export type SimpleTrade = ReturnType<typeof useSimpleTrade>;
  */
 export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTrade; compact?: boolean }) {
   const ids = useId();
+  const [eligibilityOpen, setEligibilityOpen] = useState(false);
   const { instrument, sym, name, subject, params, price, day, view, cfg } = trade;
   const { dir, setDir, amountPick, setAmountPick, otherText, setOtherText, lev, setLev, steps, protect, setProtect } = trade;
   const { isLong, upside, shareBps, margin, entry, liq, liqMove, perPercent, maxWin, capMove, protectable, stopLoss, fees, closeExecution, balance, levNote } = trade;
+  const { firstTrade, maxLoss, lossAtStop, aboveLocked, eligibility } = trade;
   const change = day.change;
+  const extra = (fees ?? 0n) + closeExecution;
 
   return (
     <div className={`flex flex-col ${compact ? "gap-4" : "gap-5"}`}>
@@ -304,9 +329,45 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
         </div>
         {/* The widget leaves the sentence out: "Each 1% up is worth" below says the same in numbers. */}
         {compact ? null : <p className="mt-2 text-xs text-muted">{levNote}</p>}
+        {firstTrade && lev === steps[0] ? (
+          <p className="mt-1 text-xs text-muted" data-testid="simple-first-trade">
+            Your first trade here starts at {lev}x with the stop at half on, so you see what leverage does before choosing more.
+          </p>
+        ) : null}
+        {aboveLocked ? (
+          <p className="mt-1 text-xs text-muted" data-testid="simple-eligibility">
+            {eligibility.state.state === "pending" ? (
+              <>Above {ELIGIBILITY_ABOVE}x opens 24 hours after your check. </>
+            ) : (
+              <>
+                Above {ELIGIBILITY_ABOVE}x is for traders who have shown they know what it does.{" "}
+                <button type="button" className="link" onClick={() => setEligibilityOpen(true)} data-testid="simple-eligibility-open">
+                  Take the check
+                </button>
+              </>
+            )}
+          </p>
+        ) : null}
+        {eligibilityOpen ? <EligibilitySheet onClose={() => setEligibilityOpen(false)} /> : null}
       </div>
 
       <div className="rounded-[14px] border border-line bg-raised p-3.5">
+        {/* Worst case first: the most this trade can cost, before what it can make. */}
+        <div className="mb-3 border-b border-line pb-3" data-testid="simple-risk-lead">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="text-[0.9375rem] font-semibold">Most you can lose</p>
+            <p className="s-num text-[1.125rem] font-semibold text-short" data-testid="simple-max-loss">
+              {fmtUsdc(maxLoss)} {sym}
+            </p>
+          </div>
+          <p className="mt-0.5 text-xs text-muted">
+            {margin > 0n
+              ? `The ${fmtUsdc(margin)} you put in, plus ${upside ? "" : "about "}${fmtUsdc(extra)} in ${upside ? "keeper fees" : "fees"}.`
+              : "Choose an amount: this is what you put in, plus fees."}
+            {lossAtStop !== null ? ` With the stop at half, about ${fmtUsdc(lossAtStop)} if it is hit.` : ""}
+          </p>
+          <PracticeMark className="mt-1.5" />
+        </div>
         <Fuse distance={liqMove} label={liqMove === null ? "This trade cannot close on its own" : `${subject} can move ${movePct(liqMove)} against you`} />
         <p className="mt-1.5 text-[0.8125rem]" data-testid="simple-fuse-text">
           {liqMove === null
@@ -323,12 +384,6 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
           <div className="flex justify-between gap-3">
             <dt className="text-muted">Most you can win</dt>
             <dd className="s-num text-right">{maxWin !== null ? `${fmtUsdc(maxWin)} ${sym}${capMove !== null ? `, at a ${movePct(capMove)} ${isLong ? "rise" : "fall"}` : ""}` : "—"}</dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-muted">Most you can lose</dt>
-            <dd className="s-num text-short" data-testid="simple-max-loss">
-              {fmtUsdc(margin + (fees ?? 0n) + closeExecution)} {sym}
-            </dd>
           </div>
           {upside ? (
             <>
@@ -370,9 +425,12 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
       )}
 
       {balance !== undefined && view.canTrade ? (
-        <p className="text-xs text-muted">
-          You have <span className="s-num text-text">{fmtUsdc(balance)} {sym}</span>
-          {cfg.collateralIsTest ? " of practice money." : "."}
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <span>
+            You have <span className="s-num text-text">{fmtUsdc(balance)} {sym}</span>
+            {cfg.collateralIsTest ? " of practice money." : "."}
+          </span>
+          <PracticeMark />
         </p>
       ) : null}
     </div>
@@ -396,16 +454,33 @@ export function SimpleTradeAction({
   gate?: ReactNode;
   referrer?: Address | null;
 }) {
-  const { view, wallet, trading, tx, connecting, connectors, signIn, getPractice, place, cfg, sym, blocking, needsFunds, required, dir, margin, lev } = trade;
+  const { view, wallet, trading, tx, connecting, signIn, signInError, getPractice, place, cfg, sym, blocking, needsFunds, required, dir, margin, lev, payer, gas } = trade;
 
   let action: ReactNode;
   if (gate) {
     action = gate;
   } else if (!view.instant && !wallet.connected) {
     action = (
-      <button type="button" className="s-go" onClick={signIn} disabled={connecting || connectors.length === 0} data-testid="simple-sign-in">
-        {connecting ? "Signing in…" : "Sign in to trade"}
-      </button>
+      <>
+        <button type="button" className="s-go" onClick={signIn} disabled={connecting} data-testid="simple-sign-in">
+          {connecting ? "Signing in…" : "Sign in to trade"}
+        </button>
+        {signInError ? (
+          <p role="alert" className="notice text-[0.8125rem]" data-tone="error">
+            {humanizeError(signInError)}
+          </p>
+        ) : null}
+      </>
+    );
+  } else if (gas.short && payer && !tx.busy) {
+    // Every step from here is a transaction: say what is missing, and carry on by itself once the gas lands.
+    action = (
+      <>
+        <GasLine address={payer} payer={view.instant ? "key" : "wallet"} onTopUpKey={onSetUpInstant} />
+        <button type="button" className="s-go" disabled data-testid="simple-wait-gas">
+          Waiting for gas
+        </button>
+      </>
     );
   } else if (needsFunds && cfg.collateralIsTest && !blocking) {
     action = (
@@ -414,11 +489,11 @@ export function SimpleTradeAction({
       </button>
     );
   } else {
+    // A neutral confirm button, whichever way: no green "go" (behavioural research: colour nudges the size of a bet).
     action = (
       <button
         type="button"
         className="s-go"
-        data-dir={blocking || needsFunds ? undefined : dir ?? undefined}
         disabled={blocking !== null || needsFunds || tx.busy}
         onClick={() => place({ onPlaced, referrer })}
         data-testid="simple-place"
