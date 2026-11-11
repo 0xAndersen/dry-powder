@@ -218,6 +218,23 @@ contract EngineV33Test is Base {
         assertEq(engine.MAX_LEVERAGE(), 10_000);
     }
 
+    /// The deploy lists BTC and ETH Turbo's 5000x band closed: with the market at 3000x a 5000x order is refused,
+    /// and once the owner raises the maximum to the top band it fills on that band's terms.
+    function test_bands_aBandAboveTheMaximumIsListedClosed() public {
+        vm.prank(owner);
+        engine.setMarket(TURBO, true, 3000, TURBO_OI, TURBO_OI);
+        vm.prank(alice);
+        vm.expectRevert(PerpEngineBase.LeverageOutOfRange.selector);
+        engine.createLimitOrder(_limit(TURBO, true, M, 5000 * M, 1_000_000e18));
+        _turbo(alice, true, M, 3000 * M, 100_000);
+        _assertTerms(alice, 8000, 2600, 10);
+
+        vm.prank(owner);
+        engine.setMarket(TURBO, true, 5000, TURBO_OI, TURBO_OI);
+        _turbo(bob, true, M, 5000 * M, 100_000);
+        _assertTerms(bob, 8000, 4200, 10);
+    }
+
     /// The engine's share is every band's floor: it cannot rise above the lowest band of any market.
     function test_bands_profitShareCannotRiseAboveALowestBand() public {
         vm.startPrank(owner);
