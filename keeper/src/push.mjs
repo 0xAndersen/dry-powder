@@ -3,7 +3,12 @@
 // relay watches the subscribed accounts and sends, through each browser's push service:
 //   liquidation warnings  the app's rule: half, then three quarters, of the buffer a position started with is gone;
 //   fills                 opens and additions, from market, limit, stop-entry and TWAP orders alike;
-//   closes                full and partial closes, take-profits and stop-losses, and liquidations.
+//   closes                full and partial closes, take-profits and stop-losses, and liquidations;
+//   the weekly review     opt-in (POST /review): once a week at the subscriber's Monday 09:00, after a week with trades.
+// Every subscription has a daily budget (PUSH_DAILY_CAP a UTC day, the app's rule in
+// frontend/src/lib/retention-notify.ts): liquidation warnings and liquidations always go out and count; fills and
+// closes go while the budget lasts; the weekly review only while one slot is left after it. Within a tick the
+// higher kind goes first.
 //
 //   node src/push.mjs keys   prints a new VAPID key pair as VAPID_PUBLIC_KEY=… and VAPID_PRIVATE_KEY=… lines.
 //                            The private key signs every push: keep it in the host's secret store, never in git.
@@ -15,6 +20,9 @@
 //                          "fill", "close"], liqWarn: "half" | "quarter" | "off" } → 201 { ok, created }. Posting
 //                          the same endpoint again replaces its accounts and topics.
 //   DELETE /subscriptions   { endpoint } → { ok, removed }.
+//   POST   /review          { endpoint, on: true | false, at: minute of the UTC week (Monday 00:00 = 0) } → { ok, review }:
+//                          the Monday review reminder for a subscription made with POST /subscriptions; 404 if none.
+//                          Subscribing again keeps it.
 //   GET    /health          subscriptions, accounts, pushes sent and failed, the watcher's cursor.
 // A push service that answers 404 or 410 has dropped the subscription: it is removed here too.
 //
@@ -35,6 +43,92 @@ import { chainSettings, contractsOf, createFollower, decodeContext, rpcSource } 
 
 export const TOPICS = ["liquidation", "fill", "close"];
 export const LIQ_WARN = ["half", "quarter", "off"];
+
+// ─────────────────────────────── The daily budget and the weekly review ───────────────────────────────
+
+/** Pushes a subscription gets per UTC day before fills, closes and the review wait (liquidations never wait). */
+export const PUSH_DAILY_CAP = 6;
+/** Slots a kind leaves for the kinds above it; null: never held. */
+export const HEADROOM = { liquidation: null, fill: 0, close: 0, review: 1 };
+/** Within a tick, the order messages go out in. */
+const PRIORITY = { liquidation: 0, fill: 1, close: 1, review: 2 };
+const MINUTE = 60_000;
+const WEEK_MS = 7 * 24 * 60 * MINUTE;
+/** Monday 09:00 UTC, for a subscription that did not say when. */
+export const REVIEW_DEFAULT_AT = 9 * 60;
+/** A reminder more than this late (the relay was down) is skipped rather than sent. */
+const REVIEW_STALE_MS = 12 * 60 * MINUTE;
+/** The reminder only follows a week with trades: a close or liquidation of a watched account this recently. */
+const REVIEW_ACTIVE_MS = 8 * 24 * 60 * MINUTE;
+
+const utcDayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+/** Monday 00:00 UTC of the week holding `ms`. */
+export function weekStartMs(ms) {
+  const day = Math.floor(ms / 86_400_000);
+  return (day - ((day + 3) % 7)) * 86_400_000;
+}
+
+/** ISO week key ("2026-W46") of the week holding `ms`, as the app writes it. */
+export function isoWeekKey(ms) {
+  const thursday = weekStartMs(ms) + 3 * 86_400_000;
+  const year = new Date(thursday).getUTCFullYear();
+  const jan4 = Date.UTC(year, 0, 4);
+  return `${year}-W${String(1 + Math.round((weekStartMs(thursday) - weekStartMs(jan4)) / WEEK_MS)).padStart(2, "0")}`;
+}
+
+/**
+ * Takes a slot of `sub`'s budget for a message of `topic` at `now` (mutating sub.budget). Liquidation warnings and
+ * liquidations always pass and count; the rest pass while fewer than `cap - HEADROOM[topic]` went out today.
+ */
+export function takeSlot(sub, topic, now = Date.now(), cap = PUSH_DAILY_CAP) {
+  const day = utcDayKey(now);
+  if (!sub.budget || sub.budget.day !== day) sub.budget = { day, sent: 0, held: 0 };
+  const headroom = HEADROOM[topic];
+  if (headroom !== null && headroom !== undefined && sub.budget.sent >= cap - headroom) {
+    sub.budget.held += 1;
+    return false;
+  }
+  sub.budget.sent += 1;
+  return true;
+}
+
+/**
+ * Minutes after Monday 00:00 UTC that the reminder is due, from the subscriber's minute of the week: east of UTC,
+ * where Monday 09:00 comes before the UTC week ends, it waits for the end (the app's reviewDelayMinutes).
+ */
+export function reviewDelayMinutes(at) {
+  const week = 7 * 24 * 60;
+  return Math.max(0, at >= week / 2 ? at - week : at);
+}
+
+/** When the review reminder is due for `sub` (the latest due time at or before `now`), or null: off, stale, sent, quiet week. */
+export function reviewDue(sub, now = Date.now()) {
+  if (!sub.review?.on) return null;
+  const at = Number.isInteger(sub.review.at) ? sub.review.at : REVIEW_DEFAULT_AT;
+  let due = weekStartMs(now) + reviewDelayMinutes(at) * MINUTE;
+  if (due > now) due -= WEEK_MS;
+  if (now - due > REVIEW_STALE_MS) return null;
+  if ((sub.lastReviewDue ?? 0) >= due) return null;
+  if (!sub.lastTradeAt || due - sub.lastTradeAt > REVIEW_ACTIVE_MS) return null;
+  return due;
+}
+
+/** The weekly review reminder: calm, no figures, no urgency. Tagged like the app's own, so the two never show twice. */
+export function reviewMessage(due) {
+  const week = isoWeekKey(weekStartMs(due) - 1);
+  return { topic: "review", title: "Your week on the desk", body: "Last week's trades are ready for a two-minute review.", tag: `review-${week}`, url: "review/", urgency: "low", ttl: 12 * 3_600 };
+}
+
+/** Checks a POST /review body. */
+export function validateReview(body) {
+  const endpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
+  if (!endpoint || endpoint.length > 1_024) throw new InputError("endpoint is required");
+  if (typeof body?.on !== "boolean") throw new InputError("on: true or false");
+  const at = body.at === undefined ? REVIEW_DEFAULT_AT : body.at;
+  if (!Number.isInteger(at) || at < 0 || at >= 7 * 24 * 60) throw new InputError("at: a minute of the UTC week, 0 to 10079");
+  return { endpoint, review: { on: body.on, at } };
+}
 
 const b64u = {
   encode: (buf) => Buffer.from(buf).toString("base64url"),
@@ -208,10 +302,23 @@ export function createStore(file, { maxSubscriptions = 5_000, delayMs = 200 } = 
     upsert(record, now = Date.now()) {
       const old = subs.get(record.endpoint);
       if (!old && subs.size >= maxSubscriptions) throw new StoreFull("subscription limit reached");
-      subs.set(record.endpoint, { ...record, createdAt: old?.createdAt ?? now, updatedAt: now, failures: 0 });
+      // Subscribing again (new accounts or topics) keeps the review reminder, today's budget and the last trade seen.
+      const kept = old ? { review: old.review, budget: old.budget, lastReviewDue: old.lastReviewDue, lastTradeAt: old.lastTradeAt } : {};
+      subs.set(record.endpoint, { ...kept, ...record, createdAt: old?.createdAt ?? now, updatedAt: now, failures: 0 });
       later();
       return { created: !old };
     },
+    /** Turns the weekly review reminder on or off for a subscription; null when there is none. */
+    setReview(endpoint, review, now = Date.now()) {
+      const s = subs.get(endpoint);
+      if (!s) return null;
+      s.review = review;
+      s.updatedAt = now;
+      later();
+      return s.review;
+    },
+    /** Something on a subscription changed (its budget, its last trade): write it out soon. */
+    touch: later,
     remove(endpoint) {
       const had = subs.delete(endpoint);
       if (had) later();
@@ -369,10 +476,10 @@ export function pushDelivery(store, vapid, { fetchImpl = fetch } = {}) {
  * engine's new events of watched accounts into notifications. `chain` gives { markets(), positions(account),
  * events() }; `deliver(subscription, message)` sends one.
  */
-export function createWatcher({ chain, store, deliver, collateral = "USDC", concurrency = 8, log = () => {} }) {
+export function createWatcher({ chain, store, deliver, collateral = "USDC", concurrency = 8, log = () => {}, clock = () => Date.now() }) {
   const warned = new Map();
   const known = new Map();
-  const counters = { ticks: 0, warnings: 0, events: 0, sent: 0, failed: 0 };
+  const counters = { ticks: 0, warnings: 0, events: 0, reviews: 0, sent: 0, failed: 0, held: 0 };
   return {
     counters,
     async tick() {
@@ -408,21 +515,41 @@ export function createWatcher({ chain, store, deliver, collateral = "USDC", conc
       }
       // What is known of positions only serves the next few events: keep it bounded.
       while (known.size > 20_000) known.delete(known.keys().next().value);
+      const now = clock();
       const events = await chain.events();
       for (const ev of events) {
         const subs = ev.trader ? byAccount.get(ev.trader.toLowerCase()) : undefined;
         const msg = subs ? eventMessage(ev, { collateral, known }) : null;
         if (ev.name === "PositionOpened" || ev.name === "PositionIncreased") known.set(String(ev.args.key).toLowerCase(), { isLong: ev.args.isLong, margin: BigInt(ev.args.newMargin ?? ev.args.margin), symbol: ev.symbol });
+        // A finished trade makes next Monday's review worth sending.
+        if (subs && (ev.name === "PositionClosed" || ev.name === "PositionLiquidated" || ev.name === "PositionDecreased")) {
+          for (const sub of subs) sub.lastTradeAt = now;
+          store.touch();
+        }
         if (!msg) continue;
         counters.events += 1;
         for (const sub of subs) if (sub.topics.includes(msg.topic)) out.push([sub, msg]);
       }
-      await mapLimit(out, concurrency, async ([sub, msg]) => {
+      // The weekly review reminder, for the subscriptions that asked for it.
+      for (const sub of store.list()) {
+        const due = reviewDue(sub, now);
+        if (due === null) continue;
+        sub.lastReviewDue = due;
+        store.touch();
+        counters.reviews += 1;
+        out.push([sub, reviewMessage(due)]);
+      }
+      // The day's budget, the higher kind first: liquidation risk, then fills and closes, then the review.
+      out.sort((a, b) => (PRIORITY[a[1].topic] ?? 9) - (PRIORITY[b[1].topic] ?? 9));
+      const send = out.filter(([sub, msg]) => takeSlot(sub, msg.topic, now));
+      counters.held += out.length - send.length;
+      if (out.length > 0) store.touch();
+      await mapLimit(send, concurrency, async ([sub, msg]) => {
         const ok = await deliver(sub, msg).catch((error) => (log(`push to ${new URL(sub.endpoint).host}: ${error?.message ?? error}`), false));
         if (ok) counters.sent += 1;
         else counters.failed += 1;
       });
-      return out.length;
+      return send.length;
     },
   };
 }
@@ -532,8 +659,15 @@ export function createPushApi({ store, vapidPublicKey, validate = (b) => validat
     try {
       if (req.method === "GET" && url.pathname === "/vapid") return reply(200, { publicKey: vapidPublicKey });
       if (req.method === "GET" && url.pathname === "/health") return reply(200, { ok: true, subscriptions: store.size, accounts: store.byAccount().size, ...status() });
-      if (url.pathname !== "/subscriptions") return reply(404, { error: "not found" });
       const ip = (trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() : "") || req.socket.remoteAddress || "?";
+      if (url.pathname === "/review") {
+        if (req.method !== "POST") return reply(405, { error: "method not allowed" });
+        if (limited(ip)) return reply(429, { error: "too many requests" });
+        const { endpoint, review } = validateReview(await readJson(req));
+        const saved = store.setReview(endpoint, review);
+        return saved ? reply(200, { ok: true, review: saved }) : reply(404, { error: "no subscription for this endpoint: subscribe first" });
+      }
+      if (url.pathname !== "/subscriptions") return reply(404, { error: "not found" });
       if (req.method === "POST") {
         if (limited(ip)) return reply(429, { error: "too many requests" });
         const record = validate(await readJson(req));
