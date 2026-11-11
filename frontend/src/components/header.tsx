@@ -135,12 +135,13 @@ function WatchControl() {
 
   if (view.watching && view.address) {
     return (
-      <div className="watch-badge" role="status">
+      <div className="watch-badge" role="status" title={`Watching ${view.address}`}>
         <span className="hidden sm:inline">Watching</span>
         <span className="sm:hidden" aria-hidden="true">
           {"◉"}
         </span>
-        <span className="num">{shortAddress(view.address)}</span>
+        {/* Under 400 px the header has no room for the address beside the network toggle and the wallet button. */}
+        <span className="num max-[399px]:sr-only">{shortAddress(view.address)}</span>
         <button type="button" className="ml-0.5 hover:text-text" aria-label="Stop watching this account" onClick={() => view.watch(null)}>
           {"✕"}
         </button>
