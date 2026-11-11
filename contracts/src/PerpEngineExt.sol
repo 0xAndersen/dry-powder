@@ -84,7 +84,7 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
         Market storage m = _existingMarket(marketId);
         _checkMarketParams(maxLeverage, skewScale);
         uint256 n = m.bandCount;
-        if (n != 0 && maxLeverage > _bands[marketId][n - 1].maxLeverage) revert InvalidParam();
+        if (n != 0 && maxLeverage > uint16(_bands[marketId][n - 1])) revert InvalidParam();
         _accrueFunding(m); // skewScale feeds the funding rate; settle at the old value first
         m.enabled = enabled;
         m.maxLeverage = maxLeverage;
@@ -164,7 +164,7 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
         uint256 n = _marketIds.length;
         for (uint256 i; i < n; ++i) {
             bytes32 id = _marketIds[i];
-            if (_markets[id].bandCount != 0 && _bands[id][0].profitShareBps < profitShareBps_) revert InvalidParam();
+            if (_markets[id].bandCount != 0 && uint16(_bands[id][0] >> 32) < profitShareBps_) revert InvalidParam();
         }
         profitShareBps = profitShareBps_;
         emit ProfitShareSet(profitShareBps_);
@@ -182,7 +182,7 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
         if (n > MAX_BANDS || (n != 0 && bands[n - 1].maxLeverage < m.maxLeverage)) revert InvalidParam();
         // The bounds for the first band: above zero, at most the default threshold, at least the default share.
         LeverageBand memory prev = LeverageBand(0, uint16(LIQUIDATION_THRESHOLD_BPS), uint16(profitShareBps), 0);
-        LeverageBand[MAX_BANDS] storage stored = _bands[marketId];
+        uint64[MAX_BANDS] storage stored = _bands[marketId];
         for (uint256 i; i < n; ++i) {
             LeverageBand calldata b = bands[i];
             if (
@@ -192,7 +192,8 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
                     || b.profitShareBps < prev.profitShareBps || b.profitShareBps > MAX_SHARE_BPS
                     || b.minHold < prev.minHold || b.minHold > MAX_MIN_HOLD
             ) revert InvalidParam();
-            stored[i] = b;
+            stored[i] = uint64(b.maxLeverage) | (uint64(b.liquidationThresholdBps) << 16)
+                | (uint64(b.profitShareBps) << 32) | (uint64(b.minHold) << 48);
             prev = b;
         }
         m.bandCount = uint8(n);
@@ -523,7 +524,7 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
         uint256 n = _markets[marketId].bandCount;
         out = new LeverageBand[](n);
         for (uint256 i; i < n; ++i) {
-            out[i] = _bands[marketId][i];
+            out[i] = _unpackBand(_bands[marketId][i]);
         }
     }
 

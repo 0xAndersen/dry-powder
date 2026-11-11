@@ -187,8 +187,10 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
     /// @notice Who referred `trader` (a front-end, wallet, agent builder or person). Set once, by the trader.
     mapping(address trader => address) public referrerOf;
 
-    /// @dev Each market's leverage bands, the first `Market.bandCount` of them in use (`getLeverageBands`).
-    mapping(bytes32 marketId => LeverageBand[MAX_BANDS]) internal _bands;
+    /// @dev Each market's leverage bands, the first `Market.bandCount` of them in use (`getLeverageBands`), one word
+    ///      of 64 bits per band (`_packBand`) so that four share a storage slot: a struct per band would take a slot
+    ///      each, and every band an open looks past would cost a cold read.
+    mapping(bytes32 marketId => uint64[MAX_BANDS]) internal _bands;
     /// @dev May cap a market's leverage for new risk for up to an hour at a time (`guardian`, `setLeverageGuard`).
     address internal _guardian;
 
@@ -887,17 +889,22 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
     ///      the lower threshold, the higher share, the longer hold. Zero, the default, is the loosest of each, since
     ///      every band liquidates at 90% or less and keeps at least the engine's `profitShareBps`.
     function _applyBand(bytes32 marketId, uint256 n, Position memory pos) internal view {
-        LeverageBand[MAX_BANDS] storage bands = _bands[marketId];
+        uint64[MAX_BANDS] storage bands = _bands[marketId];
         uint256 leverage = Math.ceilDiv(pos.size, pos.margin);
         uint256 i;
-        while (i < n - 1 && bands[i].maxLeverage < leverage) ++i;
-        LeverageBand memory b = bands[i];
+        while (i < n - 1 && uint16(bands[i]) < leverage) ++i;
+        LeverageBand memory b = _unpackBand(bands[i]);
         uint256 threshold = pos.liquidationThresholdBps;
         if (threshold == 0 || b.liquidationThresholdBps < threshold) {
             pos.liquidationThresholdBps = b.liquidationThresholdBps;
         }
         if (b.profitShareBps > pos.profitShareBps) pos.profitShareBps = b.profitShareBps;
         if (b.minHold > pos.minHold) pos.minHold = b.minHold;
+    }
+
+    /// @dev A band as stored: its top leverage in the low 16 bits, then the threshold, the share and the hold.
+    function _unpackBand(uint64 word) internal pure returns (LeverageBand memory) {
+        return LeverageBand(uint16(word), uint16(word >> 16), uint16(word >> 32), uint16(word >> 48));
     }
 
     /// @dev At creation a take-profit must sit on the profit side of the reference price and a stop-loss on the
