@@ -64,6 +64,8 @@ export default async function run({ step, read, shot, addresses, pub, browser, W
       await p.getByTestId("embed-sign-out").waitFor({ timeout: 15_000 });
       await p.getByTestId("simple-up").click();
       await p.getByRole("button", { name: "10", exact: true }).click();
+      // A first trade starts at 2x; this one is checked at 10x.
+      await p.getByTestId("simple-lev-10").click();
       // The referral this trader arrived with, offered with the trade (none is set on-chain yet).
       const line = await p.getByTestId("embed-referral").innerText({ timeout: 15_000 });
       if (!line.includes(short(builder))) throw new Error(`the referral line reads: ${line}`);

@@ -71,8 +71,6 @@ export default async function run({ step, page, t, read, shot, num, addresses, p
     const p = await context.newPage();
     try {
       await p.goto(`${WEB_URL}/simple/`);
-      await p.getByTestId("mode-chooser").waitFor({ timeout: 20_000 });
-      await p.getByTestId("choose-simple").click();
       await p.getByTestId("simple-tiles").waitFor({ timeout: 20_000 });
       await p.getByRole("button", { name: "Connect wallet", exact: true }).first().click();
       await p.getByRole("button", { name: /0x[0-9a-fA-F]{4}…/ }).waitFor({ timeout: 10_000 });
