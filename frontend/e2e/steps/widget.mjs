@@ -222,6 +222,10 @@ export default async function run({ step, read, shot, addresses, pub, browser, W
     // The test wallet reaches frames too (init scripts run in every frame), as an extension's provider would.
     const context = await browser.newContext({ viewport: { width: 1140, height: 1040 } });
     await context.addInitScript(walletScript(trader));
+    // A frame asked for with _noiov2 plays a browser without IntersectionObserver v2 (Safari, Firefox).
+    await context.addInitScript(() => {
+      if (location.search.includes("_noiov2") && typeof IntersectionObserverEntry === "function") delete IntersectionObserverEntry.prototype.isVisible;
+    });
     await context.route(`${host}**`, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: html }));
     const p = await context.newPage();
     const errors = watchErrors(p);
@@ -272,16 +276,61 @@ export default async function run({ step, read, shot, addresses, pub, browser, W
       if ((await confirm.getAttribute("data-armed")) !== "false") throw new Error("the confirm armed without a pointer movement on it");
       if ((await ordersSince()) !== 0) throw new Error("a click that never moved onto the confirm button placed an order");
 
-      // A real click: the pointer moves onto the button, the pause is over, and the trade goes.
+      const armed = async (want, timeout) => {
+        try {
+          await w.waitForFunction((v) => document.querySelector('[data-testid="simple-confirm"]')?.dataset.armed === v, want, { timeout });
+        } catch {
+          const b = await confirm.evaluate((el) => ({ text: el.textContent, armed: el.dataset.armed }));
+          throw new Error(`the confirm button did not become armed=${want}: it reads "${b.text}" (armed=${b.armed})`);
+        }
+      };
+
+      // Where the browser can tell (IntersectionObserver v2), a page element laid over the frame pauses the confirm,
+      // even one that lets clicks through (pointer-events: none) and is all but transparent.
+      const iov2 = await w.evaluate(() => "isVisible" in IntersectionObserverEntry.prototype);
+      let coveredNote = "IntersectionObserver v2 unavailable, cover check skipped";
+      if (iov2) {
+        await p.evaluate(() => {
+          const r = document.getElementById("widget").getBoundingClientRect();
+          const veil = Object.assign(document.createElement("div"), { id: "veil" });
+          Object.assign(veil.style, { position: "absolute", left: `${r.left + window.scrollX}px`, top: `${r.top + window.scrollY}px`, width: `${r.width}px`, height: `${r.height}px`, pointerEvents: "none", opacity: "0.02", background: "#000" });
+          document.body.appendChild(veil);
+        });
+        await confirm.hover();
+        await sleep(1_500);
+        const b = await confirm.evaluate((el) => ({ text: el.textContent, armed: el.dataset.armed }));
+        if (b.armed !== "false" || !/covered/.test(b.text)) throw new Error(`under a page veil the confirm reads "${b.text}" (armed=${b.armed})`);
+        await p.evaluate(() => document.getElementById("veil").remove());
+        coveredNote = "a near-transparent veil over the frame paused it";
+      }
+
+      // A real click: the pointer moves onto the button, the pause is over, nothing covers it, and the trade goes.
       await confirm.hover();
-      await w.waitForFunction(() => document.querySelector('[data-testid="simple-confirm"]')?.dataset.armed === "true", null, { timeout: 5_000 });
+      await armed("true", 5_000);
       await confirm.click();
       await w.getByTestId("simple-position-BTC-USD").waitFor({ timeout: 45_000 });
       const pos = await engine("getPosition", [account, btc]);
       if (pos.margin !== 10n * USDC) throw new Error(`the trading account's position has margin ${pos.margin}, expected 10`);
       await shot(p, "53-widget-guarded");
+
+      // A browser that cannot tell whether the card is covered: no in-frame instant trade, a link to the full app.
+      await p.evaluate((src) => {
+        const f = Object.assign(document.createElement("iframe"), { id: "legacy", src });
+        Object.assign(f.style, { width: "420px", height: "980px", border: "0" });
+        document.body.appendChild(f);
+      }, `${WEB_URL}/embed/?market=ETH-USD&_noiov2=1`);
+      const legacy = await (await p.locator("#legacy").elementHandle()).contentFrame();
+      await legacy.getByTestId("embed").waitFor({ timeout: 20_000 });
+      await legacy.getByTestId("simple-up").click();
+      await legacy.getByRole("button", { name: "10", exact: true }).click();
+      const open = legacy.getByTestId("simple-open-app");
+      await open.waitFor({ timeout: 20_000 });
+      const href = new URL(await open.getAttribute("href"));
+      if ((await open.getAttribute("target")) !== "_blank" || !href.href.startsWith(WEB_URL)) throw new Error(`without IntersectionObserver v2 the card links to ${href} (target ${await open.getAttribute("target")})`);
+      if ((await legacy.getByTestId("simple-confirm").count()) !== 0 || (await legacy.locator('button[data-testid="simple-place"]').count()) !== 0) throw new Error("without IntersectionObserver v2 the framed card still offers an in-frame instant trade");
+
       if (errors.length > 0) throw new Error(`page errors: ${errors.join(" / ")}`);
-      return "framed full app shows only a notice; pointerless and early confirms ignored; hovered confirm placed 10 at 10x through the trading account";
+      return `framed full app shows only a notice; pointerless and early confirms ignored; ${coveredNote}; hovered confirm placed 10 at 10x through the trading account; without IOv2 the card links to the full app`;
     } finally {
       await context.close();
     }

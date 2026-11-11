@@ -306,16 +306,23 @@ const median = (xs) => {
 
 /**
  * Combines sources into one price source. For each feed:
- * - one fresh source: its quote (markets only one venue lists, such as FX on weekends, keep working);
- * - two or more: the median mid of the sources within `maxDeviationBps` of the median of all, with the widest
- *   half-spread among them as the band; if fewer than two agree, no quote at all (nothing gets published, so a
- *   disagreement can only pause a market, never misprice it).
+ * - two or more fresh sources: the median mid of the sources within `maxDeviationBps` of the median of all, with the
+ *   widest half-spread among them as the band; if fewer than two agree, no quote at all (nothing gets published, so
+ *   a disagreement can only pause a market, never misprice it);
+ * - one fresh source: its quote only where a lone venue is expected (a feed only one venue lists, or one of two
+ *   listing venues quiet, as FX on weekends), and then only within `loneDriftBps` of the last price two venues
+ *   agreed on. A feed three or more venues list needs two of them: two venues gone at once (an outage, or someone
+ *   degrading two public APIs) pauses it instead of letting the third set the price unchecked.
  * Only each source's latest usable quote counts (seen within its age limit, changed within STALE_FEED_MS).
  * `primary` (the first source) must be reachable, as before; the others are best effort.
  */
-export function makeMedianSource(sources, { maxDeviationBps = 50, onDisagree } = {}) {
+export function makeMedianSource(sources, { maxDeviationBps = 50, loneDriftBps = 25, onDisagree, onLone } = {}) {
   const [primary, ...others] = sources;
   const usableQuote = (q) => q && q.bid > 0 && q.ask > 0 && q.ask >= q.bid;
+  /** The last mid at least two venues agreed on, per feed. */
+  const consensus = new Map();
+  const keyOf = (feed) => (typeof feed === "string" ? feed : feed?.key);
+  const listing = (feed) => sources.filter((s) => !Array.isArray(s.keys) || s.keys.includes(keyOf(feed))).length;
   return {
     name: sources.map((s) => s.name ?? "source").join("+"),
     sources,
@@ -346,7 +353,18 @@ export function makeMedianSource(sources, { maxDeviationBps = 50, onDisagree } =
     quote(feed) {
       const quotes = sources.map((s) => s.quote(feed)).filter(usableQuote);
       if (quotes.length === 0) return null;
-      if (quotes.length === 1) return quotes[0];
+      if (quotes.length === 1) {
+        const listed = listing(feed);
+        if (listed <= 1) return quotes[0];
+        const last = consensus.get(keyOf(feed));
+        const mid = (quotes[0].bid + quotes[0].ask) / 2;
+        const drift = last ? Math.abs(mid / last - 1) * 10_000 : Infinity;
+        if (listed >= 3 || drift > loneDriftBps) {
+          onLone?.(feed, { listed, driftBps: Number.isFinite(drift) ? drift : null });
+          return null;
+        }
+        return quotes[0];
+      }
       const mids = quotes.map((q) => (q.bid + q.ask) / 2);
       const m = median(mids);
       const limit = maxDeviationBps / 10_000;
@@ -363,6 +381,7 @@ export function makeMedianSource(sources, { maxDeviationBps = 50, onDisagree } =
       }
       const mid = median(agree.map((q) => (q.bid + q.ask) / 2));
       const half = Math.max(...agree.map((q) => (q.ask - q.bid) / 2));
+      consensus.set(keyOf(feed), mid);
       return { bid: mid - half, ask: mid + half, at: Math.min(...agree.map((q) => q.at)), sources: agree.length };
     },
   };

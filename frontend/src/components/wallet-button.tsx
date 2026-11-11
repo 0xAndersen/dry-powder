@@ -6,6 +6,7 @@ import { FundsSheet } from "@/components/onboarding/funds-sheet";
 import { FUNDS_EVENT, SIGN_IN_EVENT, type FundsTab } from "@/components/onboarding/open-sheets";
 import { SignInSheet } from "@/components/onboarding/sign-in-sheet";
 import { useApp } from "@/components/providers";
+import { openRiskDesk } from "@/components/retention/open-desk";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { useWallet } from "@/hooks/use-wallet";
 import { erc20Abi } from "@/lib/abis-extra";
@@ -194,6 +195,18 @@ export function WalletButton() {
             }}
           >
             Withdraw
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="btn btn-ghost w-full justify-start"
+            onClick={() => {
+              setOpen(false);
+              openRiskDesk();
+            }}
+            data-testid="wallet-menu-risk-desk"
+          >
+            Risk Desk
           </button>
           <button
             type="button"

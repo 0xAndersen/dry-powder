@@ -1,4 +1,6 @@
 import { prefs } from "./prefs";
+import { kindOfTag, type NotifyKind } from "./retention-notify";
+import { takeNotificationSlot } from "./retention-store";
 import { tradeSettings } from "./storage";
 import { toast, type Toast, type ToastAction } from "./toasts";
 
@@ -6,13 +8,15 @@ const VIBRATION: Record<Toast["tone"], number[]> = { ok: [18], info: [12], warn:
 
 /**
  * One place for things the trader should know about: always an in-app toast; a system notification when the tab
- * is in the background and notifications are allowed; a short vibration on phones.
+ * is in the background and notifications are allowed, within the day's notification budget (retention-notify.ts:
+ * liquidation risk always, then the trader's own alerts and fills, then the weekly review, then follows; `kind`
+ * defaults to what the tag says); a short vibration on phones.
  */
 export function notify(
   tone: Toast["tone"],
   title: string,
   body?: string,
-  options: { system?: boolean; tag?: string; ttlMs?: number; action?: ToastAction } = {},
+  options: { system?: boolean; tag?: string; ttlMs?: number; action?: ToastAction; kind?: NotifyKind } = {},
 ): void {
   toast(tone, title, body, options.ttlMs, options.action);
   const p = prefs.get();
@@ -26,6 +30,7 @@ export function notify(
   if (options.system === false) return;
   if (!tradeSettings.get().notify || typeof Notification === "undefined" || Notification.permission !== "granted") return;
   if (typeof document !== "undefined" && document.visibilityState === "visible") return;
+  if (!takeNotificationSlot(options.kind ?? kindOfTag(options.tag))) return;
   const payload = { body, tag: options.tag, icon: "../icon-192.png", badge: "../icon-192.png" };
   // Installed apps (and iOS) only show notifications through the service worker.
   if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
