@@ -14,6 +14,8 @@ export type KeeperHealth = {
   sources?: string[];
   /** Gas sponsorship of instant-trading keys (testnet). */
   sponsor?: { sponsored?: number; spent?: string; keys?: number } | null;
+  /** The keeper's one-signature set-up relay, when a tunnel publishes it (docs/sign-to-trade.md). */
+  relayUrl?: string | null;
   uptimeS?: number;
 };
 

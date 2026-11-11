@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { encodeFunctionData } from "viem";
-import { GUARD_ABI, guardCalls, hotReasons, makeGuardController, makeVolSignal } from "../src/guard.mjs";
+import { decodeFunctionData, encodeFunctionData, toFunctionSignature } from "viem";
+import { perpEngineAbi } from "../src/abi.mjs";
+import { GUARD_ABI, MAX_GUARD_SECONDS, guardCalls, hotReasons, makeGuardController, makeVolSignal } from "../src/guard.mjs";
 
 // Seeded normal draws (mulberry32 + Box-Muller), so the paths are the same on every run.
 function rng(seed) {
@@ -150,11 +151,37 @@ test("one jump whose arm fails is still capped: the arm is retried for as long a
 
 test("the two guardian calls are isolated and encode against their ABI", () => {
   const id = `0x${"ab".repeat(32)}`;
-  const arm = guardCalls.arm(id, 1000, 1_800_000_000);
-  assert.equal(arm.functionName, "guardMaxLeverage");
-  assert.deepEqual(arm.args, [id, 1000, 1_800_000_000n]);
+  // The engine caps for a duration from the block that runs the call: until 3,000 s from now is 3,000 s.
+  const arm = guardCalls.arm(id, 1000, 1_800_000_000, 1_800_000_000 - 3_000);
+  assert.equal(arm.functionName, "setLeverageGuard");
+  assert.deepEqual(arm.args, [id, 1000, 3_000]);
   assert.match(encodeFunctionData({ abi: GUARD_ABI, ...arm }), /^0x[0-9a-f]{8}/);
+  assert.equal(guardCalls.arm(id, 1000, 1_800_009_999, 1_800_000_000).args[2], MAX_GUARD_SECONDS, "an hour at most");
+  assert.equal(guardCalls.arm(id, 1000, 1_799_999_000, 1_800_000_000).args[2], 1, "at least a second");
   const clear = guardCalls.clear(id);
-  assert.equal(clear.functionName, "clearGuard");
+  assert.equal(clear.functionName, "clearLeverageGuard");
   assert.match(encodeFunctionData({ abi: GUARD_ABI, ...clear }), /^0x[0-9a-f]{8}/);
+});
+
+test("the guardian calls are the engine's own (the generated ABI): same names, same arguments, same calldata", () => {
+  for (const item of GUARD_ABI) {
+    const engine = perpEngineAbi.find((x) => x.type === "function" && x.name === item.name);
+    assert.ok(engine, `the engine has ${item.name}`);
+    assert.equal(toFunctionSignature(item), toFunctionSignature(engine));
+  }
+  // What the guard sends, encoded with the engine's own ABI: a selector or an argument the engine does not take
+  // throws here, so the keeper and the contract cannot drift apart again.
+  const id = `0x${"cd".repeat(32)}`;
+  for (const call of [guardCalls.arm(id, 1000, 1_800_003_000, 1_800_000_000), guardCalls.clear(id)]) {
+    const data = encodeFunctionData({ abi: perpEngineAbi, ...call });
+    assert.equal(data, encodeFunctionData({ abi: GUARD_ABI, ...call }), call.functionName);
+    assert.equal(decodeFunctionData({ abi: perpEngineAbi, data }).functionName, call.functionName);
+  }
+});
+
+test("a hold longer than the engine's hour is cut to it, so the cap is re-armed before it lapses", () => {
+  const ctl = makeGuardController({ holdS: 7_200, now: () => 0 });
+  const m = { id: "0x01", symbol: "BTC-USD-TURBO" };
+  const [arm] = ctl.plan({ markets: [m], hot: new Map([[m.id, ["vol"]]]), chainNow: 1_000 });
+  assert.equal(arm.until, 1_000 + MAX_GUARD_SECONDS);
 });

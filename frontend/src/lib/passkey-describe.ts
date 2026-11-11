@@ -18,6 +18,7 @@ import { CCTP } from "./cctp-core";
 import type { RuntimeConfig } from "./config";
 import { shortAddress } from "./format";
 import type { ApprovalLine, Describer, TxPreview } from "./passkey-wallet";
+import { describeSetupMessage } from "./setup-display";
 
 const CCTP_RECEIVE_ABI = [
   { type: "function", name: "receiveMessage", stateMutability: "nonpayable", inputs: [{ name: "message", type: "bytes" }, { name: "attestation", type: "bytes" }], outputs: [{ name: "", type: "bool" }] },
@@ -144,6 +145,9 @@ export function passkeyDescriber(cfg: RuntimeConfig): Describer {
       return { title: call ? (ACTIONS[call.name] ?? "Confirm transaction") : tx.value > 0n && !tx.data ? "Send USDC" : "Confirm transaction", lines };
     },
     message(text: string) {
+      // A trading key set-up this page prepared (docs/sign-to-trade.md): the key, its limits and its expiry.
+      const setup = describeSetupMessage(text);
+      if (setup) return setup;
       return { title: "Sign a message", lines: [{ label: "Message", value: text.length > 280 ? `${text.slice(0, 280)}…` : text }] };
     },
     typedData({ domain, primaryType, message }) {

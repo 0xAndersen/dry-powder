@@ -5,7 +5,7 @@ import { z } from "zod";
 import { agentAccountAbi, agentRegistryAbi, strategiesAbi, testUSDCAbi } from "./abi.mjs";
 import { Context, ZERO, fromPx, fromUsd, loadConfig, toPx, toUsd } from "./context.mjs";
 import { ToolError, fingerprint } from "./guard.mjs";
-import { ERROR_HINTS, describeStrategy, effectiveShareBps, liquidationPrice, marginFor, pricePnl, removableMargin, settle, strategyConfig, validateStrategy } from "./math.mjs";
+import { ERROR_HINTS, describeStrategy, effectiveShareBps, liquidationPrice, marginFor, positionTerms, pricePnl, removableMargin, settle, strategyConfig, validateStrategy } from "./math.mjs";
 
 export const SERVER_NAME = "dry-powder";
 export const SERVER_VERSION = "0.2.0";
@@ -20,9 +20,14 @@ every trade at the oracle price, so there is no order book: any size up to the m
 - Two fee models. Standard markets charge a fee on notional at open and at close (each capped at 10% of margin)
   and fill at the bid/ask. Turbo markets (BTC-USD-TURBO, ETH-USD-TURBO, EUR-USD-TURBO up to 5000x, XAU-USD-TURBO
   2500x) charge no fee unless you win: nothing to open or close, fills at the mid, and a winning close pays the
-  house a share of its profit (20%, 19% with a referrer). Always tell the user that share.
-- Positions are liquidated once losses reach 90% of margin (a 0.09% move at 1000x, 0.018% at 5000x). Profit per
-  position is capped at 10x margin. The most a trade can lose is its margin plus fees.
+  house a share of its profit (20% up to 1000x; 5% less with a referrer). Always tell the user that share.
+- BTC and ETH Turbo price leverage by band: above 1000x the house keeps more of a win (up to 42% on BTC and 48% on
+  ETH at 5000x), positions above 2000x are liquidated at an 80% loss of margin instead of 90%, and a position
+  cannot be closed for 5 s after it fills, 10 s above 1000x (liquidation does not wait). dp_quote states the band's
+  terms. A band above the market's maxLeverage (dp_markets) is listed but not open yet: BTC and ETH Turbo open at
+  2000x.
+- Positions are liquidated once losses reach 90% of margin (a 0.09% move at 1000x), or their band's threshold (80%:
+  0.016% at 5000x). Profit per position is capped at 10x margin. The most a trade can lose is its margin plus fees.
 - Guardrails: per-order notional cap, max leverage, allowed markets, slippage cap and a price band. Strategies
   started here are held to them too.
 - When confirmation is required, state-changing tools first return a preview and a confirmToken. Show the
@@ -55,7 +60,7 @@ const decimal = (what) => z.string().regex(/^\d+(\.\d+)?$/, `${what} must be a p
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "an 0x address");
 const market = z.string().min(1).describe('Market symbol, e.g. "BTC-USD", "BTC-USD-TURBO", "ETH-BTC" (a bare "BTC" means BTC-USD, "BTC-TURBO" BTC-USD-TURBO)');
 const side = z.enum(["long", "short"]);
-const leverage = z.number().min(1).max(5000);
+const leverage = z.number().min(1).max(10_000);
 const slippageBps = z.number().int().min(0).max(5000).optional().describe("Worst fill distance from the reference price, basis points");
 const expiresInSeconds = z.number().int().min(5).max(30 * 86_400).optional().describe("Good-til-time: the order cannot fill after this many seconds");
 const confirmToken = z.string().optional().describe("Token from a preview of exactly the same request");
@@ -76,6 +81,9 @@ const fmtMarket = (m, fp) => ({
   feeModel: m.feeModel,
   fees: feeText(m, effectiveShareBps(fp.profitShareBps, fp.referred, fp.discountBps)),
   maxLeverage: m.maxLeverage,
+  ...(m.maxLeverageNow !== undefined && m.maxLeverageNow < m.maxLeverage ? { maxLeverageNow: m.maxLeverageNow } : {}),
+  ...(m.bands?.length ? { leverageBands: m.bands.map((b) => ({ upToLeverage: b.maxLeverage, liquidationAtLossPct: pctOf(b.liquidationThresholdBps), houseSharePct: m.feeModel === "upside" ? pctOf(effectiveShareBps(BigInt(b.profitShareBps), fp.referred, fp.discountBps)) : undefined, minHoldSeconds: b.minHold })) } : {}),
+  ...(m.maxPositionSize ? { maxPositionUsd: toUsd(m.maxPositionSize) } : {}),
   keeperOrdersOnly: m.feeModel === "upside" ? "always" : m.maxLeverage > 100 ? "above 100x" : "never",
   enabled: m.enabled,
   referencePrice: m.reference ? toPx(m.reference.mid) : null,
@@ -184,7 +192,7 @@ export function createServer(ctx = new Context(loadConfig())) {
       pnl = (p.isLong ? diff : -diff) * toUsd(p.size) - Number(v.fundingOwed) / 1e6;
       const exit = upside ? px.mid : p.isLong ? px.bid : px.ask;
       const closeFee = minB((p.size * baseFeeBps + BPS - 1n) / BPS, p.margin / 10n);
-      const s = settle({ pnl: pricePnl(p.size, p.entryPrice, exit, p.isLong) - v.fundingOwed, margin: p.margin, upside, closeFee, profitShareBps: fp.profitShareBps, multiple, referred: fp.referred, discountBps: fp.discountBps });
+      const s = settle({ pnl: pricePnl(p.size, p.entryPrice, exit, p.isLong) - v.fundingOwed, margin: p.margin, upside, closeFee, profitShareBps: v.profitShareBps ?? fp.profitShareBps, multiple, referred: fp.referred, discountBps: fp.discountBps });
       ifClosedNow = { pnlUsd: toUsd(s.pnl), [upside ? "houseShareUsd" : "closeFeeUsd"]: toUsd(s.fee), returnsUsd: toUsd(s.payout) };
     }
     const exitOnchain = m?.onchain ? (p.isLong ? m.onchain.bid : m.onchain.ask) : null;
@@ -195,6 +203,8 @@ export function createServer(ctx = new Context(loadConfig())) {
       markPrice: px ? toPx(px.mid) : null, unrealizedPnlUsd: pnl === null ? null : round(pnl),
       ifClosedNow, maxRemovableMarginUsd: removable === null ? null : toUsd(removable),
       fundingOwedUsd: Number(v.fundingOwed) / 1e6, liquidationPrice: v.liquidationPrice === 0n ? (p.isLong ? "none" : "now") : toPx(v.liquidationPrice),
+      liquidationAtLossPct: pctOf(v.liquidationThresholdBps ?? 9_000n), ...(upside ? { houseSharePct: pctOf(effectiveShareBps(v.profitShareBps ?? fp.profitShareBps, fp.referred, fp.discountBps)) } : {}),
+      ...(Number(p.minHold ?? 0) ? { closableFrom: iso(v.holdUntil) } : {}),
       takeProfitOrderId: p.tpOrderId ? String(p.tpOrderId) : null, stopLossOrderId: p.slOrderId ? String(p.slOrderId) : null,
       openedAt: iso(p.openedAt),
     };
@@ -236,8 +246,12 @@ export function createServer(ctx = new Context(loadConfig())) {
       const p = await engineRead("getPosition", [ctx.trader, m.id]);
       // One position per market: an order on the side held adds to it; the engine refuses the other side.
       if (p.trader !== ZERO && p.isLong !== isLong) throw new ToolError("POSITION_EXISTS", `there is a ${p.isLong ? "long" : "short"} ${m.symbol} position; close it (or part of it with dp_close percent) first`);
-      if (p.trader !== ZERO) adds = { sizeUsd: toUsd(p.size), marginUsd: toUsd(p.margin), entryPrice: toPx(p.entryPrice) };
+      if (p.trader !== ZERO) adds = { sizeUsd: toUsd(p.size), marginUsd: toUsd(p.margin), entryPrice: toPx(p.entryPrice), size: p.size, margin: p.margin, terms: { liquidationThresholdBps: Number(p.liquidationThresholdBps ?? 0) || 9_000, profitShareBps: Number(p.profitShareBps ?? 0) || Number(fp.profitShareBps), minHold: Number(p.minHold ?? 0) } };
     }
+    // v3.3: the terms of the band the position will be in (the merged position's for an addition, keeping the stricter
+    // of each), and the market's cap on one position.
+    const terms = positionTerms(m.bands, size + (adds?.size ?? 0n), margin + (adds?.margin ?? 0n), { held: adds?.terms, defaultShareBps: fp.profitShareBps });
+    if (m.maxPositionSize && size + (adds?.size ?? 0n) > m.maxPositionSize) throw new ToolError("POSITION_TOO_LARGE", `${m.symbol} takes at most $${toUsd(m.maxPositionSize)} of notional in one position`);
     if (stopEntry && price === undefined) throw new ToolError("STOP_PRICE_REQUIRED", "a stop-entry order needs `price`, the breakout level");
     const quoted = await engineRead("quoteOpenFee", [m.id, size, isLong, margin]);
     const disc = (fee) => (fp.referred && fee ? fee - (fee * fp.discountBps) / BPS : fee);
@@ -246,9 +260,9 @@ export function createServer(ctx = new Context(loadConfig())) {
     const feeBudget = upside ? 0n : minB((size * (baseFeeBps + maxSkewFeeBps) + BPS - 1n) / BPS, margin / 10n);
     const brackets = (tp ? 1n : 0n) + (sl ? 1n : 0n);
     const keeperFees = execFee * (1n + brackets);
-    const shareBps = upside ? effectiveShareBps(fp.profitShareBps, fp.referred, fp.discountBps) : 0n;
-    const atCap = settle({ pnl: margin * multiple, margin, upside, closeFee: 0n, profitShareBps: fp.profitShareBps, multiple, referred: fp.referred, discountBps: fp.discountBps });
-    const liq = liquidationPrice(entry, margin, size, isLong);
+    const shareBps = upside ? effectiveShareBps(BigInt(terms.profitShareBps), fp.referred, fp.discountBps) : 0n;
+    const atCap = settle({ pnl: margin * multiple, margin, upside, closeFee: 0n, profitShareBps: BigInt(terms.profitShareBps), multiple, referred: fp.referred, discountBps: fp.discountBps });
+    const liq = liquidationPrice(entry, margin, size, isLong, 0n, terms.liquidationThresholdBps);
     const liqMove = liq === null ? 0 : liq === 0n ? null : Number(isLong ? entry - liq : liq - entry) / Number(entry);
     const stopPastLiquidation = !!(sl && liq && (isLong ? sl <= liq : sl >= liq));
     const expiresAt = ttl ? now + ttl : 0;
@@ -263,16 +277,18 @@ export function createServer(ctx = new Context(loadConfig())) {
         ...(upside ? { profitSharePct: pctOf(shareBps), houseShareAtProfitCapUsd: toUsd(atCap.fee) } : {}),
         keeperFeesUsd: toUsd(keeperFees + execFee),
         approxLiquidationPrice: liq ? toPx(liq) : liq === 0n ? "none" : "now", liquidationMovePct: liqMove === null ? null : round(liqMove * 100, 4),
+        liquidationAtLossPct: pctOf(terms.liquidationThresholdBps), ...(terms.minHold ? { minHoldSeconds: terms.minHold } : {}),
         maxLossUsd: toUsd(margin + openFee + closeFee + keeperFees + execFee),
         maxProfitUsd: toUsd(atCap.payout - margin),
         requiredUsd: toUsd(margin + feeBudget + keeperFees),
         takeProfit: tp ? toPx(tp) : null, stopLoss: sl ? toPx(sl) : null,
         ...(sl ? { lossAtStopUsd: round(Number(-pricePnl(size, entry, sl, isLong)) / 1e6), stopPastLiquidation } : {}),
         expiresAt: iso(expiresAt),
-        ...(adds ? { addsToPosition: adds } : {}),
+        ...(adds ? { addsToPosition: { sizeUsd: adds.sizeUsd, marginUsd: adds.marginUsd, entryPrice: adds.entryPrice } } : {}),
         notes: [
           stopEntry ? `Rests until the market breaks ${isLong ? "up through" : "down through"} the price; a keeper fills it.` : price !== undefined ? "Rests until the price is reached; a keeper fills it." : "Keeper-filled market order at the next oracle price.",
           ...(stopPastLiquidation ? ["The stop-loss is past the liquidation price: liquidation would come first. Move the stop closer or lower the leverage."] : []),
+          ...(terms.minHold ? [`At ${lev}x it cannot be closed for ${terms.minHold} s after it fills (a close placed earlier waits); liquidation does not wait.`] : []),
           ...(expiresAt ? [`It cannot fill after ${iso(expiresAt)}.`] : []),
         ].join(" "),
       },
@@ -344,9 +360,13 @@ export function createServer(ctx = new Context(loadConfig())) {
       const exit = upside ? ref.mid : pos.isLong ? ref.bid : ref.ask;
       const s = settle({
         pnl: pricePnl(part, pos.entryPrice, exit, pos.isLong) - (v.fundingOwed * part) / pos.size, margin, upside,
-        closeFee: minB((part * baseFeeBps + BPS - 1n) / BPS, margin / 10n), profitShareBps: fp.profitShareBps, multiple, referred: fp.referred, discountBps: fp.discountBps,
+        closeFee: minB((part * baseFeeBps + BPS - 1n) / BPS, margin / 10n), profitShareBps: v.profitShareBps ?? fp.profitShareBps, multiple, referred: fp.referred, discountBps: fp.discountBps,
       });
-      estimate = { estimatedPnlUsd: toUsd(s.pnl), [upside ? "houseShareUsd" : "closeFeeUsd"]: toUsd(s.fee), estimatedReturnUsd: toUsd(s.payout), ...(upside ? { fees: feeText(m, effectiveShareBps(fp.profitShareBps, fp.referred, fp.discountBps)) } : {}) };
+      estimate = { estimatedPnlUsd: toUsd(s.pnl), [upside ? "houseShareUsd" : "closeFeeUsd"]: toUsd(s.fee), estimatedReturnUsd: toUsd(s.payout), ...(upside ? { fees: feeText(m, effectiveShareBps(v.profitShareBps ?? fp.profitShareBps, fp.referred, fp.discountBps)) } : {}) };
+      // v3.3: inside its minimum hold the close order waits on the book until the hold is over.
+      const holdUntil = Number(v.holdUntil ?? 0);
+      const now = await ctx.now();
+      if (holdUntil > now) estimate.note = `Held until ${iso(holdUntil)} (${holdUntil - now} s): the close order fills after that.`;
     }
     const preview = { market: m.symbol, side: pos.isLong ? "long" : "short", sizeUsd: toUsd(pos.size), closingSizeUsd: closeSize === 0n ? toUsd(pos.size) : toUsd(closeSize), worstPrice: bound ? toPx(bound) : "settlement price", ...estimate };
     const pending = confirmed("dp_close", args, preview);

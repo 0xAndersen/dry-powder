@@ -5,10 +5,12 @@ import { useAccount, useBalance, useConfig, useConnect, useDisconnect } from "wa
 import { formatEther } from "viem";
 import { CardTabButton } from "@/components/onboarding/card-tab";
 import { openFunds } from "@/components/onboarding/open-sheets";
+import { SignToTradeSheet, practiceWithoutWallet } from "@/components/onboarding/sign-to-trade";
 import { useApp } from "@/components/providers";
 import { TxStatus } from "@/components/tx-status";
 import { Sheet } from "@/components/ui/sheet";
 import { useLocalStore } from "@/hooks/use-local-store";
+import { useSetupRelay } from "@/hooks/use-setup-relay";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTx } from "@/hooks/use-tx";
 import { useWallet } from "@/hooks/use-wallet";
@@ -28,6 +30,7 @@ import {
 } from "@/lib/passkey-wallet";
 import { SESSION_DURATIONS, SESSION_GAS_TOP_UP } from "@/lib/session";
 import { signInChoice } from "@/lib/sign-in";
+import { toast } from "@/lib/toasts";
 import { enableInstantTrading } from "@/lib/session-flows";
 
 /** Room for the setup transaction itself, on top of the gas handed to the trading key. */
@@ -48,14 +51,6 @@ function passkeyError(error: unknown): string {
 const noBrowserWallet = () => typeof window === "undefined" || !("ethereum" in window) || !(window as { ethereum?: unknown }).ethereum;
 
 /**
- * HOOK for the sign-once set-up (lib/session-flows.ts): "Practice on this device, no wallet". That set-up creates a
- * practice identity on this device (a key kept here, gas paid by the relayer) and signs in with it; replace this
- * `start` with its entry point and record `signInChoice.set("device")` once it succeeds. Null: not available yet, and
- * the option says so instead of failing.
- */
-const devicePractice: { start: (() => Promise<void>) | null } = { start: null };
-
-/**
  * Signing in, then everything a new trader needs before the first order: a passkey (Face ID, Touch ID or a
  * security key; no extension, no seed phrase) or a browser wallet; gas on Arc (native USDC) from the faucet or
  * another chain; instant trading with test funds in one confirmation.
@@ -68,6 +63,9 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
   const { connectAsync, connectors } = useConnect();
   const { disconnect } = useDisconnect();
   const trading = useTradingAccount();
+  // With a healthy set-up relay: one signature, no gas, no network switch (docs/sign-to-trade.md).
+  const relay = useSetupRelay(!trading.active);
+  const [byTransaction, setByTransaction] = useState(false);
   const tx = useTx();
   const [list] = useLocalStore(passkeys);
   const credentialId = useSyncExternalStore(subscribeUnlocked, unlockedCredentialId, () => null);
@@ -110,7 +108,9 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
     if (noBrowserWallet() || !browserConnector) return;
     setBusy("browser");
     try {
-      await connectAsync({ connector: browserConnector, chainId: chain.id });
+      // The relay needs only a signature, which works on any network: no network switch then.
+      const viaRelay = relay.relay ?? (await relay.resolve());
+      await connectAsync({ connector: browserConnector, ...(viaRelay ? {} : { chainId: chain.id }) });
       signInChoice.set("browser");
     } catch (e) {
       setError(humanizeError(e));
@@ -119,21 +119,27 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
     }
   };
 
+  // "Practice on this device, no wallet" (lib/practice-owner.ts): a practice owner key kept in this browser signs its
+  // own set-up and the set-up relay sends it, with no prompt. Practice deployments only, while the relay is healthy;
+  // otherwise the note says so and points to a passkey.
+  const practiceHere = cfg.collateralIsTest && cfg.agentFactory !== null;
   const practiceOnDevice = async () => {
     setError(null);
-    const start = devicePractice.start;
-    if (!start) {
+    setDeviceNote(false);
+    setBusy("device");
+    const healthy = practiceHere ? (relay.relay ?? (await relay.resolve())) : null;
+    if (!healthy) {
+      setBusy(null);
       setDeviceNote(true);
       return;
     }
-    setBusy("device");
-    try {
-      await start();
-    } catch (e) {
-      setError(humanizeError(e));
-    } finally {
-      setBusy(null);
-    }
+    let message = "";
+    const ok = await tx.run(async (api) => (message = await practiceWithoutWallet({ cfg, chain, rpcUrls, api, relay: healthy }, trading.session)));
+    setBusy(null);
+    if (!ok) return;
+    signInChoice.set("device");
+    toast("ok", "Practice account ready", message);
+    onClose();
   };
 
   const copyAddress = async () => {
@@ -242,17 +248,21 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
               </p>
             ) : null}
           </section>
-          <section className="grid gap-2" aria-label="Practice without a wallet">
-            <button type="button" className="btn btn-ghost w-full" disabled={busy !== null} onClick={() => void practiceOnDevice()} data-testid="practice-device">
-              {busy === "device" ? <span className="spinner" aria-hidden="true" /> : null}
-              Practice on this device, no wallet
-            </button>
-            {deviceNote ? (
-              <p className="notice text-[0.8125rem]" role="status" data-testid="practice-device-note">
-                Not ready yet: this will keep a practice key on this device, for practice dollars only. Until then a passkey works the same way, with no extension and no seed phrase.
-              </p>
-            ) : null}
-          </section>
+          {practiceHere ? (
+            <section className="grid gap-2" aria-label="Practice without a wallet">
+              <button type="button" className="btn btn-ghost w-full" disabled={busy !== null} onClick={() => void practiceOnDevice()} data-testid="practice-device">
+                {busy === "device" ? <span className="spinner" aria-hidden="true" /> : null}
+                Practice on this device, no wallet
+              </button>
+              <p className="text-xs text-faint">A practice key kept in this browser owns the account: practice dollars only, nothing to install, no prompts.</p>
+              {deviceNote ? (
+                <p className="notice text-[0.8125rem]" role="status" data-testid="practice-device-note">
+                  Not available right now: the free set-up service is not answering. A passkey works the same way, with no extension and no seed phrase.
+                </p>
+              ) : null}
+              {tx.state.phase !== "idle" ? <TxStatus state={tx.state} onDismiss={tx.reset} /> : null}
+            </section>
+          ) : null}
           {error ? (
             <p role="alert" className="notice text-[0.8125rem]" data-tone="error">
               {error}
@@ -261,6 +271,10 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
         </div>
       </Sheet>
     );
+  }
+
+  if (!trading.active && !byTransaction && cfg.agentFactory && (relay.relay || relay.checking)) {
+    return <SignToTradeSheet relay={relay.relay} onClose={onClose} onUseTransaction={() => setByTransaction(true)} />;
   }
 
   // ── Signed in: gas, instant trading, funds ──

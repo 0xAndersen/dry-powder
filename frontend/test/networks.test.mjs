@@ -51,6 +51,23 @@ test("both networks: Live gets Arc mainnet defaults where the file is silent", (
   assert.equal(r.networks.practice.explorerUrl, "https://explorer.testnet.arc.io");
 });
 
+test("the set-up relay and card payments are per network; Live has no set-up relay for now", () => {
+  const r = read({
+    networks: {
+      practice: { ...practiceFile, setupRelayUrl: "https://relay.example", onrampSessionUrl: "https://onramp.example/practice" },
+      live: { ...liveFile, setupRelayUrl: "https://relay.example", onrampSessionUrl: "https://onramp.example/live" },
+    },
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.networks.practice.setupRelayUrl, "https://relay.example");
+  assert.equal(r.networks.live.setupRelayUrl, null);
+  assert.equal(r.networks.practice.onrampSessionUrl, "https://onramp.example/practice");
+  assert.equal(r.networks.live.onrampSessionUrl, "https://onramp.example/live");
+  // Never from the page's URL.
+  const query = read({ networks: { practice: practiceFile } }, "relay=https://evil.example&setupRelayUrl=https://evil.example");
+  assert.equal(query.networks.practice.setupRelayUrl, null);
+});
+
 test("URL overrides change Practice and never Live", () => {
   const r = read({ networks: { practice: practiceFile, live: liveFile } }, `engine=${A(9)}&rpc=https://example.org/rpc`);
   assert.equal(r.ok, true);

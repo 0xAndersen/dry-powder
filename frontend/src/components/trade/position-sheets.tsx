@@ -224,7 +224,7 @@ export function AddMarginSheet({
   const exit = price?.exec ? (pos.isLong ? price.exec.bid : price.exec.ask) : null;
   const removable = params ? removableMargin(view, instrument, exit, params.minMargin) : null;
   const newMargin = amount !== null ? (removing ? (pos.margin > amount ? pos.margin - amount : 0n) : pos.margin + amount) : pos.margin;
-  const liqAfter = amount !== null && amount > 0n && newMargin > 0n ? liquidationPrice(pos.entryPrice, newMargin, pos.size, pos.isLong, view.fundingOwed) : null;
+  const liqAfter = amount !== null && amount > 0n && newMargin > 0n ? liquidationPrice(pos.entryPrice, newMargin, pos.size, pos.isLong, view.fundingOwed, view.liquidationThresholdBps) : null;
   const distance = (liq: bigint | null) => (liq !== null && liq > 0n && mark !== null && mark > 0n ? ratio(absDiff(mark, liq), mark) : null);
   const before = distance(value.liquidationPrice);
   const after = distance(liqAfter);

@@ -1,6 +1,6 @@
 "use client";
 
-import { SimpleTradeAction, SimpleTradeFields, useSimpleTrade } from "@/components/simple/simple-trade";
+import { SimpleTradeAction, SimpleTradeFields, useSimpleTrade, type SimpleTradeStart } from "@/components/simple/simple-trade";
 import { Sheet } from "@/components/ui/sheet";
 import type { Instrument } from "@/lib/instruments";
 
@@ -16,6 +16,7 @@ export function TradeSheet({
   onClose,
   onPlaced,
   onSetUpInstant,
+  start,
 }: {
   instrument: Instrument;
   /** The trader's own limit (daily loss, cool-off) when it refuses new positions. */
@@ -23,8 +24,10 @@ export function TradeSheet({
   onClose: () => void;
   onPlaced: (message: string) => void;
   onSetUpInstant: () => void;
+  /** Opened from a tile's Up or Down: that side is already chosen. */
+  start?: SimpleTradeStart;
 }) {
-  const trade = useSimpleTrade(instrument, { lossLimit });
+  const trade = useSimpleTrade(instrument, { lossLimit, start });
   return (
     <Sheet
       title={trade.name}

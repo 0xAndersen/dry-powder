@@ -1,6 +1,7 @@
 import type { Hex } from "viem";
 import { assetName, feedMeta, type FeedMeta } from "./feeds";
 import { autoDecimals, fmtUtc, priceToNum } from "./format";
+import type { LeverageBand } from "./math";
 import type { Quote } from "./oracle";
 
 const ZERO_ID = `0x${"0".repeat(64)}`;
@@ -28,6 +29,12 @@ export type Instrument = {
    */
   upside: boolean;
   maxLeverage: number;
+  /** v3.3: the leverage new trades may take right now: `maxLeverage`, or less while the guardian caps it. */
+  maxLeverageNow: number;
+  /** v3.3: leverage bands, lowest first (empty: every position on the default terms; see `positionTerms`). */
+  bands: LeverageBand[];
+  /** v3.3: the most notional one position may hold (0n: no cap). */
+  maxPositionSize: bigint;
   maxOiPerSide: bigint;
   skewScale: bigint;
   longOi: bigint;
@@ -153,6 +160,8 @@ export type RawMarketView = {
     feeMode?: number;
     longMargin?: bigint;
     shortMargin?: bigint;
+    /** v3.3; absent on older deployments. */
+    maxPositionSize?: bigint;
     fundingIndex: bigint;
     settlementPrice: bigint;
     symbol: string;
@@ -160,6 +169,9 @@ export type RawMarketView = {
   fundingRate: bigint;
   hasPrice: boolean;
   price: { mid: bigint; bid: bigint; ask: bigint; publishTime: bigint };
+  /** v3.3; absent on older deployments. */
+  bands?: readonly { maxLeverage: number; liquidationThresholdBps: number; profitShareBps: number; minHold: number }[];
+  maxLeverageNow?: bigint;
 };
 
 export function toInstrument(view: RawMarketView): Instrument {
@@ -202,6 +214,9 @@ export function toInstrument(view: RawMarketView): Instrument {
     enabled: m.enabled,
     upside,
     maxLeverage: m.maxLeverage,
+    maxLeverageNow: view.maxLeverageNow !== undefined ? Number(view.maxLeverageNow) : m.maxLeverage,
+    bands: (view.bands ?? []).map((b) => ({ maxLeverage: Number(b.maxLeverage), liquidationThresholdBps: Number(b.liquidationThresholdBps), profitShareBps: Number(b.profitShareBps), minHold: Number(b.minHold) })),
+    maxPositionSize: m.maxPositionSize ?? 0n,
     maxOiPerSide: m.maxOiPerSide,
     skewScale: m.skewScale,
     longOi: m.longOi,

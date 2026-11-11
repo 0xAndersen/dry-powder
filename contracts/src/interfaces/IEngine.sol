@@ -10,6 +10,7 @@ import {IRewardToken} from "./IRewardToken.sol";
 import {PythOracle} from "../PythOracle.sol";
 import {
     FeeMode,
+    LeverageBand,
     LimitParams,
     Market,
     MarketConfig,
@@ -107,6 +108,17 @@ interface IEngine is IPerpEngine {
 
     function setReferralParams(uint256 referralShareBps_, uint256 referralDiscountBps_) external;
 
+    function setLeverageBands(bytes32 marketId, LeverageBand[] calldata bands) external;
+
+    function setMaxPositionSize(bytes32 marketId, uint256 maxPositionSize) external;
+
+    function setGuardian(address guardian_) external;
+
+    /// @notice Guardian or owner: caps opens and increases at `maxLeverage` for `duration` seconds (at most 1 hour).
+    function setLeverageGuard(bytes32 marketId, uint16 maxLeverage, uint32 duration) external;
+
+    function clearLeverageGuard(bytes32 marketId) external;
+
     function pause() external;
 
     function unpause() external;
@@ -128,6 +140,15 @@ interface IEngine is IPerpEngine {
     function fundingRate(bytes32 marketId) external view returns (int256);
 
     function currentFundingIndex(bytes32 marketId) external view returns (int256);
+
+    function getLeverageBands(bytes32 marketId) external view returns (LeverageBand[] memory);
+
+    function guardian() external view returns (address);
+
+    function quoteTerms(address trader, bytes32 marketId, uint256 size, uint256 margin)
+        external
+        view
+        returns (uint256 liquidationThresholdBps, uint256 profitShareBps, uint256 minHold);
 
     // ───────────────────────────── Public state ─────────────────────────────
 

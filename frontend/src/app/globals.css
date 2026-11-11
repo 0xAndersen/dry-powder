@@ -1390,6 +1390,47 @@
     transform: scale(0.985);
   }
 
+  .s-tile-main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 0;
+    text-align: left;
+  }
+
+  /* Up / Down straight from the tile: one tap picks the market and the side. */
+  .s-tile-dirs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.375rem;
+    margin-top: 0.15rem;
+  }
+
+  .s-tile-dir {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
+    height: 2.1rem;
+    border-radius: 10px;
+    border: 1px solid var(--color-line);
+    background: var(--color-raised);
+    color: var(--color-text);
+    font-size: 0.8125rem;
+    font-weight: 650;
+    transition: border-color 120ms, color 120ms;
+  }
+
+  .s-tile-dir[data-dir="up"]:hover {
+    border-color: var(--color-long);
+    color: var(--color-long);
+  }
+
+  .s-tile-dir[data-dir="down"]:hover {
+    border-color: var(--color-short);
+    color: var(--color-short);
+  }
+
   /* Turbo: the one loud mark on a tile is its leverage. */
   .s-turbo {
     padding: 0.05rem 0.45rem;

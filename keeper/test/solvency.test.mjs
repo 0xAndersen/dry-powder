@@ -209,9 +209,13 @@ const VIEW_MARKET = (m) => ({
     feeMode: m.feeMode,
     lastFundingTime: BigInt(TIME - 100),
     expiry: BigInt(m.expiry),
+    bandCount: 0,
+    guardLeverage: 0,
+    guardUntil: 0n,
     feedId: m.feedId,
     quoteFeedId: ZERO32,
     maxOiPerSide: m.maxOiPerSide,
+    maxPositionSize: 0n,
     skewScale: usd(500_000),
     longOi: m.longOi,
     shortOi: m.shortOi,
@@ -226,6 +230,8 @@ const VIEW_MARKET = (m) => ({
   fundingRate: 0n,
   hasPrice: m.hasPrice,
   price: { mid: m.mid, bid: m.mid, ask: m.mid, publishTime: BigInt(m.publishTime) },
+  bands: [],
+  maxLeverageNow: 1000n,
 });
 
 const ORDER = (o) => ({

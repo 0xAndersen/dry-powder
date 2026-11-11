@@ -37,6 +37,9 @@ function networkFrom(d) {
     // publishable key. Per network: Practice's card tab offers the practice deposit, Live's real purchases.
     ...(d.onrampSessionUrl ? { onrampSessionUrl: d.onrampSessionUrl } : {}),
     ...(d.rampHostApiKey ? { rampHostApiKey: d.rampHostApiKey } : {}),
+    // The one-signature set-up relay (ops/setup-relay, docs/sign-to-trade.md); without it Practice asks the hosted
+    // keeper. Live has none for now (the app ignores one there).
+    ...(d.setupRelayUrl ? { setupRelayUrl: d.setupRelayUrl } : {}),
   };
 }
 

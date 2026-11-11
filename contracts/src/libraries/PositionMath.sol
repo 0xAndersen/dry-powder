@@ -14,10 +14,34 @@ library PositionMath {
 
     uint256 internal constant BPS = 10_000;
     int256 internal constant FUNDING_PRECISION = 1e18;
-    /// @dev A position is liquidated once its loss (price move plus funding) reaches this share of margin.
+    /// @dev A position is liquidated once its loss (price move plus funding) reaches this share of margin, unless its
+    ///      leverage band set a threshold of its own (`Position.liquidationThresholdBps`).
     uint256 internal constant LIQUIDATION_THRESHOLD_BPS = 9_000;
     /// @dev Scale of the per-market unit counters used for mark-to-market.
     uint256 internal constant UNIT_PRECISION = 1e36;
+
+    /// @dev The loss, in bps of margin, that liquidates `pos`: its band's, or the default where it has none.
+    function liquidationThreshold(Position memory pos) internal pure returns (uint256) {
+        uint256 bps = pos.liquidationThresholdBps;
+        return bps == 0 ? LIQUIDATION_THRESHOLD_BPS : bps;
+    }
+
+    /// @dev The share of a winning close's profit the house keeps from `pos` in an Upside market, before any referral
+    ///      discount: its band's, or the engine's `profitShareBps` (`defaultShare`) where it has none.
+    function profitShare(Position memory pos, uint256 defaultShare) internal pure returns (uint256) {
+        uint256 bps = pos.profitShareBps;
+        return bps == 0 ? defaultShare : bps;
+    }
+
+    /// @dev A market's leverage cap for new risk at time `now`: `maxLeverage`, or the guardian's lower cap while
+    ///      it lasts (`now < guardUntil`, block time in whole seconds).
+    function maxLeverageAt(uint256 maxLeverage, uint256 guardLeverage, uint256 guardUntil, uint256 now_)
+        internal
+        pure
+        returns (uint256)
+    {
+        return now_ < guardUntil && guardLeverage < maxLeverage ? guardLeverage : maxLeverage;
+    }
 
     /// @dev Funding owed by the position since entry; negative when the position is owed funding.
     function fundingOwed(Position memory pos, int256 fundingIndex) internal pure returns (int256 owed) {
@@ -41,7 +65,7 @@ library PositionMath {
     }
 
     function isLiquidatable(Position memory pos, uint256 price, int256 fundingIndex) internal pure returns (bool) {
-        return pnl(pos, price, fundingIndex) <= -((pos.margin * LIQUIDATION_THRESHOLD_BPS) / BPS).toInt256();
+        return pnl(pos, price, fundingIndex) <= -((pos.margin * liquidationThreshold(pos)) / BPS).toInt256();
     }
 
     /// @dev Entry funding index of a position of `size` at `index` after `added` more is opened at
@@ -67,7 +91,7 @@ library PositionMath {
     function liquidationPrice(Position memory pos, int256 fundingIndex) internal pure returns (uint256) {
         // Price loss the position can still absorb before it hits the threshold; negative once funding has
         // taken it past the threshold, in which case it is the price gain it needs to stay alive.
-        int256 room = ((pos.margin * LIQUIDATION_THRESHOLD_BPS) / BPS).toInt256() - fundingOwed(pos, fundingIndex);
+        int256 room = ((pos.margin * liquidationThreshold(pos)) / BPS).toInt256() - fundingOwed(pos, fundingIndex);
         int256 size = pos.size.toInt256();
         int256 scaled = pos.isLong ? size - room : size + room;
         if (scaled <= 0) return 0;

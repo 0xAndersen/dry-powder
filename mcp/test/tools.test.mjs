@@ -38,7 +38,8 @@ class FakeContext extends Context {
     const reads = {
       getMarkets: () => [
         { id: id("2"), market: market("BTC-USD", 0, 1000), fundingRate: 0n, hasPrice: true, price },
-        { id: id("3"), market: market("BTC-USD-TURBO", 1, 5000), fundingRate: 0n, hasPrice: true, price },
+        // v3.3: with `bands` the Turbo market is banded (and the guardian may cap it: `maxLeverageNow`).
+        { id: id("3"), market: { ...market("BTC-USD-TURBO", 1, 5000), maxPositionSize: c.maxPositionSize ?? 0n }, fundingRate: 0n, hasPrice: true, price, ...(c.bands ? { bands: c.bands, maxLeverageNow: c.maxLeverageNow ?? 5000n } : {}) },
       ],
       getTraderPositions: () => [],
       getTraderOrders: () => [[], []],
@@ -98,6 +99,38 @@ test("dp_quote on a Turbo market: no fee unless you win, and the share", async (
   const stop = await call("dp_quote", { market: "BTC-USD-TURBO", side: "long", sizeUsd: "50000", leverage: 5000, stopLoss: "99970" });
   assert.equal(stop.stopPastLiquidation, true);
   assert.match(stop.notes, /past the liquidation price/);
+});
+
+// contracts/script/Deploy.s.sol turboBands(false): the BTC Turbo schedule.
+const BANDS = [[1000, 9000, 2000, 5], [2000, 9000, 2600, 10], [3000, 8000, 2600, 10], [5000, 8000, 4200, 10]].map(([maxLeverage, liquidationThresholdBps, profitShareBps, minHold]) => ({ maxLeverage, liquidationThresholdBps, profitShareBps, minHold }));
+
+test("dp_quote in a banded Turbo market (v3.3): the band's share, threshold and hold; the guardian's cap and the position cap", async () => {
+  const call = await connect({}, { bands: BANDS, maxPositionSize: usd(60_000) });
+  const q = await call("dp_quote", { market: "BTC-TURBO", side: "long", sizeUsd: "50000", leverage: 5000 });
+  assert.equal(q.profitSharePct, 42);
+  assert.match(q.fees, /42% of its profit/);
+  assert.equal(q.liquidationAtLossPct, 80);
+  assert.equal(q.liquidationMovePct, 0.016);
+  assert.equal(q.approxLiquidationPrice, 99_984);
+  assert.equal(q.minHoldSeconds, 10);
+  assert.match(q.notes, /cannot be closed for 10 s/);
+  assert.equal(q.maxProfitUsd, 58);
+  assert.equal(q.houseShareAtProfitCapUsd, 42);
+  const low = await call("dp_quote", { market: "BTC-TURBO", side: "long", sizeUsd: "10000", leverage: 1000 });
+  assert.equal(low.profitSharePct, 20);
+  assert.equal(low.liquidationAtLossPct, 90);
+  assert.equal(low.minHoldSeconds, 5, "the 1000x band holds 5 s");
+  assert.match(low.notes, /cannot be closed for 5 s/);
+  const turbo = (await call("dp_markets")).markets.find((m) => m.symbol === "BTC-USD-TURBO");
+  assert.deepEqual(turbo.leverageBands[3], { upToLeverage: 5000, liquidationAtLossPct: 80, houseSharePct: 42, minHoldSeconds: 10 });
+  assert.equal(turbo.maxPositionUsd, 60_000);
+  assert.equal((await call("dp_quote", { market: "BTC-TURBO", side: "long", sizeUsd: "70000", leverage: 5000 })).error.code, "POSITION_TOO_LARGE");
+
+  const capped = await connect({}, { bands: BANDS, maxLeverageNow: 1000n });
+  const e =(await capped("dp_quote", { market: "BTC-TURBO", side: "long", sizeUsd: "20000", leverage: 2000 })).error;
+  assert.equal(e.code, "LEVERAGE_OUT_OF_RANGE");
+  assert.match(e.message, /capped at 1000 for now/);
+  assert.equal((await capped("dp_markets")).markets.find((m) => m.symbol === "BTC-USD-TURBO").maxLeverageNow, 1000);
 });
 
 test("dp_quote with a referrer shows 19%; Standard markets show their fees", async () => {

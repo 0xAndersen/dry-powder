@@ -12,6 +12,7 @@ import {IEngine} from "./interfaces/IEngine.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {OpenParams, LimitParams, OrderType, Position} from "./Types.sol";
+import {TextFormat} from "./libraries/TextFormat.sol";
 
 /// @title AgentAccount
 /// @notice A trading account owned by one wallet that AI agents (or any bot) can trade from but never withdraw
@@ -322,16 +323,18 @@ contract AgentAccount is Multicall {
 ///         anyone may send and pay the gas for ({createAccountWithAgentBySig}), so a new trader needs no gas and no
 ///         network switch to start.
 /// @dev The signed set-up is a `personal_sign` (EIP-191) message rather than EIP-712 typed data, because wallets
-///      sign EIP-712 only for the chain they are on: a fixed text a wallet shows as it is, then a hash that binds
-///      every parameter, this chain and this factory ({setupMessage}).
+///      sign EIP-712 only for the chain they are on. A wallet shows the message as it is, so the message spells out
+///      what the owner approves (the key, its leverage and margin caps, when it ends), then a hash that binds every
+///      parameter, this chain and this factory ({setupMessage}). A page that asks for another key or a wider
+///      policy has to show it in the wallet, not only inside the hash.
 contract AgentAccountFactory {
     /// @notice keccak256 of the set-up's type string, the first word {setupHash} hashes.
     bytes32 public constant SETUP_TYPEHASH = keccak256(
         "DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint256 nonce,uint256 deadline)"
     );
-    /// @dev What the owner reads before signing; {setupMessage} appends the set-up's hash to it.
-    bytes private constant SETUP_TEXT =
-        "Dry Powder\nLet a trading key on this device trade for you. It can never withdraw.\n\nApproval ";
+    /// @dev The lines every set-up message starts with; {setupMessage} follows them with the key, its policy and
+    ///      the set-up's hash.
+    bytes private constant SETUP_TEXT = "Dry Powder\nLet this trading key trade for you. It can never withdraw.\n\n";
 
     /// @notice The collateral each account approves to the engine.
     IERC20 public immutable usdc;
@@ -391,10 +394,10 @@ contract AgentAccountFactory {
     /// @param owner The wallet that owns the account and signed {setupMessage} for these parameters, its current
     ///        {nonces} entry and `deadline`, with `personal_sign` (EIP-191). A wallet that is a contract is asked
     ///        through ERC-1271.
-    /// @param agent The trading key to approve (the message calls it "a trading key on this device").
-    /// @param expiry Unix time the approval ends.
-    /// @param maxLeverage Largest leverage the key may open, in whole multiples.
-    /// @param maxMargin Largest margin per call, in 6-decimal USDC.
+    /// @param agent The trading key to approve; the message shows its address.
+    /// @param expiry Unix time the approval ends; the message shows the UTC minute it falls in.
+    /// @param maxLeverage Largest leverage the key may open, in whole multiples; the message shows it.
+    /// @param maxMargin Largest margin per call, in 6-decimal USDC; the message shows it in USDC.
     /// @param deadline Last Unix time the signature may be used.
     /// @param signature The owner's signature: 65 bytes `r, s, v` for a key, whatever its ERC-1271 check takes
     ///        for a contract.
@@ -449,10 +452,25 @@ contract AgentAccountFactory {
         );
     }
 
-    /// @notice The exact bytes `owner` signs with `personal_sign` (EIP-191) to approve `agent`:
-    ///         "Dry Powder\nLet a trading key on this device trade for you. It can never withdraw.\n\nApproval "
-    ///         followed by {setupHash} as 0x-prefixed lowercase hex. Apps and relayers can check what they show
-    ///         against it. Pass the owner's current {nonces} entry as `nonce`.
+    /// @notice The exact bytes `owner` signs with `personal_sign` (EIP-191) to approve `agent`. A wallet shows them as
+    ///         they are, so they say what is approved, in eight lines joined by "\n" (no newline at the end):
+    ///
+    ///             Dry Powder
+    ///             Let this trading key trade for you. It can never withdraw.
+    ///
+    ///             Key: <agent>
+    ///             Up to <maxLeverage>x and <maxMargin> USDC an order
+    ///             Until <expiry> UTC
+    ///
+    ///             Approval <setupHash>
+    ///
+    ///         `agent` is 0x and 40 lowercase hex digits; `maxLeverage` is in base 10; `maxMargin` is in whole USDC,
+    ///         with a fraction only when it is not zero and without trailing zeros (1000000000 is "1000", 1500000 is
+    ///         "1.5", 1 is "0.000001"); `expiry` is the UTC minute it falls in, "YYYY-MM-DD HH:MM", the year in full
+    ///         after 9999 ({TextFormat}); {setupHash} is 0x and 64 lowercase hex digits. The hash comes last and
+    ///         binds every parameter, also those the text leaves out: the owner (who signs), the nonce, the deadline,
+    ///         this chain and this factory. Apps and relayers can check what they show against it. Pass the owner's
+    ///         current {nonces} entry as `nonce`.
     function setupMessage(
         address owner,
         address agent,
@@ -463,7 +481,19 @@ contract AgentAccountFactory {
         uint256 deadline
     ) public view returns (bytes memory) {
         bytes32 hash = setupHash(owner, agent, expiry, maxLeverage, maxMargin, nonce, deadline);
-        return bytes.concat(SETUP_TEXT, bytes(Strings.toHexString(uint256(hash), 32)));
+        return bytes.concat(
+            SETUP_TEXT,
+            "Key: ",
+            bytes(Strings.toHexString(agent)),
+            "\nUp to ",
+            bytes(Strings.toString(maxLeverage)),
+            "x and ",
+            bytes(TextFormat.usdc(maxMargin)),
+            " USDC an order\nUntil ",
+            bytes(TextFormat.utcMinute(expiry)),
+            " UTC\n\nApproval ",
+            bytes(Strings.toHexString(uint256(hash), 32))
+        );
     }
 
     /// @notice Address the account of `owner` has, or will have once created.

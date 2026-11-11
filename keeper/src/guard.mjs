@@ -12,24 +12,29 @@
 // The study found the guard catches ~99% of the spike windows in which a 5000x band priced for the volatile day turns
 // negative for the house, at ~6% false-alarm time. It is spike insurance, not a substitute for pricing the bands.
 
-/** The engine's guardian entry points: kept here, and only here, so their names can follow the contract. */
+/** The engine's guardian entry points (PerpEngineExt.setLeverageGuard and clearLeverageGuard, v3.3): kept here, and
+ *  only here, so their names can follow the contract. */
 export const GUARD_ABI = [
   {
     type: "function",
-    name: "guardMaxLeverage",
+    name: "setLeverageGuard",
     stateMutability: "nonpayable",
     inputs: [
       { name: "marketId", type: "bytes32" },
-      { name: "cap", type: "uint16" },
-      { name: "until", type: "uint64" },
+      { name: "maxLeverage", type: "uint16" },
+      { name: "duration", type: "uint32" },
     ],
     outputs: [],
   },
-  { type: "function", name: "clearGuard", stateMutability: "nonpayable", inputs: [{ name: "marketId", type: "bytes32" }], outputs: [] },
+  { type: "function", name: "clearLeverageGuard", stateMutability: "nonpayable", inputs: [{ name: "marketId", type: "bytes32" }], outputs: [] },
 ];
+/** The longest one guardian call can cap a market (PerpEngineBase.MAX_GUARD_DURATION). */
+export const MAX_GUARD_SECONDS = 3_600;
+/** The engine caps a market for `duration` seconds from the block that runs the call (at least 1, at most an hour),
+ *  not until a given time: the controller's `until` (chain seconds) is sent as the seconds from `chainNow` to it. */
 export const guardCalls = {
-  arm: (marketId, cap, until) => ({ functionName: "guardMaxLeverage", args: [marketId, cap, BigInt(until)] }),
-  clear: (marketId) => ({ functionName: "clearGuard", args: [marketId] }),
+  arm: (marketId, cap, until, chainNow) => ({ functionName: "setLeverageGuard", args: [marketId, cap, Math.min(MAX_GUARD_SECONDS, Math.max(1, Math.round(until - chainNow)))] }),
+  clear: (marketId) => ({ functionName: "clearLeverageGuard", args: [marketId] }),
 };
 
 export const SECONDS_PER_YEAR = 365.25 * 86_400;
@@ -86,6 +91,8 @@ export function makeVolSignal({ annualVol, etaBp = 0.5, halfLifeS = 30, theta = 
  * calm market is cleared once after the cool-down (a guard left armed by a previous run must not outlive the calm).
  */
 export function makeGuardController({ cap = 1000, holdS = 3_000, rearmS = 600, cooldownS = 60, now = Date.now } = {}) {
+  // One call caps a market for an hour at most: a longer hold would leave the engine's cap lapsing before re-arming.
+  holdS = Math.min(holdS, MAX_GUARD_SECONDS);
   const state = new Map(); // id -> { symbol, tripped: null | boolean, until, hotAt, reasons, pending, failures, retryAt }
   const started = now();
   const of = (m) => {

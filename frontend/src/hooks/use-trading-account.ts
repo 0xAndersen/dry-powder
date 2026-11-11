@@ -72,7 +72,8 @@ export function useTradingAccount(): TradingAccount {
     const ownerKey = session?.owner.toLowerCase();
     const preferAccount = ownerKey ? tradeFromFor(modes, cfg.chainId, ownerKey, cfg.network === "practice") !== "wallet" : false;
     const ownerConnected = session !== null && wallet.connected && wallet.address?.toLowerCase() === ownerKey;
-    // With a wallet connected that is not the owner, never trade from someone else's stored session.
+    // With a wallet connected that is not the owner, never trade from someone else's stored session. The wallet's
+    // network does not matter: the key signs on the app's own RPC (a wallet set up by signature never switches).
     const walletMismatch = wallet.connected && !ownerConnected;
     return {
       supported,
@@ -85,8 +86,8 @@ export function useTradingAccount(): TradingAccount {
       lowGas: gas.data !== undefined && gas.data.value < SESSION_GAS_LOW,
       balance,
       preferAccount,
-      active: approved && preferAccount && !walletMismatch && !wallet.wrongNetwork,
+      active: approved && preferAccount && !walletMismatch,
       ownerConnected,
     };
-  }, [factory, reads.data, block.data, session, modes, wallet.connected, wallet.address, wallet.wrongNetwork, gas.data, cfg.chainId, cfg.network]);
+  }, [factory, reads.data, block.data, session, modes, wallet.connected, wallet.address, gas.data, cfg.chainId, cfg.network]);
 }

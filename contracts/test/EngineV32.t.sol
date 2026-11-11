@@ -4,8 +4,9 @@ pragma solidity 0.8.28;
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {Base} from "./Base.t.sol";
+import {Deploy} from "../script/Deploy.s.sol";
 import {PerpEngineBase} from "../src/PerpEngineBase.sol";
-import {FeeMode, LimitParams, Market, MarketConfig, Order, OrderType, Position} from "../src/Types.sol";
+import {FeeMode, LeverageBand, LimitParams, Market, MarketConfig, Order, OrderType, Position} from "../src/Types.sol";
 
 /// @notice v3.2: Upside ("no fee unless you win") markets up to 5000x, exposure-based vault caps, order expiry,
 ///         margin removal, referrals, and DRY on net results.
@@ -220,32 +221,76 @@ contract EngineV32Test is Base {
         _assertEngineSolvent();
     }
 
-    /// Why BTC and ETH Turbo launch at 1000x. Between two keeper ticks the price can run past a liquidation: the
-    /// liquidated leg of a hedged pair loses only its margin while the other leg keeps the whole move, and Turbo has no
-    /// spread or fee to absorb it. One basis point past the liquidation price (about what a ~3 s keeper tick adds on
-    /// bitcoin) is half a margin at 5000x, so the pair ends ahead even after the 20% share; at 1000x it is a tenth of
-    /// a margin and the pair loses.
-    function test_upside_hedgedPairKeepsTheOvershoot_at5000x() public {
-        assertEq(_hedgedPairResult(5000), 0.9e6); // +14 on the short, less 2.8 of share, less 0.3 of keeper fees
+    /// Why BTC and ETH Turbo are priced by leverage band (v3.3). Between two keeper actions the price can run past a
+    /// liquidation: the liquidated leg of a hedged pair loses only its margin while the other leg keeps the whole move,
+    /// and Turbo has no spread or fee to absorb it. One basis point past the liquidation price is half a margin at
+    /// 5000x: on the v3.2 terms (liquidation at 90%, 20% of a win) the pair ends ahead even after the share. The
+    /// deployed 5000x band liquidates at 80% and keeps 42% of a win, and the pair loses.
+    function test_upside_hedgedPairLosesTheOvershoot_at5000x() public {
+        _useDeployBands();
+        // Liquidated at 99,984 (80% of 10 is 8); one basis point on, the short has made 13, less 5.46 of share, the
+        // long has lost its 10, and three keeper orders cost 0.3.
+        assertEq(_hedgedPairResult(5000, false), -2.76e6);
     }
 
     function test_upside_hedgedPairLosesTheOvershoot_at1000x() public {
-        assertEq(_hedgedPairResult(1000), -2.3e6); // +10 on the short, less 2 of share, less 0.3 of keeper fees
+        _useDeployBands();
+        assertEq(_hedgedPairResult(1000, false), -2.3e6); // +10 on the short, less 2 of share, less 10, less 0.3
     }
 
-    /// @dev Alice long and bob short, 10 of margin each at `lev`; bitcoin falls through alice's liquidation price and
-    ///      one basis point beyond; alice is liquidated there and bob closes there. The pair's net, in USDC.
-    function _hedgedPairResult(uint256 lev) internal returns (int256 net) {
-        uint256 before = _bal(alice) + _bal(bob);
+    /// The same pair on the v3.2 terms, which a market without bands keeps: at 5000x it keeps the overshoot.
+    function test_upside_hedgedPairKeepsTheOvershoot_at5000xWithoutBands() public {
+        assertEq(_hedgedPairResult(5000, false), 0.9e6); // +14 on the short, less 2.8 of share, less 10, less 0.3
+    }
+
+    /// The farm's best case: both legs referred by its own third account, so the house keeps 85.5% of each share.
+    /// It still loses in every band of the deployed schedule.
+    function test_upside_hedgedPairLosesInEveryBand_selfReferred() public {
+        _useDeployBands();
+        uint16[4] memory levs = [uint16(1000), 2000, 3000, 5000];
+        // 1000x: +10, share 2 -> 1.9 of which 0.19 back; 2000x and 3000x: +11, share 2.86 -> 2.717, 0.2717 back;
+        // 5000x: +13, share 5.46 -> 5.187, 0.5187 back. Each less 10 of margin and 0.3 of keeper fees.
+        int256[4] memory want = [int256(-2.01e6), -1.7453e6, -1.7453e6, -1.9683e6];
+        for (uint256 i; i < 4; ++i) {
+            assertEq(_hedgedPairResult(levs[i], true), want[i]);
+        }
+    }
+
+    /// @dev The deployed BTC Turbo schedule (script/Deploy.s.sol) on this market.
+    function _useDeployBands() internal {
+        LeverageBand[] memory bands = new Deploy().turboBands(false);
+        vm.prank(owner);
+        engine.setLeverageBands(TURBO, bands);
+    }
+
+    /// @dev Alice long and bob short, 10 of margin each at `lev`; bitcoin falls through alice's liquidation price (at
+    ///      her own threshold) and one basis point beyond; alice is liquidated there and bob closes there once his
+    ///      hold allows. With `selfReferred` both are referred by carol, the pair's third account. The pair's net in
+    ///      USDC, carol's referral earnings included.
+    function _hedgedPairResult(uint256 lev, bool selfReferred) internal returns (int256 net) {
+        if (selfReferred && engine.referrerOf(alice) == address(0)) {
+            vm.prank(alice);
+            engine.setReferrer(carol);
+            vm.prank(bob);
+            engine.setReferrer(carol);
+        }
+        uint256 before = _bal(alice) + _bal(bob) + engine.claimable(carol);
         uint256 size = 10e6 * lev;
         bytes32 longKey = _turbo(alice, true, 10e6, size, 100_000, 0);
         _turbo(bob, false, 10e6, size, 100_000, 0);
-        uint256 low = 100_000 - (100_000 * 9) / (lev * 10) - 10; // 90% of margin, then one basis point more
-        _setPrice(BTC, int64(uint64(low * 1e8)), 0, -8);
+        (,, uint256 liq,) = lens.getPositionState(longKey, 0);
+        int64 low = int64(uint64(liq / 1e10)) - 10e8; // 8 decimals, one basis point (10 dollars) past it
+        _setPrice(BTC, low, 0, -8);
         vm.prank(keeper);
         engine.liquidateBatch(_keys(longKey), _noBytes());
-        _closeVia(bob, TURBO, low, 0);
-        net = int256(_bal(alice) + _bal(bob)) - int256(before);
+        Position memory short_ = engine.getPosition(bob, TURBO);
+        vm.prank(bob);
+        uint256 closeId = engine.setTriggerOrder(TURBO, OrderType.Close, 0, 0);
+        uint256 heldUntil = uint256(short_.openedAt) + short_.minHold;
+        vm.warp((heldUntil > vm.getBlockTimestamp() ? heldUntil : vm.getBlockTimestamp()) + 1);
+        _publish(BTC, low, 0, -8);
+        _exec(closeId);
+        net = int256(_bal(alice) + _bal(bob) + engine.claimable(carol)) - int256(before);
         _assertEngineSolvent();
     }
 

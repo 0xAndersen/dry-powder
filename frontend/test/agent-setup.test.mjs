@@ -24,10 +24,15 @@ const paramsOf = (v) => ({
   deadline: BigInt(v.deadline),
 });
 
+/** The layout AgentAccountFactory.setupMessage documents: the text, the key, the policy, a blank line, the hash. */
+const LAYOUT =
+  /^Dry Powder\nLet this trading key trade for you\. It can never withdraw\.\n\nKey: 0x[0-9a-f]{40}\nUp to [1-9][0-9]*x and (0|[1-9][0-9]*)(\.[0-9]{0,5}[1-9])? USDC an order\nUntil [1-9][0-9]{3,}-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9] UTC\n\nApproval 0x[0-9a-f]{64}$/;
+
 test("the type hash and the text are the factory's", () => {
   assert.equal(AGENT_SETUP_TYPEHASH, fixture.typehash);
   assert.equal(AGENT_SETUP_TEXT, fixture.text);
-  assert.equal(fixture.vectors.length, 2);
+  assert.equal(fixture.vectors.length, 5);
+  assert.equal(fixture.messages.length, 24);
 });
 
 for (const v of fixture.vectors) {
@@ -38,7 +43,9 @@ for (const v of fixture.vectors) {
     assert.equal(message, v.message);
     assert.equal(toHex(message), v.messageHex);
     assert.equal(hashMessage(message), v.digest);
-    assert.match(message, /^Dry Powder\nLet a trading key on this device trade for you\. It can never withdraw\.\n\nApproval 0x[0-9a-f]{64}$/);
+    assert.match(message, LAYOUT);
+    assert.ok(message.startsWith(`${AGENT_SETUP_TEXT}Key: ${v.agent.toLowerCase()}\nUp to ${v.maxLeverage}x and `));
+    assert.ok(message.endsWith(`\n\nApproval ${v.hash}`));
   });
 
   test(`${v.name}: personal_sign of the message gives the signature the factory accepted`, async () => {
@@ -50,10 +57,72 @@ for (const v of fixture.vectors) {
   });
 }
 
+test("the factory's messages for pseudo-random keys and policies, byte for byte", () => {
+  for (const [i, m] of fixture.messages.entries()) {
+    const message = agentSetupMessage(paramsOf(m));
+    assert.equal(message, m.message, `messages[${i}]`);
+    assert.match(message, LAYOUT, `messages[${i}]`);
+  }
+});
+
+test("margins, times and keys read as the factory writes them", () => {
+  const p = paramsOf(fixture.vectors[0]);
+  const lines = (change) => agentSetupMessage({ ...p, ...change }).split("\n");
+  const margin = (maxMargin) => lines({ maxMargin })[4];
+  assert.equal(margin(1_000_000_000n), "Up to 50x and 1000 USDC an order");
+  assert.equal(margin(1_500_000n), "Up to 50x and 1.5 USDC an order");
+  assert.equal(margin(1n), "Up to 50x and 0.000001 USDC an order");
+  assert.equal(margin(100_000n), "Up to 50x and 0.1 USDC an order");
+  assert.equal(margin(1_010_000n), "Up to 50x and 1.01 USDC an order");
+  assert.equal(margin(2n ** 128n - 1n), "Up to 50x and 340282366920938463463374607431768.211455 USDC an order");
+  const until = (expiry) => lines({ expiry })[5];
+  assert.equal(until(0n), "Until 1970-01-01 00:00 UTC");
+  assert.equal(until(59), "Until 1970-01-01 00:00 UTC");
+  assert.equal(until(951_782_400n), "Until 2000-02-29 00:00 UTC");
+  assert.equal(until(951_868_800n), "Until 2000-03-01 00:00 UTC");
+  assert.equal(until(4_107_542_400n), "Until 2100-03-01 00:00 UTC");
+  assert.equal(until(1_794_441_599n), "Until 2026-11-11 23:59 UTC");
+  assert.equal(until(1_794_441_600n), "Until 2026-11-12 00:00 UTC");
+  assert.equal(until(253_402_300_799n), "Until 9999-12-31 23:59 UTC");
+  assert.equal(until(253_402_300_800n), "Until 10000-01-01 00:00 UTC");
+  assert.equal(until(2n ** 64n - 1n), "Until 584554051223-11-09 07:00 UTC");
+  assert.equal(lines({ maxLeverage: 65_535 })[4], "Up to 65535x and 500 USDC an order");
+  assert.equal(lines({ agent: "0x0000000000000000000000000000000000C0FFEE" })[3], "Key: 0x0000000000000000000000000000000000c0ffee");
+});
+
+test("any time reads as JavaScript's date of that minute, any margin as its digits with the point six from the end", () => {
+  const p = paramsOf(fixture.vectors[0]);
+  let seed = 0x5eed; // mulberry32: the same draws on every run
+  const next = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (t ^ (t >>> 14)) >>> 0;
+  };
+  const random = (bits) => {
+    let r = 0n;
+    for (let i = 0; i < bits; i += 32) r = (r << 32n) | BigInt(next());
+    return r >> BigInt(Math.ceil(bits / 32) * 32 - (1 + (next() % bits))); // 1 to `bits` bits
+  };
+  const two = (n) => String(n).padStart(2, "0");
+  for (let i = 0; i < 500; i++) {
+    const expiry = random(43) % 8_640_000_000_001n; // up to JavaScript's last date, in 275760
+    const d = new Date(Number(expiry) * 1000);
+    const date = `${String(d.getUTCFullYear()).padStart(4, "0")}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+    const maxMargin = random(128);
+    const digits = maxMargin.toString().padStart(7, "0");
+    const decimals = digits.slice(-6).replace(/0+$/, "");
+    const usdc = decimals ? `${digits.slice(0, -6)}.${decimals}` : digits.slice(0, -6);
+    const lines = agentSetupMessage({ ...p, expiry, maxMargin }).split("\n");
+    assert.equal(lines[5], `Until ${date} UTC`, `expiry ${expiry}`);
+    assert.equal(lines[4], `Up to 50x and ${usdc} USDC an order`, `maxMargin ${maxMargin}`);
+  }
+});
+
 test("values the contract cannot take are refused", () => {
   const p = paramsOf(fixture.vectors[0]);
-  assert.throws(() => agentSetupHash({ ...p, maxLeverage: 65_536 }), RangeError);
-  assert.throws(() => agentSetupHash({ ...p, expiry: 2n ** 64n }), RangeError);
-  assert.throws(() => agentSetupHash({ ...p, maxMargin: -1n }), RangeError);
-  assert.throws(() => agentSetupHash({ ...p, deadline: 1.5 }), RangeError);
+  for (const bad of [{ maxLeverage: 65_536 }, { expiry: 2n ** 64n }, { maxMargin: -1n }, { deadline: 1.5 }]) {
+    assert.throws(() => agentSetupHash({ ...p, ...bad }), RangeError);
+    assert.throws(() => agentSetupMessage({ ...p, ...bad }), RangeError);
+  }
 });
