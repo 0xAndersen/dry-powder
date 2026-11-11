@@ -22,9 +22,10 @@ every trade at the oracle price, so there is no order book: any size up to the m
   2500x) charge no fee unless you win: nothing to open or close, fills at the mid, and a winning close pays the
   house a share of its profit (20% up to 1000x; 5% less with a referrer). Always tell the user that share.
 - BTC and ETH Turbo price leverage by band: above 1000x the house keeps more of a win (up to 42% on BTC and 48% on
-  ETH at 5000x), positions above 2000x are liquidated at an 80% loss of margin instead of 90%, and above 1000x a
-  position cannot be closed for 10 s after it fills (liquidation does not wait). dp_quote states the band's terms.
-  A band above the market's maxLeverage (dp_markets) is listed but not open yet.
+  ETH at 5000x), positions above 2000x are liquidated at an 80% loss of margin instead of 90%, and a position
+  cannot be closed for 5 s after it fills, 10 s above 1000x (liquidation does not wait). dp_quote states the band's
+  terms. A band above the market's maxLeverage (dp_markets) is listed but not open yet: BTC and ETH Turbo open at
+  2000x.
 - Positions are liquidated once losses reach 90% of margin (a 0.09% move at 1000x), or their band's threshold (80%:
   0.016% at 5000x). Profit per position is capped at 10x margin. The most a trade can lose is its margin plus fees.
 - Guardrails: per-order notional cap, max leverage, allowed markets, slippage cap and a price band. Strategies

@@ -64,7 +64,7 @@ assert.equal(await dp.waitForFill(closed.orderId, 60_000), "done");
 assert.equal(await posIn(dp, btc), undefined, "the close order closed the position");
 step("closed through the keeper");
 
-// 2. Turbo at 5000x (the euro: BTC and ETH Turbo open at 3000x, their 5000x band listed closed): no fee to open or
+// 2. Turbo at 5000x (the euro: BTC and ETH Turbo open at 2000x, their top bands listed closed): no fee to open or
 // close, mid fills, a stop inside the 0.018% liquidation distance, and an order that cannot fill after 60 s.
 const turbo = await dp.market("EUR-TURBO");
 assert.equal(turbo.feeModel, "upside");

@@ -36,13 +36,13 @@ trade through keeper orders only, which `open()` and `close()` place.
 
 Leverage bands (v3.3): a market may price leverage by band (`market.bands`, lowest first). On BTC Turbo, up to
 1000x / 2000x / 3000x / 5000x, a position is liquidated at a loss of 90% / 90% / 80% / 80% of margin, the house
-keeps 20% / 26% / 26% / 42% of a win (ETH: 20% / 29% / 31% / 48%), and above 1000x it cannot be closed for 10 s
+keeps 20% / 26% / 26% / 42% of a win (ETH: 20% / 29% / 31% / 48%), and it cannot be closed for 5 / 10 / 10 / 10 s
 after it fills (liquidation does not wait). A position keeps the terms of its band (`position.terms`,
 `position.holdUntil`; an addition takes the stricter of its own and the merged position's band) and `quote()`
 prices on them (`q.terms`, the risk numbers, the fee note). `market.maxLeverageNow` is what a new trade may take
 now: the guardian can cap it for up to an hour, and a band above `market.maxLeverage` is listed but not open yet
-(BTC and ETH Turbo open at 3000x until the owner opens their 5000x band). `market.maxPositionSize` caps one
-position's notional ($5M in Turbo).
+(BTC and ETH Turbo open at 2000x until the owner opens their 3000x and 5000x bands). `market.maxPositionSize` caps
+one position's notional ($5M in Turbo).
 
 ```ts
 const q = await dp.quote({ market: "EUR-TURBO", side: "long", margin: usd(10), leverage: 5000 });
@@ -127,7 +127,7 @@ See [`docs/wallet-sdk.md`](../docs/wallet-sdk.md) for what each bundle contains,
 
 | Rule | Value |
 | --- | --- |
-| Leverage | BTC, ETH 1000x; SOL, EUR, gold 500x; BTC future 250x; JPY, ETH-BTC 100x; Turbo EUR 5000x, gold 2500x, BTC and ETH by band to 5000x (3000x until the top band opens) |
+| Leverage | BTC, ETH 1000x; SOL, EUR, gold 500x; BTC future 250x; JPY, ETH-BTC 100x; Turbo EUR 5000x, gold 2500x, BTC and ETH by band to 5000x (2000x until the top bands open) |
 | Keeper orders | Above 100x and in every Turbo market; they always fill at a price published after the order |
 | Liquidation | When losses plus funding reach 90% of margin, or the position's band threshold (80% above 2000x in BTC and ETH Turbo). You can never lose more than margin plus fees |
 | Fees | Standard: 5 bp of size plus a skew surcharge, capped at 10% of margin per side. Turbo: none; a share of a win |

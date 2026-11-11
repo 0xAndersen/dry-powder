@@ -8,7 +8,7 @@ const usd = (n) => BigInt(Math.round(n * 1e6));
 const px = (n) => BigInt(n) * 10n ** 18n;
 const band = (maxLeverage, liquidationThresholdBps, profitShareBps, minHold) => ({ maxLeverage, liquidationThresholdBps, profitShareBps, minHold });
 // contracts/script/Deploy.s.sol turboBands(false): BTC Turbo.
-const BTC = [band(1000, 9000, 2000, 0), band(2000, 9000, 2600, 10), band(3000, 8000, 2600, 10), band(5000, 8000, 4200, 10)];
+const BTC = [band(1000, 9000, 2000, 5), band(2000, 9000, 2600, 10), band(3000, 8000, 2600, 10), band(5000, 8000, 4200, 10)];
 const M = usd(10);
 
 test("the band is the first whose top reaches ceil(size / margin)", () => {

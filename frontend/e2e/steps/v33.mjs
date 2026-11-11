@@ -1,9 +1,11 @@
-// Protocol v3.3 end to end: BTC Turbo at 5000x from Simple mode, once the owner opens the 5000x band (the deploy lists
-// it closed and opens BTC Turbo at 3000x). The sheet says the band's terms in one line, the position stores them
-// on-chain (liquidation at an 80% loss, 42% of a win to the house, held 10 s), the lens prices its liquidation at 80%,
-// and it ends either liquidated there by the keeper or cashed out once its hold is over.
+// Protocol v3.3 end to end: BTC Turbo at 5000x from Simple mode, once the owner opens the top bands (the deploy lists
+// the 3000x and 5000x bands closed and opens BTC Turbo at 2000x). The sheet says the band's terms in one line, the
+// position stores them on-chain (liquidation at an 80% loss, 42% of a win to the house, held 10 s), the lens prices
+// its liquidation at 80%, and it ends either liquidated there by the keeper or cashed out once its hold is over. Then
+// the keeper's own guardian calls (keeper/src/guard.mjs) arm and clear BTC Turbo's cap on the deployed engine.
 import { walletScript } from "../browser.mjs";
-import { account, walletClient } from "../lib.mjs";
+import { BOT, account, walletClient } from "../lib.mjs";
+import { GUARD_ABI, guardCalls } from "../../../keeper/src/guard.mjs";
 
 export const section = "v33";
 
@@ -30,12 +32,13 @@ export default async function run({ step, shot, addresses, pub, browser, WEB_URL
   /** A read at `blockNumber` (anvil keeps the last 200 states): a 5000x position can be liquidated a tick after it opens. */
   const readAt = (address, abi, functionName, args, blockNumber) => pub.readContract({ address, abi, functionName, args, blockNumber });
 
-  await step("v3.3 bands: the owner opens BTC Turbo's 5000x band; 5000x from Simple says its terms and stores 80%, 42%, 10 s", async () => {
-    // The deploy lists the 5000x band closed (BTC Turbo opens at 3000x); the owner opens it with the call Deploy.s.sol
-    // documents, once the live keeper acts within 0.5 s and the price noise stays at or below 0.5 bp.
+  await step("v3.3 bands: the owner opens BTC Turbo's top bands; 5000x from Simple says its terms and stores 80%, 42%, 10 s", async () => {
+    // The deploy lists the 3000x and 5000x bands closed (BTC Turbo opens at 2000x); the owner opens them with the call
+    // Deploy.s.sol documents, once the live keeper acts within 0.5 s, the price noise stays at or below 0.5 bp and the
+    // guard has armed and cleared.
     const market = await pub.readContract({ address: addresses.engine, abi: engineAbi, functionName: "getMarket", args: [turbo.marketId] });
     if (market.maxLeverage < 5000) {
-      if (market.maxLeverage !== 3000) throw new Error(`BTC Turbo opens at ${market.maxLeverage}x, expected 3000x with its 5000x band closed`);
+      if (market.maxLeverage !== 2000) throw new Error(`BTC Turbo opens at ${market.maxLeverage}x, expected 2000x with its top bands closed`);
       const hash = await walletClient(DEPLOYER).writeContract({ address: addresses.engine, abi: engineAbi, functionName: "setMarket", args: [turbo.marketId, true, 5000, market.maxOiPerSide, market.skewScale] });
       const receipt = await pub.waitForTransactionReceipt({ hash });
       if (receipt.status !== "success") throw new Error("opening the 5000x band reverted");
@@ -123,5 +126,41 @@ export default async function run({ step, shot, addresses, pub, browser, WEB_URL
     } finally {
       await context.close();
     }
+  });
+
+  await step("v3.3 guard: the keeper's own guardian calls (guard.mjs) cap BTC Turbo at 1000x on the deployed engine, then clear it", async () => {
+    // Sent from the keeper's key (the deploy makes it the guardian), encoded exactly as the keeper's guard encodes
+    // them: arm until chainNow + 3000 (the guard's hold), clear. The keeper runs beside this with the same key, so a
+    // nonce it takes in between is retried.
+    const guardian = walletClient(BOT);
+    const send = async (call) => {
+      for (let i = 0; ; i += 1) {
+        try {
+          const hash = await guardian.writeContract({ address: addresses.engine, abi: GUARD_ABI, ...call });
+          const receipt = await pub.waitForTransactionReceipt({ hash });
+          if (receipt.status !== "success") throw new Error(`${call.functionName} reverted`);
+          return receipt;
+        } catch (e) {
+          if (i < 3 && /nonce/i.test(String(e?.message ?? e))) continue;
+          throw e;
+        }
+      }
+    };
+    const lensMarket = async () => (await pub.readContract({ address: addresses.lens, abi: lensAbi, functionName: "getMarkets" })).find((v) => v.market.symbol === "BTC-USD-TURBO");
+    const chainNow = Number((await pub.getBlock()).timestamp);
+    const armed = await send(guardCalls.arm(turbo.marketId, 1000, chainNow + 3000, chainNow));
+    const capped = await lensMarket();
+    const armedAt = Number((await pub.getBlock({ blockNumber: armed.blockNumber })).timestamp);
+    if (capped.market.guardLeverage !== 1000 || Number(capped.maxLeverageNow) !== 1000) throw new Error(`after the arm the lens says ${capped.maxLeverageNow}x (guard ${capped.market.guardLeverage})`);
+    const until = Number(capped.market.guardUntil);
+    if (until < armedAt + 3000 - 2 || until > armedAt + 3000) throw new Error(`capped until ${until}, armed at ${armedAt}: not 3000 s`);
+    const [setEvent] = await events("LeverageGuardSet", { priceId: turbo.marketId }, armed.blockNumber);
+    if (!setEvent || setEvent.args.by.toLowerCase() !== BOT.address.toLowerCase() || setEvent.args.maxLeverage !== 1000) throw new Error("no LeverageGuardSet from the guardian");
+    const cleared = await send(guardCalls.clear(turbo.marketId));
+    const open = await lensMarket();
+    if (open.market.guardLeverage !== 0 || Number(open.market.guardUntil) !== 0 || Number(open.maxLeverageNow) !== open.market.maxLeverage) {
+      throw new Error(`after the clear the lens says ${open.maxLeverageNow}x of ${open.market.maxLeverage}x`);
+    }
+    return `armed at block ${armed.blockNumber} until ${until} (1000x), cleared at block ${cleared.blockNumber}; the lens back at ${open.market.maxLeverage}x`;
   });
 }

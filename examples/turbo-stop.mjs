@@ -8,8 +8,8 @@
 // Turbo markets charge no fee to open or close and fill at the oracle mid; a winning close pays the house a share
 // of its profit, a loss costs the margin and nothing more. BTC and ETH Turbo price leverage by band up to 5000x
 // (above 1000x the house keeps more of a win, above 2000x liquidation comes at an 80% loss, and a position is held
-// 10 s before it can be closed; they open at 3000x until the owner opens the 5000x band), the euro to 5000x and gold
-// to 2500x. At 5000x a 0.016% move liquidates on BTC, so the stop has to sit inside that: the script refuses a stop
+// 5 s before it can be closed, 10 s above 1000x; they open at 2000x until the owner opens the 3000x and 5000x bands),
+// the euro to 5000x and gold to 2500x. At 5000x a 0.016% move liquidates on BTC, so the stop has to sit inside that: the script refuses a stop
 // past the liquidation price.
 import { DryPowder, DryPowderError, fromPrice, fromUsd, pct, usd } from "@dry-powder/sdk";
 import { privateKeyToAccount } from "viem/accounts";

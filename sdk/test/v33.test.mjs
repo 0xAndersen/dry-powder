@@ -6,7 +6,7 @@ import { DryPowder, DryPowderError, assessRisk, bandFor, bandLeverage, liquidati
 
 const band = (maxLeverage, liquidationThresholdBps, profitShareBps, minHold) => ({ maxLeverage, liquidationThresholdBps, profitShareBps, minHold });
 // contracts/script/Deploy.s.sol turboBands(false): the BTC Turbo schedule.
-const BTC_BANDS = [band(1000, 9000, 2000, 0), band(2000, 9000, 2600, 10), band(3000, 8000, 2600, 10), band(5000, 8000, 4200, 10)];
+const BTC_BANDS = [band(1000, 9000, 2000, 5), band(2000, 9000, 2600, 10), band(3000, 8000, 2600, 10), band(5000, 8000, 4200, 10)];
 const M = usd(10);
 
 test("the band is the first whose top reaches ceil(size / margin): exactly at a top is in it, one unit more is in the next", () => {
@@ -24,7 +24,7 @@ test("the band is the first whose top reaches ceil(size / margin): exactly at a 
 
 test("terms: the band's for a new position, the stricter of each on an addition, the defaults without bands", () => {
   assert.deepEqual(positionTerms(BTC_BANDS, M * 5000n, M), { liquidationThresholdBps: 8000, profitShareBps: 4200, minHold: 10 });
-  assert.deepEqual(positionTerms(BTC_BANDS, M * 1000n, M), { liquidationThresholdBps: 9000, profitShareBps: 2000, minHold: 0 });
+  assert.deepEqual(positionTerms(BTC_BANDS, M * 1000n, M), { liquidationThresholdBps: 9000, profitShareBps: 2000, minHold: 5 });
   // 5000x, then 10 more at 1000x: 60,000 on 20 is 3000x; the share stays 42%.
   const held = positionTerms(BTC_BANDS, usd(50_000), M);
   assert.deepEqual(positionTerms(BTC_BANDS, usd(60_000), usd(20), { held }), { liquidationThresholdBps: 8000, profitShareBps: 4200, minHold: 10 });
@@ -99,10 +99,10 @@ test("quote at 5000x in a banded market: its band's threshold, share and hold, i
   assert.match(q.feeNote, /42% of its profit/);
   assert.match(q.feeNote, /80% loss/);
   assert.match(q.feeNote, /10 s after it fills/);
-  // 1000x is the v3.2 deal: 90%, 20%, no hold.
+  // 1000x is the v3.2 deal (90%, 20%), held 5 s.
   const low = await dp.quote({ market: "BTC-TURBO", side: "long", margin: M, leverage: 1000 });
-  assert.deepEqual(low.terms, { liquidationThresholdBps: 9000, profitShareBps: 2000, minHold: 0 });
-  assert.doesNotMatch(low.feeNote, /after it fills/);
+  assert.deepEqual(low.terms, { liquidationThresholdBps: 9000, profitShareBps: 2000, minHold: 5 });
+  assert.match(low.feeNote, /5 s after it fills/);
   // A referrer takes 5% off the band's share.
   const referred = await (await client({ referrer: "0x00000000000000000000000000000000000000bb" })).quote({ market: "BTC-TURBO", side: "short", margin: M, leverage: 5000 });
   assert.equal(referred.profitShareBps, 3990);
@@ -111,7 +111,7 @@ test("quote at 5000x in a banded market: its band's threshold, share and hold, i
 test("quote refuses what the engine would: above the guardian's cap, past the position cap; an addition keeps the stricter terms", async () => {
   const capped = await client({ maxLeverageNow: 1000n });
   await assert.rejects(capped.quote({ market: "BTC-TURBO", side: "long", margin: M, leverage: 1001 }), (e) => e instanceof DryPowderError && e.code === "LeverageOutOfRange" && /capped at 1000x/.test(e.message));
-  assert.equal((await capped.quote({ market: "BTC-TURBO", side: "long", margin: M, leverage: 1000 })).terms.minHold, 0);
+  assert.equal((await capped.quote({ market: "BTC-TURBO", side: "long", margin: M, leverage: 1000 })).terms.minHold, 5);
 
   const big = await client();
   await assert.rejects(big.quote({ market: "BTC-TURBO", side: "long", margin: usd(1_001), leverage: 5000 }), (e) => e.code === "PositionTooLarge");

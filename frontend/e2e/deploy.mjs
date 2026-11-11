@@ -2,8 +2,8 @@
 // collateral, vault/token/engine at addresses predicted from the deployer nonce (the engine is its extension plus
 // the contract that forwards to it), then the lens and the launch markets (perps, a cross, an inverted FX pair, a
 // dated future and the Turbo markets: Upside fee mode, BTC and ETH priced by leverage band up to 5000x with the
-// 5000x band closed (open at 3000x), EUR to 5000x and gold to 2500x on one band each, $5M per position), with the
-// keeper (BOT) as the engine's guardian.
+// 3000x and 5000x bands closed (open at 2000x), EUR to 5000x and gold to 2500x on one band each, $5M per position),
+// with the keeper (BOT) as the engine's guardian.
 import { getContractAddress, keccak256, parseUnits, toHex, zeroHash } from "viem";
 import { BOT, DEPLOYER, FEEDS, UI_TRADER, artifact, log, publicClient, walletClient } from "./lib.mjs";
 
@@ -13,8 +13,8 @@ const usd = (n) => parseUnits(String(n), 6);
  *  at a loss of `liquidationThresholdBps` of margin, the house keeps `profitShareBps` of a win, held `minHold` s. */
 const band = (maxLeverage, liquidationThresholdBps, profitShareBps, minHold) => ({ maxLeverage, liquidationThresholdBps, profitShareBps, minHold });
 export const TURBO_BANDS = {
-  BTC: [band(1000, 9000, 2000, 0), band(2000, 9000, 2600, 10), band(3000, 8000, 2600, 10), band(5000, 8000, 4200, 10)],
-  ETH: [band(1000, 9000, 2000, 0), band(2000, 9000, 2900, 10), band(3000, 8000, 3100, 10), band(5000, 8000, 4800, 10)],
+  BTC: [band(1000, 9000, 2000, 5), band(2000, 9000, 2600, 10), band(3000, 8000, 2600, 10), band(5000, 8000, 4200, 10)],
+  ETH: [band(1000, 9000, 2000, 5), band(2000, 9000, 2900, 10), band(3000, 8000, 3100, 10), band(5000, 8000, 4800, 10)],
   EUR: [band(5000, 9000, 2000, 0)],
   XAU: [band(2500, 9000, 2000, 0)],
 };
@@ -71,10 +71,10 @@ export async function deploy({ lockSeconds, epochSeconds, streamSeconds, expiryS
     { symbol: "ETH-BTC", marketId: id("ETH-BTC"), feedId: FEEDS.ETH.id, quoteFeedId: FEEDS.BTC.id, invert: false, maxLeverage: 100, expiry: 0 },
     { symbol: datedSymbol, marketId: id(datedSymbol), feedId: FEEDS.BTC.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 250, expiry },
     // Turbo: no fee unless you win, mid-price keeper fills, notional far above margin (see Deploy.s.sol).
-    // BTC and ETH list their 5000x band closed, as Deploy.s.sol does: they open at 3000x until the owner opens it
-    // (steps/v33.mjs makes that call before it trades at 5000x).
-    { symbol: "BTC-USD-TURBO", marketId: id("BTC-USD-TURBO"), feedId: FEEDS.BTC.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 3000, expiry: 0, turbo: TURBO_BANDS.BTC },
-    { symbol: "ETH-USD-TURBO", marketId: id("ETH-USD-TURBO"), feedId: FEEDS.ETH.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 3000, expiry: 0, turbo: TURBO_BANDS.ETH },
+    // BTC and ETH list their 3000x and 5000x bands closed, as Deploy.s.sol does: they open at 2000x until the owner
+    // opens them (steps/v33.mjs makes that call before it trades at 5000x).
+    { symbol: "BTC-USD-TURBO", marketId: id("BTC-USD-TURBO"), feedId: FEEDS.BTC.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 2000, expiry: 0, turbo: TURBO_BANDS.BTC },
+    { symbol: "ETH-USD-TURBO", marketId: id("ETH-USD-TURBO"), feedId: FEEDS.ETH.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 2000, expiry: 0, turbo: TURBO_BANDS.ETH },
     { symbol: "EUR-USD-TURBO", marketId: id("EUR-USD-TURBO"), feedId: FEEDS.EUR.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 5000, expiry: 0, turbo: TURBO_BANDS.EUR },
     { symbol: "XAU-USD-TURBO", marketId: id("XAU-USD-TURBO"), feedId: FEEDS.XAU.id, quoteFeedId: zeroHash, invert: false, maxLeverage: 2500, expiry: 0, turbo: TURBO_BANDS.XAU },
   ];

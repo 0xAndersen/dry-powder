@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { encodeFunctionData, toFunctionSignature } from "viem";
+import { decodeFunctionData, encodeFunctionData, toFunctionSignature } from "viem";
 import { perpEngineAbi } from "../src/abi.mjs";
 import { GUARD_ABI, MAX_GUARD_SECONDS, guardCalls, hotReasons, makeGuardController, makeVolSignal } from "../src/guard.mjs";
 
@@ -163,11 +163,19 @@ test("the two guardian calls are isolated and encode against their ABI", () => {
   assert.match(encodeFunctionData({ abi: GUARD_ABI, ...clear }), /^0x[0-9a-f]{8}/);
 });
 
-test("the guardian calls are the engine's own (the generated ABI): same names, same arguments", () => {
+test("the guardian calls are the engine's own (the generated ABI): same names, same arguments, same calldata", () => {
   for (const item of GUARD_ABI) {
     const engine = perpEngineAbi.find((x) => x.type === "function" && x.name === item.name);
     assert.ok(engine, `the engine has ${item.name}`);
     assert.equal(toFunctionSignature(item), toFunctionSignature(engine));
+  }
+  // What the guard sends, encoded with the engine's own ABI: a selector or an argument the engine does not take
+  // throws here, so the keeper and the contract cannot drift apart again.
+  const id = `0x${"cd".repeat(32)}`;
+  for (const call of [guardCalls.arm(id, 1000, 1_800_003_000, 1_800_000_000), guardCalls.clear(id)]) {
+    const data = encodeFunctionData({ abi: perpEngineAbi, ...call });
+    assert.equal(data, encodeFunctionData({ abi: GUARD_ABI, ...call }), call.functionName);
+    assert.equal(decodeFunctionData({ abi: perpEngineAbi, data }).functionName, call.functionName);
   }
 });
 

@@ -34,7 +34,7 @@ test("5000x: liquidated by a 0.018% move", () => {
 
 // contracts/script/Deploy.s.sol turboBands(false), as the lens reports them.
 const band = (maxLeverage, liquidationThresholdBps, profitShareBps, minHold) => ({ maxLeverage, liquidationThresholdBps, profitShareBps, minHold });
-const BTC_BANDS = [band(1000, 9000, 2000, 0), band(2000, 9000, 2600, 10), band(3000, 8000, 2600, 10), band(5000, 8000, 4200, 10)];
+const BTC_BANDS = [band(1000, 9000, 2000, 5), band(2000, 9000, 2600, 10), band(3000, 8000, 2600, 10), band(5000, 8000, 4200, 10)];
 
 test("v3.3 bands: ceil(size / margin) picks the band; an addition keeps the stricter of each term", () => {
   assert.equal(bandFor(BTC_BANDS, usd(10_000), usd(10)).maxLeverage, 1000);

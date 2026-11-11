@@ -49,10 +49,11 @@ strategy needs no confirmation: it only ever reduces risk.
 5000x, `XAU-USD-TURBO` to 2500x) charge no fee unless you win: nothing to open or close, fills at the mid, and a
 winning close pays the house a share of its profit (20% up to 1000x; 19% with a referrer). In BTC and ETH Turbo
 each band up keeps more of a win (to 42% on BTC and 48% on ETH at 5000x), liquidates at an 80% loss above 2000x,
-and above 1000x holds a position 10 s before it can be closed. `dp_markets` lists the bands (one above
+and holds a position 5 s before it can be closed (10 s above 1000x). `dp_markets` lists the bands (one above
 `maxLeverage` is listed but not open yet), the position cap and, while the guardian caps leverage,
-`maxLeverageNow`; every quote and preview states the position's terms. At 5000x a 0.016% move liquidates on BTC (0.018% on the euro); a stop past the liquidation price
-is refused. `DP_MAX_LEVERAGE` (default 20) still caps them: raise it deliberately.
+`maxLeverageNow` (BTC and ETH Turbo open at 2000x); every quote and preview states the position's terms. At 5000x a
+0.016% move liquidates on BTC (0.018% on the euro); a stop past the liquidation price is refused. `DP_MAX_LEVERAGE`
+(default 20) still caps them: raise it deliberately.
 
 **Strategies** run on-chain: the venue's keeper pokes them, and each places one keeper order at a time through the
 account, inside the account's policy for the Strategies contract. That policy is the owner's to give, so

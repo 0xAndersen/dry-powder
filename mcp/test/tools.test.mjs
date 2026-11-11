@@ -102,7 +102,7 @@ test("dp_quote on a Turbo market: no fee unless you win, and the share", async (
 });
 
 // contracts/script/Deploy.s.sol turboBands(false): the BTC Turbo schedule.
-const BANDS = [[1000, 9000, 2000, 0], [2000, 9000, 2600, 10], [3000, 8000, 2600, 10], [5000, 8000, 4200, 10]].map(([maxLeverage, liquidationThresholdBps, profitShareBps, minHold]) => ({ maxLeverage, liquidationThresholdBps, profitShareBps, minHold }));
+const BANDS = [[1000, 9000, 2000, 5], [2000, 9000, 2600, 10], [3000, 8000, 2600, 10], [5000, 8000, 4200, 10]].map(([maxLeverage, liquidationThresholdBps, profitShareBps, minHold]) => ({ maxLeverage, liquidationThresholdBps, profitShareBps, minHold }));
 
 test("dp_quote in a banded Turbo market (v3.3): the band's share, threshold and hold; the guardian's cap and the position cap", async () => {
   const call = await connect({}, { bands: BANDS, maxPositionSize: usd(60_000) });
@@ -119,7 +119,8 @@ test("dp_quote in a banded Turbo market (v3.3): the band's share, threshold and 
   const low = await call("dp_quote", { market: "BTC-TURBO", side: "long", sizeUsd: "10000", leverage: 1000 });
   assert.equal(low.profitSharePct, 20);
   assert.equal(low.liquidationAtLossPct, 90);
-  assert.equal(low.minHoldSeconds, undefined);
+  assert.equal(low.minHoldSeconds, 5, "the 1000x band holds 5 s");
+  assert.match(low.notes, /cannot be closed for 5 s/);
   const turbo = (await call("dp_markets")).markets.find((m) => m.symbol === "BTC-USD-TURBO");
   assert.deepEqual(turbo.leverageBands[3], { upToLeverage: 5000, liquidationAtLossPct: 80, houseSharePct: 42, minHoldSeconds: 10 });
   assert.equal(turbo.maxPositionUsd, 60_000);
