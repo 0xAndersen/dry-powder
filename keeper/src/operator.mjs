@@ -718,7 +718,7 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
             backoff.delete(id);
           } else defer(id); // in the batch, but it did not qualify on-chain (margin added, closed, funding)
         }
-        if (job.kind === "liquidation" && done.size) log("liquidate", `${done.size} at ${job.legs.map((l) => `${l.f.key} ${l.midF}`).join(", ") || "the stored price"}: crossing to broadcast/receipt ${took.join(" ")} ms`);
+        if (job.kind === "liquidation" && done.size) log("liquidate", `${done.size} at ${job.legs.map((l) => `${l.f.key} ${Number(l.midF.toPrecision(10))}`).join(", ") || "the stored price"}: crossing to broadcast/receipt ${took.join(" ")} ms`);
         // The transaction carried these prices: the oracle holds them now (unless something newer landed first).
         for (const l of job.legs) notePublished(l.f.key, l.pt, l.midF);
         // Out of the book until the next refresh shows what changed.
