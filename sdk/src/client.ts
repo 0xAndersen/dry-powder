@@ -164,6 +164,14 @@ export interface TxResult {
   url: string;
 }
 
+/** `quote()` for a trader other than the client's own, e.g. a wallet building calls for its user (see wallet.ts). */
+export interface QuoteOptions {
+  /** The trader the quote is for (its position, referrer and discounts). Default: the client's trader. */
+  trader?: Address | null;
+  /** Quote as if the trader had a referrer (one is about to be set in the same batch). Default: read from the chain. */
+  referred?: boolean;
+}
+
 export interface AgentPolicyInput {
   expiresInSeconds: number;
   maxLeverage: number;
@@ -324,7 +332,8 @@ export class DryPowder {
   // ── Risk before anything else ──
 
   /** Everything about a trade before placing it, worst case first. Reads only. */
-  async quote(t: TradeIntent): Promise<Quote> {
+  async quote(t: TradeIntent, opts: QuoteOptions = {}): Promise<Quote> {
+    const trader = opts.trader === undefined ? this.trader : opts.trader;
     const m = await this.market(t.market);
     if (!m.enabled) throw new DryPowderError("MarketDisabled", `${m.symbol} is not taking new positions`);
     if (!(t.leverage >= 1 && t.leverage <= m.maxLeverage)) throw new DryPowderError("LeverageOutOfRange", `${m.symbol} allows 1x to ${m.maxLeverage}x`);
@@ -345,18 +354,19 @@ export class DryPowder {
     const bps = BigInt(t.slippageBps ?? 50);
     const triggerPrice = fixed ?? (isLong ? (adverse * (BPS + bps)) / BPS : (adverse * (BPS - bps)) / BPS);
     // One position per market: an order on the side held adds to it; the other side is refused at fill.
-    const held = (await this.positions()).find((p) => p.marketId.toLowerCase() === m.id.toLowerCase());
+    const held = (await this.positions(trader)).find((p) => p.marketId.toLowerCase() === m.id.toLowerCase());
     if (held && held.isLong !== isLong) throw new DryPowderError("PositionExists", `you hold a ${held.isLong ? "long" : "short"} on ${m.symbol}: close it (or part of it) instead`);
-    const [quotedFee, execFee, minMargin, maxProfitMultiple, baseFeeBps, maxSkewFeeBps, fp, expiresAt] = await Promise.all([
+    const [quotedFee, execFee, minMargin, maxProfitMultiple, baseFeeBps, maxSkewFeeBps, onChain, expiresAt] = await Promise.all([
       this.engineRead<bigint>("quoteOpenFee", [m.id, size, isLong, margin]),
       this.engineRead<bigint>("executionFee"),
       this.engineRead<bigint>("minMargin"),
       this.engineRead<bigint>("maxProfitMultiple"),
       this.engineRead<bigint>("baseFeeBps"),
       this.engineRead<bigint>("maxSkewFeeBps"),
-      this.feeParams(this.trader),
+      this.feeParams(trader),
       this.expiryOf(t),
     ]);
+    const fp = { ...onChain, referred: opts.referred ?? onChain.referred };
     if (margin < minMargin) throw new DryPowderError("MarginTooLow", `margin is below the minimum ${minMargin} (6 decimals)`);
     const brackets = (t.takeProfit ? 1n : 0n) + (t.stopLoss ? 1n : 0n);
     const executionFees = execFee * (1n + brackets);
@@ -395,17 +405,8 @@ export class DryPowder {
     const q = await this.quote(t);
     if (q.risk.stopPastLiquidation) throw new DryPowderError("STOP_PAST_LIQUIDATION", "the stop-loss is past the liquidation price: liquidation would come first");
     await this.ensureAllowance(q.required);
-    const params = {
-      priceId: q.market.id,
-      isLong: q.isLong,
-      margin: q.margin,
-      size: q.size,
-      triggerPrice: q.triggerPrice,
-      takeProfit: t.takeProfit ?? 0n,
-      stopLoss: t.stopLoss ?? 0n,
-      stopEntry: t.stopEntryPrice !== undefined,
-    };
-    const tx = q.expiresAt ? await this.send("createLimitOrderUntil", [params, BigInt(q.expiresAt)]) : await this.send("createLimitOrder", [params]);
+    const order = openOrderCall(q, t);
+    const tx = await this.send(order.functionName, order.args);
     const orderId = orderIdFrom(tx.receipt) ?? 0n;
     return { hash: tx.hash, url: tx.url, orderId, quote: q };
   }
@@ -1054,10 +1055,30 @@ export function closeSizeOf(positionSize: bigint, opts: { size?: bigint; fractio
 }
 
 /**
+ * The engine call that places the keeper order for a quote, as `open()` sends it: `createLimitOrder`, or
+ * `createLimitOrderUntil` when the quote carries an expiry. The engine escrows `q.required` from the caller.
+ */
+export function openOrderCall(q: Quote, t: Pick<TradeIntent, "takeProfit" | "stopLoss" | "stopEntryPrice">) {
+  const params = {
+    priceId: q.market.id,
+    isLong: q.isLong,
+    margin: q.margin,
+    size: q.size,
+    triggerPrice: q.triggerPrice,
+    takeProfit: t.takeProfit ?? 0n,
+    stopLoss: t.stopLoss ?? 0n,
+    stopEntry: t.stopEntryPrice !== undefined,
+  };
+  return q.expiresAt
+    ? { functionName: "createLimitOrderUntil" as const, args: [params, BigInt(q.expiresAt)] as const }
+    : { functionName: "createLimitOrder" as const, args: [params] as const };
+}
+
+/**
  * Worst acceptable price for closing: `bps` beyond the bid (a long) or the ask (a short). Upside markets fill at
  * the mid, which is never worse than that; the venue's keeper checks the bid/ask before it fills. 0n: no price.
  */
-function closeBound(m: Market, isLong: boolean, bps: bigint): bigint {
+export function closeBound(m: Market, isLong: boolean, bps: bigint): bigint {
   const px: Px | null = m.price ?? m.lastPrice;
   const mark = px ? (isLong ? px.bid : px.ask) : 0n;
   return mark ? (isLong ? (mark * (BPS - bps)) / BPS : (mark * (BPS + bps)) / BPS) : 0n;
