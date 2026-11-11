@@ -28,6 +28,9 @@ const config = {
   // Optional services a deployment can name: the push relay (ops/relay) and where season results are published.
   ...(d.pushRelayUrl ? { pushRelayUrl: d.pushRelayUrl } : {}),
   ...(d.prizesUrl ? { prizesUrl: d.prizesUrl } : {}),
+  // Card payments (docs/card-payments.md): the session server (ops/onramp-session) and Ramp's publishable key.
+  ...(d.onrampSessionUrl ? { onrampSessionUrl: d.onrampSessionUrl } : {}),
+  ...(d.rampHostApiKey ? { rampHostApiKey: d.rampHostApiKey } : {}),
 };
 writeFileSync(dest, JSON.stringify(config, null, 2) + "\n");
 console.log(`wrote ${dest}`);

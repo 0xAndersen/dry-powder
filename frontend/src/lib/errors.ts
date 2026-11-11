@@ -97,6 +97,8 @@ const MESSAGES: Record<string, string> = {
   MarginCapExceeded: "Above the margin your trading key may use per order. Use less margin or raise the limit under instant trading.",
   MarketNotAllowed: "Your trading account does not let this key trade this market.",
   GasTopUpFailed: "The gas top-up could not be sent to the trading key.",
+  SignatureExpired: "That approval has expired. Sign again.",
+  InvalidSignature: "That approval could not be checked, or was already used. Sign again.",
   // TrailingStops and TwapOrders
   NotAllowed: "Only the account's owner or one of its approved keys can do this.",
   NoPosition: "There is no position in this market.",

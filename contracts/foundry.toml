@@ -15,7 +15,11 @@ remappings = [
     "@pythnetwork/pyth-sdk-solidity/=lib/pyth-sdk-solidity/",
     "forge-std/=lib/forge-std/src/",
 ]
-fs_permissions = [{ access = "read-write", path = "./deployments" }]
+fs_permissions = [
+    { access = "read-write", path = "./deployments" },
+    # Shared test vectors (AgentSetupVector.t.sol writes them only when WRITE_SETUP_VECTORS=true).
+    { access = "read-write", path = "./test/fixtures" },
+]
 
 [lint]
 lint_on_build = false

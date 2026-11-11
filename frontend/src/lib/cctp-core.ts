@@ -6,7 +6,7 @@
 // /cctp/howtos/transfer-usdc-with-forwarding-service, /cctp/cctp-finality-and-fees. USDC token addresses per chain
 // match Circle's own sample app (circlefin/cctp-v2-web-app, src/lib/chains.ts).
 import type { Address, Hex } from "viem";
-import { arbitrumSepolia, avalancheFuji, baseSepolia, lineaSepolia, optimismSepolia, polygonAmoy, sepolia, unichainSepolia, worldchainSepolia } from "viem/chains";
+import { arbitrumSepolia, avalancheFuji, base, baseSepolia, lineaSepolia, optimismSepolia, polygonAmoy, sepolia, unichainSepolia, worldchainSepolia } from "viem/chains";
 import type { Chain } from "viem";
 
 export const CCTP = {
@@ -44,7 +44,22 @@ export const CCTP_SOURCES: readonly CctpSource[] = [
   { chain: lineaSepolia, domain: 11, usdc: "0xFEce4462D57bD51A6A552365A011b95f0E16d9B7" },
 ];
 
-export const sourceByChainId = (id: number): CctpSource | undefined => CCTP_SOURCES.find((s) => s.chain.id === id);
+// ── Mainnet, for card purchases that land on Base (Ramp, lib/onramp.ts); the funds sheet's own form stays on testnets.
+// CCTP V2 has the same addresses on every EVM mainnet; these are the ones docs.arc.io/arc/references/contract-addresses
+// lists for Arc mainnet (domain 26). Base mainnet USDC is Circle's native USDC there.
+export const CCTP_MAINNET = {
+  tokenMessenger: "0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d",
+  messageTransmitter: "0x81D40F21F12A8F0E3252Bccb954D722d4c464B64",
+  iris: "https://iris-api.circle.com",
+  arcDomain: 26,
+} as const;
+export const CCTP_MAINNET_SOURCES: readonly CctpSource[] = [{ chain: base, domain: 6, usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" }];
+
+export type CctpNetwork = { tokenMessenger: Address; messageTransmitter: Address; iris: string; arcDomain: number };
+/** The contracts and attestation service a burn from `chainId` uses: mainnet ones for a mainnet source, else testnet. */
+export const cctpNetworkFor = (chainId: number): CctpNetwork => (CCTP_MAINNET_SOURCES.some((s) => s.chain.id === chainId) ? CCTP_MAINNET : CCTP);
+
+export const sourceByChainId = (id: number): CctpSource | undefined => CCTP_SOURCES.find((s) => s.chain.id === id) ?? CCTP_MAINNET_SOURCES.find((s) => s.chain.id === id);
 export const sourceByDomain = (domain: number): CctpSource | undefined => CCTP_SOURCES.find((s) => s.domain === domain);
 
 /** An EVM address as the 32-byte word CCTP uses for recipients and callers (left-padded). */
@@ -178,7 +193,7 @@ export function nextStatus(t: PendingTransfer, msg: IrisMessage | null, now: num
   };
 }
 
-export const feesUrl = (sourceDomain: number, destinationDomain: number, forward: boolean): string =>
-  `${CCTP.iris}/v2/burn/USDC/fees/${sourceDomain}/${destinationDomain}${forward ? "?forward=true" : ""}`;
+export const feesUrl = (sourceDomain: number, destinationDomain: number, forward: boolean, iris: string = CCTP.iris): string =>
+  `${iris}/v2/burn/USDC/fees/${sourceDomain}/${destinationDomain}${forward ? "?forward=true" : ""}`;
 
-export const messagesUrl = (sourceDomain: number, burnTx: Hex): string => `${CCTP.iris}/v2/messages/${sourceDomain}?transactionHash=${burnTx}`;
+export const messagesUrl = (sourceDomain: number, burnTx: Hex, iris: string = CCTP.iris): string => `${iris}/v2/messages/${sourceDomain}?transactionHash=${burnTx}`;

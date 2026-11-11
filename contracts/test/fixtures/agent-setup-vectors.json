@@ -1,0 +1,43 @@
+{
+  "description": "Test vectors for AgentAccountFactory.createAccountWithAgentBySig, generated from the contract by contracts/test/AgentSetupVector.t.sol (WRITE_SETUP_VECTORS=true forge test --match-contract AgentSetupVectorTest). message is the text the owner signs with personal_sign (EIP-191), messageHex its bytes, digest the EIP-191 hash of it, signature the owner key's signature, which the factory accepts. The owner key is a throwaway key from a public label: never fund it.",
+  "typehash": "0xcf75c39f971ed1f25ac52391e9ef52ca17d53835a349c3152f6f4e71091432cd",
+  "text": "Dry Powder\nLet a trading key on this device trade for you. It can never withdraw.\n\nApproval ",
+  "vectors": [
+    {
+      "name": "first key, new account",
+      "chainId": 5042002,
+      "factory": "0xc264921f0830b2b1e3f3674cAd7F6c2786269D68",
+      "owner": "0x317d40c20cBb60BD3680B01d6256DcFB3f6B5071",
+      "ownerKey": "0x4bf0248484311354a162212af3dea18931308bb0e3fa712c482f2bc4f9f272c7",
+      "agent": "0xc68aAd2a509e650e735A7f78fcbb20D3Dd9113ee",
+      "expiry": "1760604800",
+      "maxLeverage": 50,
+      "maxMargin": "500000000",
+      "nonce": "0",
+      "deadline": "1760001800",
+      "hash": "0xe6d8a33db78830853b4406b951a60ae58e71ccec5d691081a0d15e831e0d4287",
+      "message": "Dry Powder\nLet a trading key on this device trade for you. It can never withdraw.\n\nApproval 0xe6d8a33db78830853b4406b951a60ae58e71ccec5d691081a0d15e831e0d4287",
+      "messageHex": "0x44727920506f776465720a4c657420612074726164696e67206b6579206f6e20746869732064657669636520747261646520666f7220796f752e2049742063616e206e657665722077697468647261772e0a0a417070726f76616c20307865366438613333646237383833303835336234343036623935316136306165353865373163636563356436393130383161306431356538333165306434323837",
+      "digest": "0x727799065374374ff2124389976383a62618f1d11c4f2a321d82d96319e97554",
+      "signature": "0x7bd39179de1ba8f0b0b29a631bff64c804912e409099fcfb70a45adde0500f556bc2cd3a1ff075016c07d50281ce72d1736fc6392e9a5ea86033da666cb3b0991c"
+    },
+    {
+      "name": "second key, existing account, largest values",
+      "chainId": 5042002,
+      "factory": "0xc264921f0830b2b1e3f3674cAd7F6c2786269D68",
+      "owner": "0x317d40c20cBb60BD3680B01d6256DcFB3f6B5071",
+      "ownerKey": "0x4bf0248484311354a162212af3dea18931308bb0e3fa712c482f2bc4f9f272c7",
+      "agent": "0xf05Afa1e9A7b4740477B677b2d0eb810711db4bb",
+      "expiry": "18446744073709551615",
+      "maxLeverage": 65535,
+      "maxMargin": "340282366920938463463374607431768211455",
+      "nonce": "1",
+      "deadline": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "hash": "0xe68e5d014bead7d5736e6591c86345a396042eea455709ea464dbc4f0283f226",
+      "message": "Dry Powder\nLet a trading key on this device trade for you. It can never withdraw.\n\nApproval 0xe68e5d014bead7d5736e6591c86345a396042eea455709ea464dbc4f0283f226",
+      "messageHex": "0x44727920506f776465720a4c657420612074726164696e67206b6579206f6e20746869732064657669636520747261646520666f7220796f752e2049742063616e206e657665722077697468647261772e0a0a417070726f76616c20307865363865356430313462656164376435373336653635393163383633343561333936303432656561343535373039656134363464626334663032383366323236",
+      "digest": "0xdaca4e8845dd3982568020335839f8cac69b8709e71fcf4e162dd6ae72fa6009",
+      "signature": "0x9ba6a0d049fdcf38652fe166310f4b263bf07985c8ac94aa3e81d072db0d3bd40f72fb4247eeefd70dc0910033542e576f83857199cd21946b0acf67c271d6b61c"
+    }
+  ]
+}

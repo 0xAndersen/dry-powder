@@ -63,8 +63,11 @@ jobs:
           DEPLOYMENT: ../deployments/arc-testnet.json
           RUN_SECONDS: "20400"
           HANDOFF_SECONDS: "19800"
-          HEARTBEAT_SECONDS: ${{ vars.KEEPER_HEARTBEAT_SECONDS || '60' }}
-          MOVE_BPS: ${{ vars.KEEPER_MOVE_BPS || '5' }}
+          # Reader pushes only: fills and liquidations carry their own signed price, and the app quotes from the
+          # exchanges' tape. A 60 s heartbeat and 5 bp moves sent a push nearly every tick (about 70 testnet USDC of
+          # gas a day) and drained the publisher.
+          HEARTBEAT_SECONDS: ${{ vars.KEEPER_HEARTBEAT_SECONDS || '600' }}
+          MOVE_BPS: ${{ vars.KEEPER_MOVE_BPS || '50' }}
           PORT: "8080"
         run: |
           ../.github/scripts/keeper-status.sh &

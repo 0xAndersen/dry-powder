@@ -4,6 +4,10 @@ pragma solidity 0.8.28;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Multicall} from "@openzeppelin/contracts/utils/Multicall.sol";
+import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 import {IEngine} from "./interfaces/IEngine.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
@@ -15,7 +19,8 @@ import {OpenParams, LimitParams, OrderType, Position} from "./Types.sol";
 ///         maximum margin per call, optionally a daily margin budget and a list of markets. Agents can open and add
 ///         to positions, close them in whole or in part, add or take out margin, place, expire and cancel orders
 ///         and set take-profit/stop-loss. Everything the engine pays goes back to this account, and only the owner
-///         can move tokens out.
+///         can move tokens out. The owner approves a key with a transaction ({setAgent}), or with a signature that
+///         anyone may relay through the factory ({AgentAccountFactory.createAccountWithAgentBySig}).
 /// @dev Idea taken from Nexus (agent keys may place and cancel orders, never withdraw), rebuilt for Dry Powder's
 ///      on-chain engine as a thin forwarding account: the engine sees this contract as the trader.
 ///      {multicall} batches calls atomically (a ladder of orders, cancel-all, close-all). Each call is a
@@ -25,6 +30,9 @@ import {OpenParams, LimitParams, OrderType, Position} from "./Types.sol";
 ///      What an agent can still do with a bad policy: lose the account's money trading, build a position larger
 ///      than its per-call margin cap through several calls, and earn the engine's execution fee by executing the
 ///      account's own triggered orders from its own address. Size the policy for that.
+///      The account trusts whoever deployed it to approve keys only as the owner signed ({setAgentFromFactory}):
+///      use the accounts of the venue's factory ({AgentAccountFactory.accountOf}), never one deployed by anyone
+///      else.
 contract AgentAccount is Multicall {
     using SafeERC20 for IERC20;
 
@@ -37,11 +45,15 @@ contract AgentAccount is Multicall {
         uint128 maxMargin;
     }
 
+    /// @notice The collateral token; the engine may pull any amount of it from this account.
     IERC20 public immutable usdc;
+    /// @notice The engine this account trades on.
     IEngine public immutable engine;
+    /// @notice The wallet that owns the account: it alone approves agents and moves tokens out.
     address public immutable owner;
-    /// @dev Whoever deployed the account (the factory): it alone may call {initAgent}, and only while
-    ///      `_initOpen` is set, which is in the deployment transaction.
+    /// @dev Whoever deployed the account (the factory). It alone may call {initAgent}, only while `_initOpen` is
+    ///      set, which is in the deployment transaction, and {setAgentFromFactory}, which it calls only for a
+    ///      set-up the owner signed.
     address private immutable _deployer;
     bool private transient _initOpen;
 
@@ -56,28 +68,48 @@ contract AgentAccount is Multicall {
         uint96 spent;
     }
 
+    /// @notice The policy of each agent; an expiry of 0 (or in the past) means it may not trade.
     mapping(address agent => Policy) public agents;
+    /// @notice The daily margin budget of each agent and what it has committed today.
     mapping(address agent => Budget) public budgets;
     /// @notice When true, agents may only open in markets marked in {marketAllowed}. The owner is never restricted.
     bool public restrictMarkets;
+    /// @notice The markets agents may open in while {restrictMarkets} is on.
     mapping(bytes32 marketId => bool) public marketAllowed;
 
+    /// @notice `agent` is approved (or its policy replaced), by the owner or by a set-up the owner signed.
     event AgentSet(address indexed agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin);
+    /// @notice `agent` can no longer trade; its budget is cleared.
     event AgentRevoked(address indexed agent);
+    /// @notice `agent` may commit at most `perDay` of margin per UTC day (0: no daily cap).
     event AgentBudgetSet(address indexed agent, uint128 perDay);
+    /// @notice Agents are (or are no longer) held to the market list.
     event MarketsRestricted(bool restricted);
+    /// @notice `marketId` is added to (or removed from) the markets agents may open in.
     event MarketAllowed(bytes32 indexed marketId, bool allowed);
+    /// @notice The owner moved `amount` of `token` out to `to`.
     event Withdrawn(address indexed token, address indexed to, uint256 amount);
 
+    /// @notice Only the owner may do this.
     error NotOwner();
+    /// @notice The caller is neither the owner nor an agent whose approval is still running.
     error NotAuthorized();
+    /// @notice A required address is zero.
     error ZeroAddress();
+    /// @notice The policy is invalid: the owner as agent, an expiry not in the future, or a zero cap.
     error InvalidPolicy();
+    /// @notice Beyond the agent's leverage cap.
     error LeverageCapExceeded();
+    /// @notice Beyond the agent's margin cap per call.
     error MarginCapExceeded();
+    /// @notice Beyond what the agent may still commit today (UTC).
     error DailyBudgetExceeded();
+    /// @notice Agents may not open in this market.
     error MarketNotAllowed();
+    /// @notice The agent did not accept the gas sent with its approval.
     error GasTopUpFailed();
+    /// @notice Only the factory that deployed this account may do this.
+    error NotFactory();
 
     constructor(IERC20 usdc_, IEngine engine_, address owner_) {
         if (address(usdc_) == address(0) || address(engine_) == address(0) || owner_ == address(0)) {
@@ -111,11 +143,21 @@ contract AgentAccount is Multicall {
     }
 
     /// @notice {setAgent} for the deploying factory, in the deployment transaction only, so an account and its
-    ///         first agent are set up in one transaction ({AgentAccountFactory.createAccountWithAgent}). Nobody
-    ///         but the owner can set a policy afterwards.
+    ///         first agent are set up in one transaction ({AgentAccountFactory.createAccountWithAgent}). Afterwards
+    ///         only the owner sets policies: directly, or by signing a set-up the factory relays
+    ///         ({setAgentFromFactory}).
     function initAgent(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin) external payable {
         if (msg.sender != _deployer || !_initOpen) revert NotOwner();
         _initOpen = false;
+        _setAgent(agent, expiry, maxLeverage, maxMargin);
+    }
+
+    /// @notice {setAgent} on the owner's behalf, callable only by the factory that deployed this account, at any
+    ///         time. The factory calls it only for a set-up the owner signed, after checking the signature, its
+    ///         deadline and the owner's nonce ({AgentAccountFactory.createAccountWithAgentBySig}). The policy is
+    ///         validated as {setAgent} validates it, and `msg.value` is forwarded to `agent` as gas.
+    function setAgentFromFactory(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin) external payable {
+        if (msg.sender != _deployer) revert NotFactory();
         _setAgent(agent, expiry, maxLeverage, maxMargin);
     }
 
@@ -139,11 +181,13 @@ contract AgentAccount is Multicall {
         engine.setReferrer(referrer);
     }
 
+    /// @notice Holds agents to the markets marked in {marketAllowed} (`true`), or lets them open anywhere.
     function setRestrictMarkets(bool restricted) external onlyOwner {
         restrictMarkets = restricted;
         emit MarketsRestricted(restricted);
     }
 
+    /// @notice Adds `marketId` to (or removes it from) the markets agents may open in while {restrictMarkets} is on.
     function setMarketAllowed(bytes32 marketId, bool allowed) external onlyOwner {
         marketAllowed[marketId] = allowed;
         emit MarketAllowed(marketId, allowed);
@@ -230,6 +274,7 @@ contract AgentAccount is Multicall {
         orderId = engine.setTriggerOrder(marketId, orderType, triggerPrice, size);
     }
 
+    /// @notice {IEngine.cancelOrder} for one of this account's orders: the escrow comes back to this account.
     function cancelOrder(uint256 orderId) external onlyTrader {
         engine.cancelOrder(orderId);
     }
@@ -272,16 +317,48 @@ contract AgentAccount is Multicall {
 }
 
 /// @title AgentAccountFactory
-/// @notice Deploys one {AgentAccount} per owner at a predictable address.
+/// @notice Deploys one {AgentAccount} per owner at a predictable address, and sets up trading keys on them: with
+///         one transaction from the owner ({createAccountWithAgent}), or with one signature from the owner that
+///         anyone may send and pay the gas for ({createAccountWithAgentBySig}), so a new trader needs no gas and no
+///         network switch to start.
+/// @dev The signed set-up is a `personal_sign` (EIP-191) message rather than EIP-712 typed data, because wallets
+///      sign EIP-712 only for the chain they are on: a fixed text a wallet shows as it is, then a hash that binds
+///      every parameter, this chain and this factory ({setupMessage}).
 contract AgentAccountFactory {
+    /// @notice keccak256 of the set-up's type string, the first word {setupHash} hashes.
+    bytes32 public constant SETUP_TYPEHASH = keccak256(
+        "DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint256 nonce,uint256 deadline)"
+    );
+    /// @dev What the owner reads before signing; {setupMessage} appends the set-up's hash to it.
+    bytes private constant SETUP_TEXT =
+        "Dry Powder\nLet a trading key on this device trade for you. It can never withdraw.\n\nApproval ";
+
+    /// @notice The collateral each account approves to the engine.
     IERC20 public immutable usdc;
+    /// @notice The engine each account trades on.
     IEngine public immutable engine;
 
+    /// @notice The account of `owner` (zero until it is created).
     mapping(address owner => address account) public accountOf;
+    /// @notice The nonce the next signed set-up of `owner` must carry. Each relayed set-up uses one, so a
+    ///         signature works once; nothing else changes it.
+    mapping(address owner => uint256) public nonces;
 
+    /// @notice The account of `owner` was created.
     event AccountCreated(address indexed owner, address indexed account);
+    /// @notice `relayer` sent the set-up `owner` signed with `nonce`, approving `agent` on `account` (whose
+    ///         {AgentAccount.AgentSet} event has the policy).
+    event AgentSetBySig(
+        address indexed owner, address indexed account, address indexed agent, address relayer, uint256 nonce
+    );
 
+    /// @notice The owner already has an account.
     error AccountExists();
+    /// @notice The signed set-up is past its `deadline`: the owner signs a new one.
+    error SignatureExpired(uint256 deadline);
+    /// @notice The signature is not the owner's over this set-up at the owner's current nonce ({nonces}): signed by
+    ///         someone else, for other parameters, for another chain or factory, or already used.
+    error InvalidSignature();
 
     constructor(IERC20 usdc_, IEngine engine_) {
         usdc = usdc_;
@@ -306,6 +383,89 @@ contract AgentAccountFactory {
         AgentAccount(account).initAgent{value: msg.value}(agent, expiry, maxLeverage, maxMargin);
     }
 
+    /// @notice Sets up a trading key from one signature of `owner`, sent by anyone (a relayer) who pays the gas:
+    ///         checks the signature and its deadline, uses the owner's nonce, creates the owner's account unless it
+    ///         exists (also when someone else created it, or it has agents already), approves `agent` under the
+    ///         policy, validated as {AgentAccount.setAgent} validates it, and forwards `msg.value` to `agent` as
+    ///         gas. Nothing moves from the owner; the key can trade the account, never withdraw from it.
+    /// @param owner The wallet that owns the account and signed {setupMessage} for these parameters, its current
+    ///        {nonces} entry and `deadline`, with `personal_sign` (EIP-191). A wallet that is a contract is asked
+    ///        through ERC-1271.
+    /// @param agent The trading key to approve (the message calls it "a trading key on this device").
+    /// @param expiry Unix time the approval ends.
+    /// @param maxLeverage Largest leverage the key may open, in whole multiples.
+    /// @param maxMargin Largest margin per call, in 6-decimal USDC.
+    /// @param deadline Last Unix time the signature may be used.
+    /// @param signature The owner's signature: 65 bytes `r, s, v` for a key, whatever its ERC-1271 check takes
+    ///        for a contract.
+    /// @return account The owner's account.
+    function createAccountWithAgentBySig(
+        address owner,
+        address agent,
+        uint64 expiry,
+        uint16 maxLeverage,
+        uint128 maxMargin,
+        uint256 deadline,
+        bytes calldata signature
+    ) external payable returns (address account) {
+        if (block.timestamp > deadline) revert SignatureExpired(deadline);
+        uint256 nonce = nonces[owner];
+        bytes32 digest = MessageHashUtils.toEthSignedMessageHash(
+            setupMessage(owner, agent, expiry, maxLeverage, maxMargin, nonce, deadline)
+        );
+        if (!_signedBy(owner, digest, signature)) revert InvalidSignature();
+        nonces[owner] = nonce + 1;
+
+        account = accountOf[owner];
+        if (account == address(0)) account = _create(owner);
+        emit AgentSetBySig(owner, account, agent, msg.sender, nonce);
+        AgentAccount(account).setAgentFromFactory{value: msg.value}(agent, expiry, maxLeverage, maxMargin);
+    }
+
+    /// @notice The hash that ends a set-up message: keccak256 of the ABI encoding of {SETUP_TYPEHASH}, this chain's
+    ///         id, this factory, then the parameters. Pass the owner's current {nonces} entry as `nonce`.
+    function setupHash(
+        address owner,
+        address agent,
+        uint64 expiry,
+        uint16 maxLeverage,
+        uint128 maxMargin,
+        uint256 nonce,
+        uint256 deadline
+    ) public view returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                SETUP_TYPEHASH,
+                block.chainid,
+                address(this),
+                owner,
+                agent,
+                expiry,
+                maxLeverage,
+                maxMargin,
+                nonce,
+                deadline
+            )
+        );
+    }
+
+    /// @notice The exact bytes `owner` signs with `personal_sign` (EIP-191) to approve `agent`:
+    ///         "Dry Powder\nLet a trading key on this device trade for you. It can never withdraw.\n\nApproval "
+    ///         followed by {setupHash} as 0x-prefixed lowercase hex. Apps and relayers can check what they show
+    ///         against it. Pass the owner's current {nonces} entry as `nonce`.
+    function setupMessage(
+        address owner,
+        address agent,
+        uint64 expiry,
+        uint16 maxLeverage,
+        uint128 maxMargin,
+        uint256 nonce,
+        uint256 deadline
+    ) public view returns (bytes memory) {
+        bytes32 hash = setupHash(owner, agent, expiry, maxLeverage, maxMargin, nonce, deadline);
+        return bytes.concat(SETUP_TEXT, bytes(Strings.toHexString(uint256(hash), 32)));
+    }
+
     /// @notice Address the account of `owner` has, or will have once created.
     function predictAccount(address owner) external view returns (address) {
         bytes32 hash = keccak256(
@@ -324,5 +484,15 @@ contract AgentAccountFactory {
         account = address(new AgentAccount{salt: bytes32(uint256(uint160(owner)))}(usdc, engine, owner));
         accountOf[owner] = account;
         emit AccountCreated(owner, account);
+    }
+
+    /// @dev Whether `signature` is `owner`'s over `digest`: an ECDSA signature by the owner's key (an EOA, also one
+    ///      with an EIP-7702 delegation whose code may not answer ERC-1271), else, for an owner with code, one its
+    ///      ERC-1271 `isValidSignature` accepts (OpenZeppelin SignatureChecker). Nobody holds a key for the address
+    ///      of a contract deployed with CREATE or CREATE2, so trying ECDSA first lets no one sign for a smart wallet.
+    function _signedBy(address owner, bytes32 digest, bytes calldata signature) private view returns (bool) {
+        (address signer, ECDSA.RecoverError err,) = ECDSA.tryRecover(digest, signature);
+        if (err == ECDSA.RecoverError.NoError && signer == owner) return true;
+        return owner.code.length != 0 && SignatureChecker.isValidERC1271SignatureNow(owner, digest, signature);
     }
 }
