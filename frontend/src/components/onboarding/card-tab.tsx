@@ -540,7 +540,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
                 title={`${flow.widget.provider} payment`}
                 allow="camera; microphone; payment"
                 referrerPolicy="strict-origin-when-cross-origin"
-                className="block h-[640px] w-full"
+                className="block h-[min(640px,80dvh)] w-full"
                 data-testid="card-widget"
               />
             </div>
