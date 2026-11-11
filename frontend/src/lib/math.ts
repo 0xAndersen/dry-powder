@@ -35,7 +35,8 @@ export function pricePnl(size: bigint, entry: bigint, price: bigint, isLong: boo
   return profit ? numerator / entry : -ceilDiv(numerator, entry);
 }
 
-/** Liquidation price given funding already owed, mirroring `PositionMath.liquidationPrice`.
+/** Liquidation price given funding already owed, mirroring `PositionMath.liquidationPrice`, at the position's
+ *  threshold (`thresholdBps` of margin: 90% by default, its leverage band's in a banded market, see `positionTerms`).
  *  Returns null when the position is liquidatable at any price, 0n when a long can never be liquidated. */
 export function liquidationPrice(
   entry: bigint,
@@ -43,9 +44,10 @@ export function liquidationPrice(
   size: bigint,
   isLong: boolean,
   fundingOwed = 0n,
+  thresholdBps: bigint | number = LIQUIDATION_THRESHOLD_BPS,
 ): bigint | null {
   if (size === 0n || entry === 0n) return null;
-  const room = (margin * LIQUIDATION_THRESHOLD_BPS) / BPS - fundingOwed;
+  const room = (margin * BigInt(thresholdBps)) / BPS - fundingOwed;
   if (room <= 0n) return null;
   if (isLong) {
     if (room >= size) return 0n;
@@ -63,8 +65,68 @@ export function profitCapPrice(entry: bigint, margin: bigint, size: bigint, isLo
   return (entry * (size - cap)) / size;
 }
 
-/** PerpEngine.MAX_LEVERAGE. */
-export const MAX_LEVERAGE = 1_000;
+/** PerpEngine.MAX_LEVERAGE (v3.3: a market may go to 10,000x; the Turbo markets list up to 5000x). */
+export const MAX_LEVERAGE = 10_000;
+
+/**
+ * One leverage band of a market (v3.3, EngineLens `bands`): a position whose leverage `ceil(size / margin)` is at most
+ * `maxLeverage` (and above the band before) is liquidated at a loss of `liquidationThresholdBps` of its margin, gives
+ * the house `profitShareBps` of a winning close's profit (Upside markets), and cannot be closed for `minHold` seconds.
+ */
+export type LeverageBand = { maxLeverage: number; liquidationThresholdBps: number; profitShareBps: number; minHold: number };
+
+/** The terms the engine applies to a position (its band's, else the defaults); share before any referral discount. */
+export type PositionTerms = { liquidationThresholdBps: number; profitShareBps: number; minHold: number };
+
+/** "0.9%" for small moves, "12%" for big ones. */
+export function movePct(fraction: number): string {
+  const pct = fraction * 100;
+  if (pct >= 10) return `${pct.toFixed(0)}%`;
+  if (pct >= 1) return `${pct.toFixed(1)}%`;
+  if (pct >= 0.1) return `${pct.toFixed(2)}%`;
+  return `${pct.toFixed(3)}%`;
+}
+
+/**
+ * A trade's band terms in one line (v3.3), said when its leverage is above 1000x: "At 5000x you are liquidated after
+ * a 0.016% move against you, and the house keeps 42% of a win. Held at least 10 seconds." `move` is the fraction of
+ * price that liquidates it, `shareBps` the house's share (Turbo only, null elsewhere), `minHold` in seconds.
+ */
+export function bandTermsLine(leverage: number, move: number, shareBps: number | null, minHold: number): string {
+  const pct = shareBps === null ? 0 : shareBps / 100;
+  const share = shareBps === null ? "" : `, and the house keeps ${Number.isInteger(pct) ? pct.toFixed(0) : String(Math.round(pct * 100) / 100)}% of a win`;
+  const hold = minHold > 0 ? ` Held at least ${minHold} second${minHold === 1 ? "" : "s"}.` : "";
+  return `At ${leverage}x you are liquidated after a ${movePct(move)} move against you${share}.${hold}`;
+}
+
+/** The band a position of `size` on `margin` falls in: the first whose top reaches `ceil(size / margin)`, else the top
+ *  band (PerpEngineBase._applyBand). Null for a market without bands. */
+export function bandFor(bands: readonly LeverageBand[], size: bigint, margin: bigint): LeverageBand | null {
+  if (bands.length === 0 || margin <= 0n) return null;
+  const leverage = ceilDiv(size, margin);
+  return bands.find((b) => BigInt(b.maxLeverage) >= leverage) ?? bands[bands.length - 1]!;
+}
+
+/**
+ * The terms a position has once a trade leaves it at `size` on `margin`, as the engine sets them: its band's, or for a
+ * position already `held` (its terms before an addition) the stricter of each, the lower threshold, the higher share,
+ * the longer hold. Without bands: `held`'s terms, else 90%, `defaultShareBps` and no hold.
+ */
+export function positionTerms(
+  bands: readonly LeverageBand[],
+  size: bigint,
+  margin: bigint,
+  { held = null, defaultShareBps }: { held?: PositionTerms | null; defaultShareBps: number },
+): PositionTerms {
+  const base = held ?? { liquidationThresholdBps: Number(LIQUIDATION_THRESHOLD_BPS), profitShareBps: defaultShareBps, minHold: 0 };
+  const b = bandFor(bands, size, margin);
+  if (!b) return { ...base };
+  return {
+    liquidationThresholdBps: Math.min(base.liquidationThresholdBps, b.liquidationThresholdBps),
+    profitShareBps: Math.max(base.profitShareBps, b.profitShareBps),
+    minHold: Math.max(base.minHold, b.minHold),
+  };
+}
 /** PerpEngine.DIRECT_MAX_LEVERAGE: above it positions open and close only through keeper orders. */
 export const DIRECT_MAX_LEVERAGE = 100;
 /** PerpEngine.MARGIN_FEE_CAP_BPS: each side's fee is at most 10% of margin. */

@@ -22,7 +22,7 @@ import { UserFacingError } from "@/lib/errors";
 import { closeFlow, openFlow, waitFor } from "@/lib/flows";
 import { PRICE_DECIMALS, USDC_DECIMALS, fmtAge, fmtBps, fmtPercent, fmtPrice, fmtQty, fmtUsdc, numToPrice, parseAmount, toInputString } from "@/lib/format";
 import { isExpired, isSettled, type Instrument } from "@/lib/instruments";
-import { BPS, DIRECT_MAX_LEVERAGE, ONE, absDiff, addedExposure, baseFee, ceilDiv, ladderFill, ladderPrices, liquidationPrice, maxOpenFee, mergedPosition, needsKeeperOrders, notionalOf, pricePnl, profitCapPrice, ratio, unitsOf } from "@/lib/math";
+import { BPS, DIRECT_MAX_LEVERAGE, ONE, absDiff, addedExposure, bandTermsLine, baseFee, ceilDiv, ladderFill, ladderPrices, liquidationPrice, maxOpenFee, mergedPosition, needsKeeperOrders, notionalOf, positionTerms, pricePnl, profitCapPrice, ratio, unitsOf } from "@/lib/math";
 import { valuePosition } from "@/lib/position";
 import { prefs } from "@/lib/prefs";
 import { MAX_SCALE_ORDERS, scaleFlow, splitLadder } from "@/lib/scale";
@@ -58,7 +58,7 @@ type ExpiryKey = (typeof EXPIRY_CHOICES)[number]["key"];
 
 /** Kept back when "Max" is used, so later execution fees stay covered. */
 const SLIPPAGE_PRESETS = [10, 30, 100] as const;
-const LEVERAGE_PRESETS = [2, 5, 10, 25, 50, 100, 250, 500, 1000] as const;
+const LEVERAGE_PRESETS = [2, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000] as const;
 /** Slider steps; above 100x max leverage the slider is logarithmic so 1x-10x keeps its resolution. */
 const SLIDER_STEPS = 1000;
 const levToSlider = (lev: number, max: number) =>
@@ -219,8 +219,9 @@ export const OrderTicket = forwardRef<
   const sizeInputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  // The market's maximum, or the trader's own lower cap from Settings.
-  const maxLeverage = preferences.maxLeverage !== null ? Math.max(1, Math.min(instrument.maxLeverage, preferences.maxLeverage)) : instrument.maxLeverage;
+  // The market's maximum for new trades right now (the guardian may cap it for a while), or the trader's own lower
+  // cap from Settings.
+  const maxLeverage = preferences.maxLeverage !== null ? Math.max(1, Math.min(instrument.maxLeverageNow, preferences.maxLeverage)) : instrument.maxLeverageNow;
   const sideWord = isLong ? "long" : "short";
   const expired = isExpired(instrument, chainNow);
   const settled = isSettled(instrument);
@@ -440,7 +441,14 @@ export const OrderTicket = forwardRef<
   const feeCeiling = upside ? 0n : params && size !== null && margin !== null ? maxOpenFee(size, params.baseFeeBps, params.maxSkewFeeBps, margin) : null;
   const feeBase = upside ? 0n : params && size !== null && margin !== null ? baseFee(size, params.baseFeeBps, margin) : null;
   const openFee = size !== null && size > 0n ? (upside ? 0n : (feeQuote.data ?? legacyFeeQuote.data ?? null)) : null;
-  const profitShareBps = upside ? (params?.profitShareBps ?? 2_000n) : 0n;
+  // v3.3: the terms of the leverage band the order puts the position in (the merged position's when it adds to one,
+  // keeping the stricter of each): the liquidation threshold, the house's share of a win, the minimum hold.
+  const addsTo = position && position.position.isLong === isLong ? position : undefined;
+  const terms = positionTerms(instrument.bands, (size ?? 0n) + (addsTo?.position.size ?? 0n), (margin ?? 0n) + (addsTo?.position.margin ?? 0n), {
+    held: addsTo ? { liquidationThresholdBps: Number(addsTo.liquidationThresholdBps), profitShareBps: Number(addsTo.profitShareBps), minHold: addsTo.position.minHold } : null,
+    defaultShareBps: Number(params?.profitShareBps ?? 2_000n),
+  });
+  const profitShareBps = upside ? BigInt(terms.profitShareBps) : 0n;
   const skewFee = openFee !== null && feeBase !== null && openFee > feeBase ? openFee - feeBase : 0n;
   // A ladder escrows every order's fees; fills after the first move the brackets and refund theirs.
   const executionCount = twapPlan ? twapPlan.slices : (brackets + (keeperOrder ? 1 : 0)) * (scalePlan ? scalePlan.length : 1);
@@ -457,7 +465,7 @@ export const OrderTicket = forwardRef<
         : null;
   const expectedCost = margin !== null && openFee !== null && executionFees !== null ? margin + openFee + executionFees : null;
 
-  const liq = entry && margin !== null && size !== null && size > 0n ? liquidationPrice(entry, margin, size, isLong) : null;
+  const liq = entry && margin !== null && size !== null && size > 0n ? liquidationPrice(entry, margin, size, isLong, 0n, terms.liquidationThresholdBps) : null;
   const capPrice = entry && margin !== null && size !== null && size > 0n && params ? profitCapPrice(entry, margin, size, isLong, params.maxProfitMultiple) : null;
   const maxProfit = margin !== null && params ? margin * params.maxProfitMultiple : null;
   /** In an Upside market, what a win at the cap pays after the house's share. */
@@ -497,9 +505,11 @@ export const OrderTicket = forwardRef<
     levX10 < 10
       ? "Leverage starts at 1x"
       : levX10 > maxLeverage * 10
-        ? maxLeverage < instrument.maxLeverage
+        ? maxLeverage < instrument.maxLeverageNow
           ? `Your own cap is ${maxLeverage}x (Settings)`
-          : `${instrument.symbol} allows up to ${maxLeverage}x`
+          : instrument.maxLeverageNow < instrument.maxLeverage
+            ? `${instrument.symbol} is capped at ${instrument.maxLeverageNow}x for now (up to ${instrument.maxLeverage}x otherwise)`
+            : `${instrument.symbol} allows up to ${maxLeverage}x`
         : null;
   const limitError = kind === "market" || limitText.trim() === "" ? null : !limitPrice ? "Enter a price greater than zero" : null;
   // Order expiry needs a v3.2 engine (which also has the Upside profit share).
@@ -580,7 +590,7 @@ export const OrderTicket = forwardRef<
   );
   const merged =
     sameSide && position && entry && size !== null && margin !== null && size > 0n ? mergedPosition(position.position, size, margin, entry) : null;
-  const mergedLiq = merged ? liquidationPrice(merged.entryPrice, merged.margin, merged.size, isLong, position?.fundingOwed ?? 0n) : null;
+  const mergedLiq = merged ? liquidationPrice(merged.entryPrice, merged.margin, merged.size, isLong, position?.fundingOwed ?? 0n, terms.liquidationThresholdBps) : null;
   const mergedLiqDistance = merged && mergedLiq !== null && mergedLiq > 0n && price.mark ? ratio(absDiff(price.mark, mergedLiq), price.mark) : null;
 
   const blocking: string | null = (() => {
@@ -1331,9 +1341,14 @@ export const OrderTicket = forwardRef<
             ))}
           </div>
           {levError ? <p className="mt-1 text-xs text-short">{levError}</p> : null}
+          {!levError && leverage > 1000 && liqDistance !== null && liqDistance > 0 ? (
+            <p className="mt-1.5 text-xs font-medium text-warn" data-testid="band-terms">
+              {bandTermsLine(leverage, liqDistance, upside ? Number(profitShareBps) : null, terms.minHold)}
+            </p>
+          ) : null}
           {!levError && leverage > DIRECT_MAX_LEVERAGE ? (
             <p className="mt-1.5 text-xs text-warn" data-testid="high-leverage-note">
-              {leverage.toFixed(0)}x: a {liqDistance !== null ? fmtPercent(liqDistance, 2) : `${(90 / leverage).toFixed(2)}%`} move against you liquidates the position. Above{" "}
+              {leverage.toFixed(0)}x: a {liqDistance !== null ? fmtPercent(liqDistance, 2) : `${(terms.liquidationThresholdBps / 100 / leverage).toFixed(2)}%`} move against you liquidates the position. Above{" "}
               {DIRECT_MAX_LEVERAGE}x, opens and closes go through the keeper at the next price, and each side&rsquo;s fee is capped at 10% of margin.
             </p>
           ) : null}
@@ -1458,7 +1473,7 @@ export const OrderTicket = forwardRef<
           />
           <Row
             label="Liquidation price"
-            hint="The oracle mid price at which losses plus funding reach 90% of margin. Past it, anyone can liquidate the position and the margin is lost."
+            hint={`The oracle mid price at which losses plus funding reach ${terms.liquidationThresholdBps / 100}% of margin. Past it, anyone can liquidate the position and the margin is lost.`}
             value={liq === null ? "—" : liq === 0n ? "None" : fmtPrice(liq, dp)}
           />
           {upside ? (
