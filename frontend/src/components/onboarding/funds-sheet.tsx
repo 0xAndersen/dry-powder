@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAccount, useBalance, useConfig, useReadContract } from "wagmi";
 import { simulateContract, writeContract } from "wagmi/actions";
 import { formatEther, type Address, type Chain, type Hex } from "viem";
+import { CardPrompt, CardTab, cardTabShown } from "@/components/onboarding/card-tab";
 import type { FundsTab } from "@/components/onboarding/open-sheets";
 import { useApp } from "@/components/providers";
 import { TxStatus } from "@/components/tx-status";
@@ -25,6 +26,7 @@ import { depositToAccount, mintIntoAccount, withdrawFromAccount } from "@/lib/se
 
 const TABS: { key: FundsTab; label: string }[] = [
   { key: "add", label: "Add" },
+  { key: "card", label: "Card" },
   { key: "bridge", label: "From another chain" },
   { key: "gateway", label: "Gateway" },
   { key: "withdraw", label: "Withdraw" },
@@ -293,7 +295,7 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
     <Sheet title="Funds" description="Add money, bring USDC from another chain, or take it out." onClose={onClose} testId="funds-sheet" wide>
       <div className="grid gap-4">
         <div className="segmented" role="tablist" aria-label="Funds">
-          {TABS.map((t) => (
+          {TABS.filter((t) => t.key !== "card" || cardTabShown(cfg)).map((t) => (
             <button key={t.key} type="button" role="tab" aria-pressed={tab === t.key} aria-selected={tab === t.key} onClick={() => setTab(t.key)} data-testid={`funds-tab-${t.key}`}>
               {t.label}
             </button>
@@ -318,6 +320,7 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
                 ) : null}
               </section>
             ) : null}
+            <CardPrompt onOpen={() => setTab("card")} />
             <section className="grid gap-2">
               <p className="field-label">Gas on Arc</p>
               <dl className="grid gap-1.5 text-[0.8125rem]">
@@ -341,6 +344,8 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
             <TxStatus state={tx.state} onDismiss={tx.reset} />
           </div>
         ) : null}
+
+        {tab === "card" ? <CardTab onDone={onClose} /> : null}
 
         {tab === "bridge" ? (
           <div className="grid gap-3">

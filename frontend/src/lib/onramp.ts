@@ -419,8 +419,8 @@ export function rampWidgetUrl(options: { hostApiKey: string; address: Address; a
 // ─────────────────────────────── Runs ───────────────────────────────
 
 export type OnrampEvent =
-  /** "Waiting for your payment". */
-  | { type: "waiting" }
+  /** "Waiting for your payment", with the balance the deposit is measured from. */
+  | { type: "waiting"; baseline: bigint }
   | { type: "widget"; widget: OnrampWidget }
   | { type: "hint"; hint: OnrampHint }
   /** The practice mint's transaction. */
@@ -557,7 +557,7 @@ export function startPractice(request: OnrampRequest, deps: RunDeps & { mint: (a
     } catch (error) {
       return r.finish({ type: "failed", message: "Could not read your balance. Check your connection and try again.", error });
     }
-    r.emit({ type: "waiting" });
+    r.emit({ type: "waiting", baseline });
     let paid = false;
     const watching = watchUntilArrived(r, { ...deps, timeoutMs: deps.timeoutMs ?? 120_000 }, baseline, arrivalFloor(request.amount, NO_FEE), "arc", () => paid, "The practice dollars have not shown up yet. Check your balance in a minute, or try again.");
     try {
@@ -621,7 +621,7 @@ export function startSession(
       r.onCleanup(() => clearInterval(timer));
     }
     r.emit({ type: "widget", widget: { ...widget, mode: popup ? "popup" : "iframe", provider: deps.kind === "transak" ? "Transak" : "Arc Onramp" } });
-    r.emit({ type: "waiting" });
+    r.emit({ type: "waiting", baseline });
     await watchUntilArrived(r, deps, baseline, arrivalFloor(request.amount, LIVE_FEE_BOUND), "arc", () => paid, "No USDC has arrived after 30 minutes. If you paid, the provider emails you about the order; it is delivered to your address on Arc.");
   })();
   return r.run;
@@ -657,7 +657,7 @@ export function startRamp(
     } catch (error) {
       return r.finish({ type: "failed", message: "Could not read your USDC balance on Base. Check your connection and try again.", error });
     }
-    r.emit({ type: "waiting" });
+    r.emit({ type: "waiting", baseline });
     await watchUntilArrived(r, deps, baseline, arrivalFloor(request.amount, LIVE_FEE_BOUND), "base", () => false, "No USDC has arrived on Base after 30 minutes. If you paid, Ramp emails you about the order.");
   })();
   return r.run;
@@ -696,7 +696,7 @@ export function revivePending(stored: unknown, now: number): PendingPurchase | n
 /** Picks a pending purchase back up: no window any more, only the watch, for whatever patience is left. */
 export function resumePending(pending: PendingPurchase, deps: RunDeps & { now?: number }): OnrampRun {
   const r = createRun(pending.provider);
-  r.emit({ type: "waiting" });
+  r.emit({ type: "waiting", baseline: BigInt(pending.baseline) });
   const left = PENDING_PATIENCE_MS - ((deps.now ?? Date.now()) - pending.startedAt);
   void watchUntilArrived(
     r,
