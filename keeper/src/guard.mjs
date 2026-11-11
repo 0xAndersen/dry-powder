@@ -89,7 +89,7 @@ export function makeGuardController({ cap = 1000, holdS = 3_000, rearmS = 600, c
   const state = new Map(); // id -> { symbol, tripped: null | boolean, until, hotAt, reasons, pending, failures, retryAt }
   const started = now();
   const of = (m) => {
-    if (!state.has(m.id)) state.set(m.id, { symbol: m.symbol, tripped: null, until: 0, hotAt: started, reasons: [], pending: false, failures: 0, retryAt: 0, trips: 0 });
+    if (!state.has(m.id)) state.set(m.id, { symbol: m.symbol, tripped: null, until: 0, hotAt: null, reasons: [], pending: false, failures: 0, retryAt: 0, trips: 0 });
     return state.get(m.id);
   };
   return {
@@ -104,9 +104,11 @@ export function makeGuardController({ cap = 1000, holdS = 3_000, rearmS = 600, c
           s.reasons = reasons;
         }
         if (s.pending || t < s.retryAt) continue;
-        if (reasons.length) {
-          if (s.tripped !== true || s.until - chainNow < rearmS) out.push({ kind: "arm", m, cap, until: chainNow + holdS, reasons });
-        } else if (s.tripped !== false && t - s.hotAt >= cooldownS * 1000) out.push({ kind: "clear", m });
+        // Hot now, or within the cool-down of the last hot moment: capped (an arm that failed is tried again).
+        const recent = s.hotAt !== null && t - s.hotAt < cooldownS * 1000;
+        if (reasons.length || recent) {
+          if (s.tripped !== true || s.until - chainNow < rearmS) out.push({ kind: "arm", m, cap, until: chainNow + holdS, reasons: s.reasons });
+        } else if (s.tripped !== false && t - (s.hotAt ?? started) >= cooldownS * 1000) out.push({ kind: "clear", m });
         if (out.length && out[out.length - 1].m === m) s.pending = true;
       }
       return out;
@@ -138,7 +140,7 @@ export function makeGuardController({ cap = 1000, holdS = 3_000, rearmS = 600, c
     status() {
       const t = now();
       return Object.fromEntries(
-        [...state.values()].map((s) => [s.symbol, { tripped: s.tripped, until: s.until || null, reasons: s.reasons, calmForS: s.reasons.length && t - s.hotAt < 1_000 ? 0 : Math.round((t - s.hotAt) / 1000), trips: s.trips, failures: s.failures }]),
+        [...state.values()].map((s) => [s.symbol, { tripped: s.tripped, until: s.until || null, reasons: s.reasons, calmForS: Math.round((t - (s.hotAt ?? started)) / 1000), trips: s.trips, failures: s.failures }]),
       );
     },
   };

@@ -136,6 +136,18 @@ test("a failed arm is retried with a growing backoff; a failed start-up clear me
   assert.equal(ctl.status()["BTC-USD-TURBO"].trips, 1);
 });
 
+test("one jump whose arm fails is still capped: the arm is retried for as long as the cool-down lasts", () => {
+  const ref = makeVolSignal({ annualVol: 0.5 }).ref;
+  const prices = path({ seconds: 300, sigma: BTC, seed: 8 });
+  const k = (prices[99] * Math.exp(7 * ref)) / prices[100];
+  for (let s = 100; s < prices.length; s += 1) prices[s] *= k;
+  let failures = 2;
+  const { actions, ctl } = run(prices, { ok: (a) => a.kind === "clear" || failures-- <= 0 });
+  assert.deepEqual(actions.filter((a) => a.kind === "arm").map((a) => a.s), [100, 102, 106], "the jump was a single second");
+  assert.equal(ctl.status()["BTC-USD-TURBO"].trips, 1);
+  assert.equal(actions.find((a) => a.kind === "clear" && a.s > 100)?.s, 160, "cleared 60 s after the jump");
+});
+
 test("the two guardian calls are isolated and encode against their ABI", () => {
   const id = `0x${"ab".repeat(32)}`;
   const arm = guardCalls.arm(id, 1000, 1_800_000_000);
