@@ -70,6 +70,9 @@ jobs:
           HEARTBEAT_SECONDS: ${{ vars.KEEPER_HEARTBEAT_SECONDS || '60' }}
           MOVE_BPS: ${{ vars.KEEPER_MOVE_BPS || '10' }}
           IDLE_HEARTBEAT_SECONDS: ${{ vars.KEEPER_IDLE_HEARTBEAT_SECONDS || '1800' }}
+          # Gas the deployer sends a role key that drops under 1 USDC: small, so a lightly funded deployer can keep
+          # every key going (a push needs about 0.01 USDC of headroom, a fill or liquidation about 0.03).
+          TOP_UP_USDC: ${{ vars.KEEPER_TOP_UP_USDC || '1' }}
           PORT: "8080"
         run: |
           ../.github/scripts/keeper-status.sh &
