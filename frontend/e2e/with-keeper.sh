@@ -13,6 +13,11 @@ LOGS=${LOGS:-e2e/out}
 mkdir -p "$LOGS"
 # Anvil's well-known development account #2, which the local deploy registers as the publisher. Local chain only.
 BOT_KEY=0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a
+# The keeper's set-up relay (docs/sign-to-trade.md) on RELAY_PORT: its key is a throwaway from a public label, topped
+# up by anvil's development account #0 (the local deployer), as the deployer tops it up on testnet. Local chain only.
+RELAY_PORT=${RELAY_PORT:-8646}
+FUNDER_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+RELAYER_KEY=$(cd ../keeper && node -e 'const v = require("viem"); console.log(v.keccak256(v.toHex("dry-powder e2e relayer")))')
 
 # Half the default volatility: market orders use a 0.5% slippage bound, and a jump through it leaves the order resting.
 VOLATILITY=${VOLATILITY:-0.5} EXTERNAL_KEEPER=1 TRADERS=${TRADERS:-12} node e2e/stack.mjs > "$LOGS/stack.log" 2>&1 &
@@ -29,11 +34,12 @@ if [ "${KEEPER_WS:-0}" = "1" ]; then KEEPER_WS_URL="ws://127.0.0.1:${KRAKEN_PORT
 # pushes keep a 5 bp threshold here (the keeper's default is 10 bp, for gas).
 ( cd ../keeper && DEPLOYMENT=../frontend/e2e/.state/addresses.json RPC_URL=http://127.0.0.1:${ANVIL_PORT:-8645} CHAIN_ID=31337 \
   KRAKEN_URL=http://127.0.0.1:${KRAKEN_PORT:-8647} KRAKEN_WS_URL=$KEEPER_WS_URL PUBLISHER_KEY=$BOT_KEY KEEPER_KEY=$BOT_KEY MIN_FEE_GWEI=2 STALE_FEED_MS=4000 \
-  HEARTBEAT_SECONDS=60 MOVE_BPS=${KEEPER_MOVE_BPS:-5} SETTLE_EPOCHS=0 SETTLE_MARKET_DELAY_SECONDS=20 exec node src/main.mjs ) > "$LOGS/keeper.log" 2>&1 &
+  HEARTBEAT_SECONDS=60 MOVE_BPS=${KEEPER_MOVE_BPS:-5} SETTLE_EPOCHS=0 SETTLE_MARKET_DELAY_SECONDS=20 \
+  SETUP_RELAY=1 COLLATERAL=test DEV=1 PORT=$RELAY_PORT RELAYER_KEY=$RELAYER_KEY FUNDER_KEY=$FUNDER_KEY exec node src/main.mjs ) > "$LOGS/keeper.log" 2>&1 &
 KEEPER=$!
 sleep 30
 status=0
-node e2e/run.mjs ${E2E_ONLY:-} 2>&1 | tee "$LOGS/run.log" || status=$?
+SETUP_RELAY_URL=http://127.0.0.1:$RELAY_PORT node e2e/run.mjs ${E2E_ONLY:-} 2>&1 | tee "$LOGS/run.log" || status=$?
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
   # Surface failures as annotations (readable from the API without the log archive).
   grep -E "FAIL|steps passed" "$LOGS/run.log" | cut -c1-900 | sed 's/^/::error::/' || true

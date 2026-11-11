@@ -5,10 +5,12 @@ import { useAccount, useBalance, useConfig, useConnect, useDisconnect } from "wa
 import { formatEther } from "viem";
 import { CardTabButton } from "@/components/onboarding/card-tab";
 import { openFunds } from "@/components/onboarding/open-sheets";
+import { SignToTradeSheet } from "@/components/onboarding/sign-to-trade";
 import { useApp } from "@/components/providers";
 import { TxStatus } from "@/components/tx-status";
 import { Sheet } from "@/components/ui/sheet";
 import { useLocalStore } from "@/hooks/use-local-store";
+import { useSetupRelay } from "@/hooks/use-setup-relay";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTx } from "@/hooks/use-tx";
 import { useWallet } from "@/hooks/use-wallet";
@@ -59,6 +61,9 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
   const { connectAsync, connectors } = useConnect();
   const { disconnect } = useDisconnect();
   const trading = useTradingAccount();
+  // With a healthy set-up relay: one signature, no gas, no network switch (docs/sign-to-trade.md).
+  const relay = useSetupRelay(!trading.active);
+  const [byTransaction, setByTransaction] = useState(false);
   const tx = useTx();
   const [list] = useLocalStore(passkeys);
   const credentialId = useSyncExternalStore(subscribeUnlocked, unlockedCredentialId, () => null);
@@ -99,7 +104,9 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
     if (noBrowserWallet() || !browserConnector) return;
     setBusy("browser");
     try {
-      await connectAsync({ connector: browserConnector, chainId: chain.id });
+      // The relay needs only a signature, which works on any network: no network switch then.
+      const viaRelay = relay.relay ?? (await relay.resolve());
+      await connectAsync({ connector: browserConnector, ...(viaRelay ? {} : { chainId: chain.id }) });
     } catch (e) {
       setError(humanizeError(e));
     } finally {
@@ -221,6 +228,10 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
         </div>
       </Sheet>
     );
+  }
+
+  if (!trading.active && !byTransaction && cfg.agentFactory && (relay.relay || relay.checking)) {
+    return <SignToTradeSheet relay={relay.relay} onClose={onClose} onUseTransaction={() => setByTransaction(true)} />;
   }
 
   // ── Signed in: gas, instant trading, funds ──

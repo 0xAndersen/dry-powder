@@ -22,6 +22,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { BITSTAMP_WS_URL, COINBASE_WS_URL, KRAKEN_REST_URL, KRAKEN_WS_URL, makeBitstamp, makeCoinbase, makeKraken, makeMedianSource } from "./sources.mjs";
 import { makeGasSponsor } from "./sponsor.mjs";
 import { makeOperator } from "./operator.mjs";
+import { mountSetupRelay } from "./setup-relay.mjs";
 
 const env = process.env;
 const num = (k, d) => (env[k] === undefined || env[k] === "" ? d : Number(env[k]));
@@ -270,9 +271,12 @@ const runFor = num("RUN_SECONDS", 0) * 1000;
 // The fast loop: chain head, engine events, a sweep of every market, heartbeats. Price moves do not wait for it.
 const tickMs = Math.max(250, num("TICK_MS", 1000));
 
-const healthBody = () => ({ ok: Date.now() - last.at < 60_000, last, stats: op.stats, kraken: op.krakenOk(), sources: sourceNames, ...op.health(), sponsor: sponsor?.stats ?? null, uptimeS: Math.round((Date.now() - started) / 1000) });
+// Set-up relay on PORT (POST /setup, GET /setup/health; setup-relay.mjs): SETUP_RELAY=1, default on for practice.
+const setupRelay = await mountSetupRelay({ env, pub, chain, transport, addresses: a, key, funder, log, executorOnly });
+const healthBody = () => ({ ok: Date.now() - last.at < 60_000, last, stats: op.stats, kraken: op.krakenOk(), sources: sourceNames, ...op.health(), sponsor: sponsor?.stats ?? null, relayUrl: setupRelay?.publicUrl() ?? null, uptimeS: Math.round((Date.now() - started) / 1000) });
 if (env.PORT) {
   createServer((req, res) => {
+    if (setupRelay?.serve(req, res)) return;
     res.writeHead(req.url === "/health" ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(healthBody()));
   }).listen(Number(env.PORT));
 }

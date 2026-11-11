@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { useApp } from "@/components/providers";
 import { InstantTradingSheet } from "@/components/instant-trading";
+import { PracticeStart } from "@/components/onboarding/sign-to-trade";
 import { SettingsSheet } from "@/components/settings-sheet";
 import { ModeChooser } from "@/components/simple/mode-chooser";
 import { ModeSwitch } from "@/components/simple/mode-switch";
@@ -78,6 +79,12 @@ export function SimpleScreen() {
 
   const [category, setCategory] = useState<SimpleCategory | "all">("all");
   const [open, setOpen] = useState<Instrument | null>(null);
+  // A tile's Up or Down opens the sheet with that side chosen.
+  const [openDir, setOpenDir] = useState<"up" | "down" | null>(null);
+  const openTrade = (instrument: Instrument, dir: "up" | "down" | null) => {
+    setOpenDir(dir);
+    setOpen(instrument);
+  };
   const [panel, setPanel] = useState<null | "account" | "instant" | "settings">(null);
   const [share, setShare] = useState<TradeCard | null>(null);
 
@@ -167,6 +174,8 @@ export function SimpleScreen() {
             </button>
           ) : null}
           {tx.state.phase !== "idle" ? <TxStatus state={tx.state} onDismiss={tx.reset} className="mt-4" /> : null}
+          {/* The first-visit chooser has its own; one way in at a time. */}
+          {mode !== null ? <PracticeStart placement="hero" /> : null}
           <div className="mt-4 empty:hidden">
             <ReferralPrompt />
           </div>
@@ -251,22 +260,31 @@ export function SimpleScreen() {
                 const change = day?.change ?? null;
                 const live = price?.status === "live" || price?.status === "awaiting";
                 return (
-                  <button key={i.id} type="button" className="s-tile" onClick={() => setOpen(i)} data-testid={`simple-tile-${marketSlug(i)}`}>
-                    <span className="s-name truncate text-[0.9375rem]">{simpleName(i)}</span>
-                    {(() => {
-                      const text = price?.display !== null && price?.display !== undefined ? fmtNum(price.display, i.priceDecimals) : "—";
-                      return <span className={`s-display truncate ${text.length > 9 ? "text-[1.125rem] sm:text-[1.375rem]" : "text-[1.375rem] sm:text-[1.625rem]"}`}>{text}</span>;
-                    })()}
-                    <span className="flex items-baseline justify-between gap-2">
-                      <span className={`s-num truncate text-xs ${!live ? "text-muted" : change === null ? "text-muted" : change >= 0 ? "text-long" : "text-short"}`}>
-                        {!live ? "Closed now" : change === null ? "Today: —" : `${change >= 0 ? "+" : "−"}${Math.abs(change * 100).toFixed(2)}% today`}
+                  <div key={i.id} className="s-tile">
+                    <button type="button" className="s-tile-main" onClick={() => openTrade(i, null)} data-testid={`simple-tile-${marketSlug(i)}`}>
+                      <span className="s-name truncate text-[0.9375rem]">{simpleName(i)}</span>
+                      {(() => {
+                        const text = price?.display !== null && price?.display !== undefined ? fmtNum(price.display, i.priceDecimals) : "—";
+                        return <span className={`s-display truncate ${text.length > 9 ? "text-[1.125rem] sm:text-[1.375rem]" : "text-[1.375rem] sm:text-[1.625rem]"}`}>{text}</span>;
+                      })()}
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className={`s-num truncate text-xs ${!live ? "text-muted" : change === null ? "text-muted" : change >= 0 ? "text-long" : "text-short"}`}>
+                          {!live ? "Closed now" : change === null ? "Today: —" : `${change >= 0 ? "+" : "−"}${Math.abs(change * 100).toFixed(2)}% today`}
+                        </span>
+                        <span className={`s-num shrink-0 text-2xs ${i.upside ? "s-turbo" : "text-muted"}`} title={`Up to ${i.maxLeverage}x`}>
+                          {i.maxLeverage}x
+                        </span>
                       </span>
-                      <span className={`s-num shrink-0 text-2xs ${i.upside ? "s-turbo" : "text-muted"}`} title={`Up to ${i.maxLeverage}x`}>
-                        {i.maxLeverage}x
-                      </span>
-                    </span>
-                    <Sparkline values={day?.closes ?? null} width={210} height={30} tone={change === null ? "flat" : change >= 0 ? "up" : "down"} className="mt-1 max-w-full" />
-                  </button>
+                      <Sparkline values={day?.closes ?? null} width={210} height={30} tone={change === null ? "flat" : change >= 0 ? "up" : "down"} className="mt-1 max-w-full" />
+                    </button>
+                    <div className="s-tile-dirs" role="group" aria-label={`Up or down on ${simpleName(i)}`}>
+                      {(["up", "down"] as const).map((dir) => (
+                        <button key={dir} type="button" className="s-tile-dir" data-dir={dir} onClick={() => openTrade(i, dir)} data-testid={`simple-tile-${dir}-${marketSlug(i)}`}>
+                          <span aria-hidden="true">{dir === "up" ? "▲" : "▼"}</span> {dir === "up" ? "Up" : "Down"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -284,6 +302,7 @@ export function SimpleScreen() {
       {open ? (
         <TradeSheet
           instrument={open}
+          start={{ dir: openDir }}
           lossLimit={lossLimit}
           onClose={() => setOpen(null)}
           onPlaced={(message) => {

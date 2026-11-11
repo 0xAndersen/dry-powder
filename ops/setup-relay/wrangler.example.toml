@@ -1,0 +1,32 @@
+# Cloudflare Worker for the one-signature set-up relay. Copy to wrangler.toml, then:
+#   (cd ../../keeper && npm ci)                 # the handler's viem; wrangler bundles it from keeper/node_modules
+#   npx wrangler secret put RELAYER_KEY         # secrets never go in this file
+#   npx wrangler deploy
+# Signing and checking a set-up takes a few milliseconds of CPU: the Workers Free plan's 10 ms limit is tight, the
+# Paid plan has room. See README.md.
+name = "dry-powder-setup-relay"
+main = "worker.mjs"
+compatibility_date = "2026-10-01"
+
+[vars]
+RPC_URL = "https://rpc.testnet.arc.io"
+CHAIN_ID = "5042002"
+AGENT_FACTORY_ADDRESS = ""              # from deployments/arc-testnet.json (agentFactory)
+USDC_ADDRESS = ""                       # the collateral (usdc)
+ENGINE_LENS_ADDRESS = ""                # the lens: the venue's largest leverage (lens)
+COLLATERAL = "test"                     # "test" (practice) or "usdc" (live: no practice dollars, AGENT_GAS 0)
+ALLOWED_ORIGINS = "https://0xandersen.github.io"
+AGENT_GAS = "0.02"                      # native USDC for each new key (live: leave it out, or "0")
+PRACTICE_DOLLARS = "10000"
+RELAY_PER_IP_HOUR = "5"
+RELAY_PER_OWNER_DAY = "3"
+RELAY_GAS_HOUR_USDC = "2"
+RELAY_GAS_DAY_USDC = "20"
+MIN_FEE_GWEI = "20"
+
+# Optional: a per-IP limit shared across Cloudflare's edge (a Workers rate-limiting binding named RATE_LIMITER; check
+# Cloudflare's docs for the current syntax). Without it each isolate counts on its own.
+# [[ratelimits]]
+# name = "RATE_LIMITER"
+# namespace_id = "1002"
+# simple = { limit = 5, period = 3600 }
