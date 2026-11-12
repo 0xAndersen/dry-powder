@@ -144,7 +144,7 @@ function ChainBudget({ budget, chainNow }: { budget: number | null; chainNow: nu
       return "Your trading key now enforces the budget on-chain.";
     });
   return (
-    <div className="mt-2 rounded-[var(--radius-ui)] border border-line bg-bg px-3 py-2 text-xs" data-testid="desk-chain-budget">
+    <div className="mt-2 rounded-ui border border-line bg-bg px-3 py-2 text-xs" data-testid="desk-chain-budget">
       <p className="text-muted">
         On-chain for your trading key:{" "}
         <span className="num text-text">{perDay === null ? "…" : perDay === 0n ? "no daily budget" : `${fmtUsdc(perDay, 0)} ${sym} a day, ${fmtUsdc(usedToday, 0)} used today (UTC)`}</span>
@@ -236,7 +236,7 @@ export function RiskDeskSheet({ onClose, figures, chainNow }: { onClose: () => v
       testId="risk-desk"
     >
       <div className="grid gap-4">
-        <div className={`rounded-[var(--radius-ui)] border px-3 py-2.5 text-[0.8125rem] ${block ? "border-warn/60 bg-warn/10" : "border-line bg-bg"}`} role="status" aria-live="polite" data-testid="desk-status">
+        <div className={`rounded-ui border px-3 py-2.5 text-ui ${block ? "border-warn/60 bg-warn/10" : "border-line bg-bg"}`} role="status" aria-live="polite" data-testid="desk-status">
           <p className="font-semibold text-text">{block ? "Desk closed for new positions" : "Desk open"}</p>
           <p className="mt-0.5 text-muted">{block ? `${blockText(block, sym, now)}.` : "New positions are within your limits."}</p>
           {desk.origin === "defaults" ? <p className="mt-1 text-xs text-faint">New traders start with these limits on. Change any of them below.</p> : null}
@@ -313,7 +313,7 @@ export function RiskDeskSheet({ onClose, figures, chainNow }: { onClose: () => v
         <Section title="Pause trading" testId="desk-pause">
           {paused && desk.pause ? (
             <div className="grid gap-2">
-              <p className="text-[0.8125rem]">
+              <p className="text-ui">
                 Paused since {fmtWhen(desk.pause.since)}
                 {pauseUntil !== null ? `, until ${fmtWhen(pauseUntil)}` : ", until you lift it"}.
               </p>

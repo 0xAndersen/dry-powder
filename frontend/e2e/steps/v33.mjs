@@ -66,7 +66,7 @@ export default async function run({ step, shot, addresses, pub, browser, WEB_URL
       if ((await p.getByTestId("simple-band-terms").count()) > 0) throw new Error("a band line at 200x");
       await p.getByTestId("simple-lev-5000").click();
       const line = (await p.getByTestId("simple-band-terms").innerText()).trim();
-      const want = "At 5000x you are liquidated after a 0.016% move against you, and the house keeps 42% of a win. Held at least 10 seconds.";
+      const want = "At 5000x a 0.016% move against you liquidates it, and a win pays a 42% share of its profit. Exits wait 10 seconds after it opens; liquidation never waits.";
       if (line !== want) throw new Error(`the band line reads "${line}"`);
       const fee = await p.getByTestId("simple-turbo-fee").innerText();
       if (!/Only if you win: 42(\.0+)?% of profit/.test(fee)) throw new Error(`fee line reads: ${fee}`);

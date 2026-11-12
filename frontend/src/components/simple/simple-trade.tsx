@@ -260,7 +260,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
           stopLoss,
           required,
         });
-        return `${dir === "up" ? "Up" : "Down"} on ${name} with ${fmtUsdc(margin)} ${sym} at ${lev}x. A keeper fills it at the next price.${unlinked ? " Your referrer was not linked." : ""}`;
+        return `${dir === "up" ? "Up" : "Down"} on ${name} with ${fmtUsdc(margin)} ${sym} at ${lev}x. It fills at the next price.${unlinked ? " Your referrer was not linked." : ""}`;
       });
       if (!ok) return;
       const who = view.address;
@@ -331,7 +331,7 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
       </div>
 
       <div>
-        <p className="mb-2 text-[0.8125rem] font-medium text-muted" id={`${ids}-amount`}>
+        <p className="mb-2 text-ui font-medium text-muted" id={`${ids}-amount`}>
           How much to put in, in {sym}
         </p>
         <div className={`grid gap-2 ${compact ? "grid-cols-3 min-[380px]:grid-cols-6" : "grid-cols-3 sm:grid-cols-6"}`} role="group" aria-labelledby={`${ids}-amount`}>
@@ -362,17 +362,36 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
 
       <div>
         <div className="mb-2 flex items-baseline justify-between gap-2">
-          <p className="text-[0.8125rem] font-medium text-muted" id={`${ids}-lev`}>
+          <p className="text-ui font-medium text-muted" id={`${ids}-lev`}>
             Leverage
           </p>
           <p className="s-num text-sm">{lev}x</p>
         </div>
         <div className="grid grid-cols-5 gap-2" role="group" aria-labelledby={`${ids}-lev`}>
-          {steps.map((x) => (
-            <button key={x} type="button" className={`s-choice s-num ${compact ? "h-10" : ""}`} aria-pressed={lev === x} onClick={() => setLev(x)} data-testid={`simple-lev-${x}`}>
-              {x}x
-            </button>
-          ))}
+          {steps.map((x) => {
+            // The move against the trade that ends it at this leverage (its band's threshold), shown before the tap.
+            const unit = 1_000_000n;
+            const ends = positionTerms(instrument.bands, unit * BigInt(x), unit, { defaultShareBps: 0 }).liquidationThresholdBps / 100 / x;
+            const endsText = `−${ends >= 1 ? ends.toFixed(0) : String(Number(ends.toPrecision(2)))}%`;
+            return (
+              <button
+                key={x}
+                type="button"
+                className={`s-choice s-num flex flex-col items-center justify-center leading-tight ${compact ? "h-10" : "h-14"}`}
+                aria-pressed={lev === x}
+                aria-label={`${x}x: closes on its own after a ${endsText.slice(1)} move against you`}
+                onClick={() => setLev(x)}
+                data-testid={`simple-lev-${x}`}
+              >
+                <span>{x}x</span>
+                {compact ? null : (
+                  <span className="text-2xs font-normal opacity-70" aria-hidden="true">
+                    {endsText}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
         {/* The widget leaves the sentence out: "Each 1% up is worth" below says the same in numbers. */}
         {compact ? null : <p className="mt-2 text-xs text-muted">{levNote}</p>}
@@ -398,11 +417,11 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
         {eligibilityOpen ? <EligibilitySheet onClose={() => setEligibilityOpen(false)} /> : null}
       </div>
 
-      <div className="rounded-[14px] border border-line bg-raised p-3.5">
+      <div className="rounded-sheet border border-line bg-raised p-3.5">
         {/* Worst case first: the most this trade can cost, before what it can make. */}
         <div className="mb-3 border-b border-line pb-3" data-testid="simple-risk-lead">
           <div className="flex items-baseline justify-between gap-3">
-            <p className="text-[0.9375rem] font-semibold">Most you can lose</p>
+            <p className="text-lead font-semibold">Most you can lose</p>
             <p className="s-num text-[1.125rem] font-semibold text-short" data-testid="simple-max-loss">
               {fmtUsdc(maxLoss)} {sym}
             </p>
@@ -416,7 +435,7 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
           <PracticeMark className="mt-1.5" />
         </div>
         <Fuse distance={liqMove} label={liqMove === null ? "This trade cannot close on its own" : `${subject} can move ${movePct(liqMove)} against you`} />
-        <p className="mt-1.5 text-[0.8125rem]" data-testid="simple-fuse-text">
+        <p className="mt-1.5 text-ui" data-testid="simple-fuse-text">
           {liqMove === null
             ? entry && liq === 0n
               ? `At 1x up, this only closes on its own if ${subject} goes to zero.`
@@ -424,11 +443,11 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
             : `If ${subject} ${isLong ? "falls" : "rises"} ${movePct(liqMove)}, this closes on its own and you lose the ${fmtUsdc(margin)} ${sym} you put in.`}
         </p>
         {bandLine ? (
-          <p className="mt-1.5 text-[0.8125rem] font-medium" data-testid="simple-band-terms">
+          <p className="mt-1.5 text-ui font-medium" data-testid="simple-band-terms">
             {bandLine}
           </p>
         ) : null}
-        <dl className="mt-3 grid gap-1.5 text-[0.8125rem]">
+        <dl className="mt-3 grid gap-1.5 text-ui">
           <div className="flex justify-between gap-3">
             <dt className="text-muted">Each 1% {isLong ? "up" : "down"} is worth</dt>
             <dd className="s-num text-long">+{fmtUsdc(perPercent)} {sym}</dd>
@@ -463,7 +482,7 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
       {protectable ? (
         <div className="grid gap-2.5" data-testid="simple-exits">
           <div className="grid gap-1.5">
-            <label className="flex items-start gap-3 text-[0.8125rem]">
+            <label className="flex items-start gap-3 text-ui">
               <input type="checkbox" className="check mt-0.5" checked={protect} onChange={(event) => setProtect(event.target.checked)} data-testid="simple-protect" />
               <span>
                 <span className="font-medium">Stop-loss</span>
@@ -485,7 +504,7 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
             ) : null}
           </div>
           <div className="grid gap-1.5">
-            <label className="flex items-start gap-3 text-[0.8125rem]">
+            <label className="flex items-start gap-3 text-ui">
               <input type="checkbox" className="check mt-0.5" checked={takeOn} onChange={(event) => setTakeOn(event.target.checked)} data-testid="simple-take" />
               <span>
                 <span className="font-medium">Take-profit</span>
@@ -506,7 +525,7 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
               </div>
             ) : null}
           </div>
-          {lev > DIRECT_MAX_LEVERAGE ? <p className="text-xs text-faint">A keeper closes it at the next price once the level is crossed; liquidation still comes first if the price runs past the fuse.</p> : null}
+          {lev > DIRECT_MAX_LEVERAGE ? <p className="text-xs text-faint">It closes at the next price once the level is crossed; liquidation still comes first if the price runs past the fuse.</p> : null}
         </div>
       ) : null}
 
@@ -556,7 +575,7 @@ export function SimpleTradeAction({
           {connecting ? "Signing in…" : "Sign in to trade"}
         </button>
         {signInError ? (
-          <p role="alert" className="notice text-[0.8125rem]" data-tone="error">
+          <p role="alert" className="notice text-ui" data-tone="error">
             {humanizeError(signInError)}
           </p>
         ) : null}

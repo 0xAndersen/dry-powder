@@ -83,7 +83,7 @@ export function PnlCurve({ points, unit, height = 220 }: { points: readonly Curv
       <p className="pointer-events-none absolute left-3 top-2 z-[1] text-xs text-muted" aria-live="off">
         {shown ? (
           <>
-            <span className={`num text-[0.8125rem] font-semibold ${shown.value > 0 ? "text-long" : shown.value < 0 ? "text-short" : "text-text"}`}>
+            <span className={`num text-ui font-semibold ${shown.value > 0 ? "text-long" : shown.value < 0 ? "text-short" : "text-text"}`}>
               {signed(shown.value)} {unit}
             </span>
             <span className="ml-2 text-faint">{hover ? fmtDateTime(hover.time) : "now"}</span>

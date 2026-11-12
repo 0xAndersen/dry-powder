@@ -5,7 +5,7 @@ import { AppLink } from "@/components/app-link";
 import { useApp } from "@/components/providers";
 import { Sheet } from "@/components/ui/sheet";
 import { useKeeperStatus } from "@/hooks/use-keeper-status";
-import { useMarketData } from "@/hooks/use-market-data";
+import { priceStalled, useMarketData } from "@/hooks/use-market-data";
 import { fmtAge } from "@/lib/format";
 
 /** Venue health in one place: chain, the hosted keeper, and how fresh each market's on-chain price is. */
@@ -99,7 +99,8 @@ export function StatusSheet({ onClose }: { onClose: () => void }) {
             <tbody>
               {instruments.map((i) => {
                 const p = prices.get(i.id);
-                const status = p?.status ?? "unavailable";
+                // An old stored price on a market whose exchanges are moving is only a quiet market: it reads as live.
+                const status = p?.status === "awaiting" && !priceStalled(p) ? "live" : (p?.status ?? "unavailable");
                 return (
                   <tr key={i.id}>
                     <td className="wide">{i.symbol}</td>

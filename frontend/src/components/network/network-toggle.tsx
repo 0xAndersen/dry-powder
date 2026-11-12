@@ -105,7 +105,7 @@ export function NetworkToggle({ className = "", tight = false }: { className?: s
       {lockedOpen ? (
         <div
           role="status"
-          className={`panel absolute top-full z-40 mt-2 p-3 text-[0.8125rem] shadow-[0_12px_32px_rgba(4,8,14,0.35)] ${place ? "" : "right-0 w-[min(18rem,calc(100vw-2rem))]"}`}
+          className={`panel absolute top-full z-40 mt-2 p-3 text-ui shadow-[0_12px_32px_rgba(4,8,14,0.35)] ${place ? "" : "right-0 w-[min(18rem,calc(100vw-2rem))]"}`}
           style={place ? { left: place.left, width: place.width } : undefined}
           data-testid="live-locked"
         >
@@ -175,7 +175,7 @@ function LiveConfirmSheet({ symbol, onClose, onConfirm }: { symbol: string; onCl
         </div>
       }
     >
-      <div className="grid gap-4 text-[0.8125rem]">
+      <div className="grid gap-4 text-ui">
         <ul className="grid gap-1.5 text-muted">
           <li>
             <span className="text-text">Real money.</span> Deposits, network fees and every trade are real.
@@ -188,7 +188,7 @@ function LiveConfirmSheet({ symbol, onClose, onConfirm }: { symbol: string; onCl
           </li>
         </ul>
 
-        <section className="grid gap-3 rounded-[var(--radius-ui)] border border-line p-3" aria-label="Loss limits">
+        <section className="grid gap-3 rounded-ui border border-line p-3" aria-label="Loss limits">
           <label className="flex items-start gap-3">
             <input type="checkbox" className="check mt-0.5" checked={withLimits} onChange={(event) => setWithLimits(event.target.checked)} data-testid="live-limits" />
             <span>

@@ -13,7 +13,7 @@ import { TxStatus } from "@/components/tx-status";
 import type { AccountData, PositionView } from "@/hooks/use-account-data";
 import { useTradeContext } from "@/hooks/use-action-context";
 import { useLocalStore } from "@/hooks/use-local-store";
-import { useMarketData, type MarketPrice } from "@/hooks/use-market-data";
+import { priceStalled, useMarketData, type MarketPrice } from "@/hooks/use-market-data";
 import { useSignIn } from "@/hooks/use-sign-in";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTwaps } from "@/hooks/use-twap";
@@ -957,7 +957,8 @@ export const OrderTicket = forwardRef<
     instrument.quote === "USD"
       ? `Units of ${instrument.base}; fractions are fine`
       : `Positions are ${sym} notional even on a cross: one contract gains or loses 1 ${sym} for every 1.0 move in ${instrument.base}/${instrument.quote}`;
-  const awaiting = publisher && price.status === "awaiting";
+  // Only a market whose prices have stopped (closed, or a stuck feed) waits; a quiet one fills at the next price.
+  const awaiting = publisher && priceStalled(price);
 
   return (
     <section className="panel" aria-label={`Order ticket for ${instrument.symbol}`}>
@@ -980,7 +981,7 @@ export const OrderTicket = forwardRef<
       </div>
 
       {settingsOpen ? (
-        <div className="space-y-3 border-b border-line bg-bg/40 px-3 py-3 text-[0.8125rem]">
+        <div className="space-y-3 border-b border-line bg-bg/40 px-3 py-3 text-ui">
           <div>
             <div className="flex items-center justify-between">
               <span className="text-muted">Slippage tolerance</span>
@@ -1035,7 +1036,7 @@ export const OrderTicket = forwardRef<
 
       {position && positionValue ? (
         <div className="border-b border-line px-3 py-2.5" data-testid="ticket-position">
-          <div className="flex items-center justify-between gap-2 text-[0.8125rem]">
+          <div className="flex items-center justify-between gap-2 text-ui">
             <span>
               <span className={position.position.isLong ? "text-long" : "text-short"}>{position.position.isLong ? "Long" : "Short"}</span>{" "}
               <span className="num">{fmtUsdc(position.position.size)} {sym}</span>{" "}
@@ -1346,7 +1347,7 @@ export const OrderTicket = forwardRef<
                   if (parsed !== null && parsed >= 10n && parsed <= BigInt(maxLeverage * 10)) setLevX10(Number(parsed));
                 }}
                 onBlur={() => setLevText(String(levX10 / 10))}
-                className="text-right text-[0.8125rem]"
+                className="text-right text-ui"
               />
               <span className="field-unit">x</span>
             </div>
@@ -1404,7 +1405,7 @@ export const OrderTicket = forwardRef<
         ) : (
         <div className="grid gap-2">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[0.8125rem] font-medium" id={`${ids}-brackets`}>
+            <span className="text-ui font-medium" id={`${ids}-brackets`}>
               Take-profit / stop-loss
               {qtyMode === "risk" ? <span className="ml-1 text-xs font-normal text-faint">(on for risk sizing)</span> : null}
             </span>
@@ -1522,7 +1523,7 @@ export const OrderTicket = forwardRef<
               <span className="risk-level">{level ? level.label : "—"}</span>
             </span>
           </div>
-          <dl className="mt-2 grid gap-1.5 text-[0.8125rem]">
+          <dl className="mt-2 grid gap-1.5 text-ui">
             <Row
               label="Most you can lose"
               strong
@@ -1541,13 +1542,13 @@ export const OrderTicket = forwardRef<
             <Row
               label="Most you can make"
               hint={`Profit per position is capped at ${params?.maxProfitMultiple.toString() ?? "10"}x margin.`}
-              value={maxProfit !== null && margin ? `${fmtUsdc(maxProfit)} ${sym}${capDistance !== null ? ` after a ${fmtPercent(capDistance, capDistance < 0.01 ? 2 : 1)} move` : ""}` : "—"}
+              value={maxProfit !== null && margin ? `${fmtUsdc(maxProfit)} ${sym}, the ${params?.maxProfitMultiple.toString() ?? "10"}x-margin cap${capDistance !== null ? `, on a ${fmtPercent(capDistance, capDistance < 0.01 ? 2 : 1)} move` : ""}` : "—"}
               tone="long"
             />
           </dl>
         </div>
 
-        <dl className="grid gap-1.5 text-[0.8125rem]">
+        <dl className="grid gap-1.5 text-ui">
           <Row
             label={scalePlan ? "Average entry if all fill" : kind !== "market" ? "Entry" : "Entry estimate"}
             hint={
@@ -1567,7 +1568,7 @@ export const OrderTicket = forwardRef<
           {upside ? (
             <Row
               label="Fee"
-              hint={`No fee to open or to close. If you close in profit the house keeps ${fmtBps(profitShareBps)} of the profit; a loss costs nothing beyond the loss. Keeper orders cost ${fmtUsdc(params?.executionFee ?? 0n, 2)} ${sym} each.`}
+              hint={`No fee to open or to close. A winning close pays a ${fmtBps(profitShareBps)} share of its profit; a loss costs only the loss. Each order costs ${fmtUsdc(params?.executionFee ?? 0n, 2)} ${sym} to fill.`}
               value={`None unless you win: ${fmtBps(profitShareBps)} of profit`}
               tone="long"
             />
@@ -1591,7 +1592,7 @@ export const OrderTicket = forwardRef<
           if (open !== settings.ticketDetails) setSettings((s) => ({ ...s, ticketDetails: open }));
         }}>
           <summary>Details: fees, funding, profit cap</summary>
-          <dl className="mt-2 grid gap-1.5 text-[0.8125rem]">
+          <dl className="mt-2 grid gap-1.5 text-ui">
             <Row
               label="Open fee"
               hint="Base fee on size, plus a surcharge when the trade makes the market more one-sided. Keeper-filled orders escrow the maximum and refund the difference on fill."
@@ -1623,7 +1624,7 @@ export const OrderTicket = forwardRef<
             />
             <Row
               label="Max profit"
-              hint={`Profit on a position is capped at ${params?.maxProfitMultiple.toString() ?? "10"} times its margin.${upside ? ` In a Turbo market the house keeps ${fmtBps(profitShareBps)} of it.` : ""}`}
+              hint={`Profit on a position is capped at ${params?.maxProfitMultiple.toString() ?? "10"} times its margin.${upside ? ` In a Turbo market a win then pays a ${fmtBps(profitShareBps)} share of it.` : ""}`}
               value={maxProfitNet !== null && margin ? `${fmtUsdc(maxProfitNet)} ${sym}${capPrice ? ` at ${fmtPrice(capPrice, dp)}` : ""}` : "—"}
             />
           </dl>
@@ -1637,7 +1638,7 @@ export const OrderTicket = forwardRef<
         ) : null}
         {merged ? (
           <div className="notice" data-testid="adds-to-position">
-            <p className="text-[0.8125rem] text-text">Adds to your {sideWord}</p>
+            <p className="text-ui text-text">Adds to your {sideWord}</p>
             <dl className="mt-1.5 grid gap-1 text-xs">
               <Row label="Size" value={`${fmtUsdc(position!.position.size)} → ${fmtUsdc(merged.size)} ${sym}`} />
               <Row label="Margin" value={`${fmtUsdc(position!.position.margin)} → ${fmtUsdc(merged.margin)} ${sym} (${ratio(merged.size, merged.margin).toFixed(1)}x)`} />

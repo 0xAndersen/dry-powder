@@ -19,11 +19,21 @@
 
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
+  /* The exchanges the oracle prices from, one hue each, kept apart from the up and down colours. */
+  --color-venue-coinbase: #7ea6ff;
+  --color-venue-kraken: #b69cff;
+  --color-venue-bitstamp: #4cc9d9;
+
   --radius-ui: 6px;
   --radius-sm-ui: 4px;
+  /* Simple's sheets and cards. */
+  --radius-sheet: 14px;
 
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
+  /* The interface's body size (13 px) and a lead size (15 px), between the defaults' steps. */
+  --text-ui: 0.8125rem;
+  --text-lead: 0.9375rem;
 }
 
 @layer base {
@@ -1288,10 +1298,6 @@
    swaps on the root (data-ui="simple", set by the shell on the simple route), so sheets and toasts rendered in
    portals follow it. Light by default; the system's dark setting gets a dark paper, not the terminal's ink. */
 :root {
-  /* The depth view: one hue per exchange, apart from the up/down colours. */
-  --venue-coinbase: #7ea6ff;
-  --venue-kraken: #b69cff;
-  --venue-bitstamp: #4cc9d9;
   --color-fuse: #f5b342;
   --color-spark: #ffd27a;
   /* Text on the accent and on the up/down colours. */
@@ -1679,7 +1685,7 @@
 }
 
 /* ─────────────────────────────── Practice and Live ───────────────────────────────
-   Practice dollars wear one calm mark wherever money shows: a dashed violet pill with a hollow coin. Violet because
+   Practice money wears one calm mark wherever money shows: a dashed violet pill with a hollow coin. Violet because
    every other hue already means something here (blue acts, green and red are up, down, profit and loss, amber and
    orange are risk). Live wears no mark: it is the real thing. */
 :root {

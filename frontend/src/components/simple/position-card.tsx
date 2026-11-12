@@ -94,7 +94,7 @@ export function PositionCard({
         <div className="grid grid-cols-[1fr_auto] gap-2">
           <button
             type="button"
-            className="h-11 rounded-[12px] bg-text text-[0.9375rem] font-semibold text-panel disabled:opacity-50"
+            className="h-11 rounded-[12px] bg-text text-lead font-semibold text-panel disabled:opacity-50"
             disabled={busy || closing || price?.reference === null}
             onClick={onCashOut}
             data-testid="simple-cash-out"

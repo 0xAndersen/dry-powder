@@ -24,7 +24,7 @@ export function RiskDeskSummary({ onOpen }: { onOpen?: () => void }) {
   ].filter((x): x is string => x !== null);
   return (
     <div className="grid gap-2" data-testid="settings-risk-desk">
-      <p className="text-[0.8125rem] text-text">{parts.join(", ").replace(/^./, (c) => c.toUpperCase())}.</p>
+      <p className="text-ui text-text">{parts.join(", ").replace(/^./, (c) => c.toUpperCase())}.</p>
       <p className="text-xs text-faint">Limits live on the Risk Desk: lowering one is instant, raising one takes 24 hours, and closing positions always works.</p>
       <button
         type="button"

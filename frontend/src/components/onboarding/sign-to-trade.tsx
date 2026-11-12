@@ -50,7 +50,7 @@ export async function practiceWithoutWallet(ctx: Omit<SignToTradeContext, "owner
 function KeyLimits({ symbol, dollars }: { symbol: string; dollars: string | null }) {
   const p = SIGN_TO_TRADE_POLICY;
   return (
-    <ul className="grid gap-2 text-[0.8125rem] text-muted" data-testid="sign-limits">
+    <ul className="grid gap-2 text-ui text-muted" data-testid="sign-limits">
       <li>
         <span className="text-text">A new trading key in this browser</span> places your orders from your own trading account: no pop-up per order.
       </li>
@@ -78,7 +78,7 @@ function KeyLimits({ symbol, dollars }: { symbol: string; dollars: string | null
 /** Beside the wallet's prompt: what the signature approves, from the parameters the app hashed, to compare with it. */
 function PendingRequest({ prepared }: { prepared: PreparedSetup }) {
   return (
-    <div className="notice grid gap-2 text-[0.8125rem]" data-testid="sign-request">
+    <div className="notice grid gap-2 text-ui" data-testid="sign-request">
       <p className="text-text">
         Your wallet asks you to sign Dry Powder's approval of this key
         {prepared.hashShown ? (
@@ -153,7 +153,7 @@ export function SignToTradeSheet({ relay, onClose, onUseTransaction }: { relay: 
       }
     >
       <div className="grid gap-4">
-        <dl className="grid gap-1.5 text-[0.8125rem]">
+        <dl className="grid gap-1.5 text-ui">
           <div className="kv">
             <dt>Signed in as</dt>
             <dd className="num" data-testid="signin-address">
@@ -185,7 +185,7 @@ export function SignToTradeSheet({ relay, onClose, onUseTransaction }: { relay: 
 /** Shown while the account belongs to this browser's practice key: practice only, and what a wallet changes. */
 function PracticeKeyLabel() {
   return (
-    <div className="notice mt-4 grid max-w-[40rem] gap-1 text-[0.8125rem]" data-testid="practice-key-label">
+    <div className="notice mt-4 grid max-w-[40rem] gap-1 text-ui" data-testid="practice-key-label">
       <p>
         <span className="font-semibold text-text">Practice account, no wallet.</span> A key kept in this browser owns it, and nothing in it is real money.
       </p>
@@ -234,7 +234,7 @@ export function PracticeStart({ placement, onStart }: { placement: "chooser" | "
       data-testid={`practice-start-${placement}`}
     >
       {placement === "chooser" ? <p className="s-display text-[1.6rem]">New here? Practice first</p> : null}
-      <p className="text-[0.8125rem] text-muted">
+      <p className="text-ui text-muted">
         {dollars} practice dollars to trade with. No gas, no faucet, no network switch: one signature and you&rsquo;re in.
       </p>
       <div className="flex flex-wrap gap-2">

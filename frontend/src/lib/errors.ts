@@ -7,6 +7,20 @@ import { isRateLimited } from "./rpcs";
 export class UserFacingError extends Error {}
 
 const MESSAGES: Record<string, string> = {
+  // PerpEngine, v3.3 bands
+  HoldNotOver: "At this leverage a position is held for a few seconds after it opens, and exits wait for the hold to end (liquidation never waits). Try again in a moment, or place the exit as an order: it waits on the book.",
+  PositionTooLarge: "One Turbo position holds at most $5M of size. Choose a smaller size, or split it across markets.",
+  NotGuardian: "Only the venue's guardian can cap leverage while the market is volatile.",
+  NotDelegated: "This call has to go through the engine itself, not straight to its extension.",
+  NotFactory: "Only the venue's account factory can approve keys this way. Use your trading account's own settings.",
+  // Prizes
+  AlreadyClaimed: "This prize has already been claimed.",
+  ClaimWindowOpen: "Prizes for this period can still be claimed; try again after the claim window closes.",
+  ClaimWindowClosed: "The claim window for this period has closed.",
+  InvalidProof: "This claim does not match the published results. Reload the page and try again.",
+  ResultsAlreadyPublished: "Results for this period are already published.",
+  ResultsNotPublished: "Results for this period are not published yet.",
+  Underfunded: "The prize pool does not hold enough to pay this out yet.",
   // PerpEngine
   MarketNotFound: "This market is not listed on the engine.",
   MarketDisabled: "This market is not accepting new positions.",

@@ -176,7 +176,7 @@ export function PortfolioScreen() {
               </button>
             </div>
           ) : null}
-          <AppLink route="trader" params={{ address }} className="num text-[0.8125rem] text-muted hover:text-accent" title="Public profile">
+          <AppLink route="trader" params={{ address }} className="num text-ui text-muted hover:text-accent" title="Public profile">
             {shortAddress(address)}
           </AppLink>
           {stats.trades > 0 ? (
@@ -440,7 +440,7 @@ function Heading({ children }: { children?: React.ReactNode }) {
         <h1 className="flex flex-wrap items-center gap-2 wide text-xl font-semibold leading-tight sm:text-2xl">
           Portfolio <PracticeMark />
         </h1>
-        <p className="mt-1 text-[0.8125rem] text-muted">Performance, open risk and a journal of every closed trade.</p>
+        <p className="mt-1 text-ui text-muted">Performance, open risk and a journal of every closed trade.</p>
       </div>
       {children}
     </div>

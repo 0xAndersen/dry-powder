@@ -149,7 +149,7 @@ export function ReferralCard() {
         </span>
       </div>
       <div className="flex min-w-0 items-center gap-2">
-        <code className="num min-w-0 flex-1 truncate rounded-[var(--radius-ui)] border border-line bg-bg px-2 py-1.5 text-xs" data-testid="referral-url">
+        <code className="num min-w-0 flex-1 truncate rounded-ui border border-line bg-bg px-2 py-1.5 text-xs" data-testid="referral-url">
           {link}
         </code>
         <button type="button" className="btn btn-sm" onClick={() => void copy()} data-testid="referral-copy">
@@ -163,7 +163,7 @@ export function ReferralCard() {
         </button>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[0.8125rem]">
+        <span className="text-ui">
           Earned, ready to collect: <span className="num font-semibold">{fmtUsdc(earned)} {sym}</span>
         </span>
         <button type="button" className="btn btn-sm btn-primary" disabled={tx.busy || earned === 0n} onClick={claim} data-testid="referral-claim">

@@ -53,7 +53,20 @@ export type MarketPrice = {
   age: number | null;
   /** Unix seconds (chain clock) of the last on-chain or oracle publish; drives live candles. */
   publishTime: number | null;
+  /**
+   * The exchanges' price moved in the last TAPE_STILL_MS. A stored price that is old on a market whose tape is moving
+   * only means nobody has traded it lately: an order there fills at the next price, so nothing should warn.
+   */
+  tapeMoving: boolean;
 };
+
+/** A tape this long without a move is a closed market or a stuck feed. */
+export const TAPE_STILL_MS = 30_000;
+
+/** The market's prices have stopped: the stored price is old and the exchanges' tape is not moving either. */
+export function priceStalled(price: MarketPrice | undefined): boolean {
+  return price?.status === "awaiting" && !price.tapeMoving;
+}
 
 const NO_PRICE: MarketPrice = {
   status: "unavailable",
@@ -64,6 +77,7 @@ const NO_PRICE: MarketPrice = {
   displaySource: null,
   age: null,
   publishTime: null,
+  tapeMoving: false,
 };
 
 /** In pyth mode a price older than this is treated as a closed market. The engine itself allows `maxPriceAge`. */
@@ -258,7 +272,7 @@ export function MarketDataProvider({ children }: { children: ReactNode }) {
     for (const i of instruments) {
       if (i.settlementPrice !== 0n) {
         const q: Quote = { mid: i.settlementPrice, bid: i.settlementPrice, ask: i.settlementPrice, publishTime: Math.floor(now) };
-        out.set(i.id, { status: "settled", exec: q, reference: q, mark: q.mid, display: priceToNum(q.mid), displaySource: "settlement", age: null, publishTime: null });
+        out.set(i.id, { status: "settled", exec: q, reference: q, mark: q.mid, display: priceToNum(q.mid), displaySource: "settlement", age: null, publishTime: null, tapeMoving: false });
         continue;
       }
 
@@ -283,6 +297,7 @@ export function MarketDataProvider({ children }: { children: ReactNode }) {
           displaySource: "oracle",
           age,
           publishTime: composed.publishTime,
+          tapeMoving: fresh,
         });
         continue;
       }
@@ -313,6 +328,7 @@ export function MarketDataProvider({ children }: { children: ReactNode }) {
         displaySource: tape ? "tape" : "oracle",
         age: last ? Math.max(0, now - last.publishTime) : null,
         publishTime: last?.publishTime ?? null,
+        tapeMoving: tape?.changedAt !== undefined && Date.now() - tape.changedAt < TAPE_STILL_MS,
       });
     }
     return out;

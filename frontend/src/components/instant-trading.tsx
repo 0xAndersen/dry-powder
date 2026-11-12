@@ -144,7 +144,7 @@ export function InstantTradingSheet({ onClose }: { onClose: () => void }) {
   } else if (!session || session.status === "pending") {
     body = (
       <div className="grid gap-4">
-        <ul className="grid gap-2 text-[0.8125rem] text-muted">
+        <ul className="grid gap-2 text-ui text-muted">
           <li>
             <span className="text-text">No pop-up per order.</span> A key kept in this browser signs your orders from your own trading account.
           </li>

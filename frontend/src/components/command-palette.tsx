@@ -140,7 +140,7 @@ export function CommandPalette() {
             <div className="border-b border-line p-2">
               <input
                 ref={inputRef}
-                className="h-10 w-full bg-transparent px-2 text-[0.9375rem] text-text outline-none placeholder:text-faint"
+                className="h-10 w-full bg-transparent px-2 text-lead text-text outline-none placeholder:text-faint"
                 placeholder="Search markets, pages and actions"
                 value={query}
                 aria-label="Search commands"
@@ -176,7 +176,7 @@ export function CommandPalette() {
                   role="option"
                   aria-selected={i === index}
                   data-index={i}
-                  className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-2 text-[0.8125rem] ${i === index ? "bg-panel text-text" : "text-muted"}`}
+                  className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-2 text-ui ${i === index ? "bg-panel text-text" : "text-muted"}`}
                   onPointerMove={() => setIndex(i)}
                   onClick={() => run(item)}
                 >

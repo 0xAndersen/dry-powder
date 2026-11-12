@@ -80,7 +80,7 @@ export function EligibilitySheet({ onClose }: { onClose: () => void }) {
   const s = elig.state;
   return (
     <Sheet title={`Leverage above ${ELIGIBILITY_ABOVE}x`} description="Live only. A trade this size closes on its own after a move of a few hundredths of a percent." onClose={onClose} testId="eligibility-sheet">
-      <div className="grid gap-4 text-[0.8125rem]">
+      <div className="grid gap-4 text-ui">
         {!key ? (
           <p className="text-muted">Sign in first: the check is kept for your wallet on this device.</p>
         ) : s.state === "eligible" ? (

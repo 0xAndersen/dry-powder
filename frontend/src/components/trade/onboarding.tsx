@@ -109,7 +109,7 @@ export function Onboarding({ account, hasTraded }: { account: AccountData | unde
   return (
     <section className="panel px-3 py-3" aria-label="Getting started" data-testid="onboarding">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-[0.8125rem] font-semibold">
+        <h2 className="text-ui font-semibold">
           Getting started <span className="num font-normal text-faint">{doneCount}/{steps.length}</span>
         </h2>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDismissed(true)}>
@@ -118,7 +118,7 @@ export function Onboarding({ account, hasTraded }: { account: AccountData | unde
       </div>
       <ol className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
         {steps.map((s, i) => (
-          <li key={s.key} className="flex items-start gap-2 text-[0.8125rem]">
+          <li key={s.key} className="flex items-start gap-2 text-ui">
             <span
               className={`num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-2xs ${s.done ? "border-long bg-long/15 text-long" : "border-line-strong text-muted"}`}
               aria-hidden="true"

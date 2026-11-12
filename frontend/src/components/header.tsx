@@ -73,7 +73,7 @@ function NetworkStatus() {
     {statusOpen ? <StatusSheet onClose={() => setStatusOpen(false)} /> : null}
     <button
       type="button"
-      className="hidden items-center gap-2 whitespace-nowrap rounded-[var(--radius-sm-ui)] px-1 text-xs text-muted hover:text-text xl:flex 2xl:gap-3 min-[1760px]:gap-4"
+      className="hidden items-center gap-2 whitespace-nowrap rounded-sm-ui px-1 text-xs text-muted hover:text-text xl:flex 2xl:gap-3 min-[1760px]:gap-4"
       onClick={() => setStatusOpen(true)}
       aria-label="Venue status"
       data-testid="network-status"
@@ -213,7 +213,7 @@ export function Header() {
                 key={item.route}
                 route={item.route}
                 aria-current={active ? "page" : undefined}
-                className={`relative flex items-center whitespace-nowrap px-1.5 text-[0.8125rem] font-medium xl:px-2 xl:text-sm 2xl:px-3 ${active ? "text-text" : "text-muted hover:text-text"}`}
+                className={`relative flex items-center whitespace-nowrap px-1.5 text-ui font-medium xl:px-2 xl:text-sm 2xl:px-3 ${active ? "text-text" : "text-muted hover:text-text"}`}
               >
                 {item.label}
                 {active ? <span aria-hidden="true" className="absolute inset-x-1.5 bottom-0 h-0.5 bg-accent xl:inset-x-2 2xl:inset-x-3" /> : null}

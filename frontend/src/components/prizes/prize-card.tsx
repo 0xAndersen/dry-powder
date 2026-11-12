@@ -201,7 +201,7 @@ export function PrizeCard({ address, watching }: { address: Address; watching: b
           <span className="skeleton h-10 w-full" />
         </div>
       ) : !latest ? (
-        <p className="px-4 py-6 text-center text-[0.8125rem] text-muted" data-testid="prize-empty">
+        <p className="px-4 py-6 text-center text-ui text-muted" data-testid="prize-empty">
           {failed ? "Season results could not be loaded right now." : "No season has been paid out yet."} The top traders of each week by net PnL share
           its prize pool; results show here once a season is published.{" "}
           <AppLink route="leaderboard" className="link">
@@ -242,7 +242,7 @@ export function PrizeCard({ address, watching }: { address: Address; watching: b
                 const status = claimStatus(r, chainSeasons.get(r.season) ?? null, claimed.data?.[i]?.result as boolean | undefined, Math.floor(now));
                 return (
                   <li key={`${r.season}-${r.account}`} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2" data-testid="prize-row" data-account={r.account.toLowerCase()} data-status={status}>
-                    <span className="min-w-0 text-[0.8125rem]">
+                    <span className="min-w-0 text-ui">
                       <span className="font-semibold">{r.label}</span> <span className="text-muted">won #{r.rank} in season {r.season}</span>
                       <span className="num ml-2 text-long">
                         {fmtUsdc(r.amount)} {sym}
@@ -274,7 +274,7 @@ export function PrizeCard({ address, watching }: { address: Address; watching: b
               })}
             </ul>
           ) : (
-            <p className="text-[0.8125rem] text-muted" data-testid="prize-none">
+            <p className="text-ui text-muted" data-testid="prize-none">
               {watching ? "This account" : "You"} did not place in season {latest.season}. Next season: trade, keep the net PnL positive, and climb the leaderboard.
             </p>
           )}

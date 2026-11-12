@@ -132,7 +132,7 @@ export function CardPrompt({ onOpen }: { onOpen: () => void }) {
   const practice = providers[0] === "practice";
   return (
     <section className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2.5" data-testid="card-prompt">
-      <p className="min-w-0 flex-1 text-[0.8125rem] text-muted">
+      <p className="min-w-0 flex-1 text-ui text-muted">
         {practice ? "See how paying by card works, with nothing real: a practice deposit." : "No USDC yet? Pay with a debit card, Apple Pay or Google Pay."}
       </p>
       <button type="button" className="btn btn-sm" onClick={onOpen} data-testid="card-prompt-open">
@@ -387,7 +387,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
   };
 
   if (!choice) {
-    return <p className="text-[0.8125rem] text-muted">Card payments are not set up for this deployment.</p>;
+    return <p className="text-ui text-muted">Card payments are not set up for this deployment.</p>;
   }
 
   const busy = flow.phase === "running" || flow.phase === "bridging";
@@ -417,19 +417,19 @@ export function CardTab({ onDone }: { onDone: () => void }) {
     <div className="grid gap-4" data-testid="card-tab" data-provider={choice}>
       <header className="grid gap-1">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-[0.9375rem] font-semibold text-text" data-testid="card-title">
+          <h3 className="text-lead font-semibold text-text" data-testid="card-title">
             {info.title}
           </h3>
           {practice ? <span className="tag" data-tone="warn">Practice</span> : null}
         </div>
-        <p className="text-[0.8125rem] text-muted" data-testid="card-live-line">
+        <p className="text-ui text-muted" data-testid="card-live-line">
           {practice ? LIVE_MODE_LINE : `${info.methods}, through ${info.processor}. ${info.network === "arc" ? "USDC arrives at your address on Arc, ready to trade." : "USDC arrives on Base, then moves to Arc here."}`}
         </p>
       </header>
 
       {practice ? (
-        <p className="notice text-[0.8125rem]" data-testid="card-practice-note">
-          Nothing here is real: no card, no personal details, no money. Practice dollars are test {sym}, worth nothing.
+        <p className="notice text-ui" data-testid="card-practice-note">
+          Nothing here is real: no card, no personal details, no money. Practice {sym} is test money, worth nothing.
         </p>
       ) : null}
 
@@ -470,7 +470,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
         ) : null}
       </fieldset>
 
-      <dl className="grid gap-1.5 text-[0.8125rem]" data-testid="card-summary">
+      <dl className="grid gap-1.5 text-ui" data-testid="card-summary">
         <div className="kv">
           <dt>You pay</dt>
           <dd>
@@ -498,7 +498,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
           </dd>
         </div>
       </dl>
-      <dl className="grid gap-2 text-[0.8125rem]">
+      <dl className="grid gap-2 text-ui">
         <div>
           <dt className="field-label">Fees</dt>
           <dd className="text-text">{choice === "session" && !sessionInfo.data ? "…" : info.feeNote}</dd>
@@ -510,7 +510,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
       </dl>
 
       {!wallet.connected ? (
-        <div className="notice grid gap-2 text-[0.8125rem]" data-tone="warn">
+        <div className="notice grid gap-2 text-ui" data-tone="warn">
           <p>Sign in first: {practice ? "practice dollars go to your account" : "the USDC goes to your address on Arc"}.</p>
           <button type="button" className="btn btn-sm w-fit" onClick={() => openSignIn()} data-testid="card-sign-in">
             Sign in
@@ -518,7 +518,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
         </div>
       ) : null}
       {noGas ? (
-        <p className="notice text-[0.8125rem]" data-tone="warn" data-testid="card-needs-gas">
+        <p className="notice text-ui" data-tone="warn" data-testid="card-needs-gas">
           Adding practice dollars sends one transaction, and gas on Arc is paid in USDC. Get a little free at{" "}
           <a className="link" href="https://faucet.circle.com" target="_blank" rel="noreferrer">
             faucet.circle.com
@@ -527,7 +527,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
         </p>
       ) : null}
       {blocker ? (
-        <p role="alert" className="notice text-[0.8125rem]" data-tone="error">
+        <p role="alert" className="notice text-ui" data-tone="error">
           {blocker}
         </p>
       ) : null}
@@ -540,7 +540,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
 
       {flow.phase === "running" ? (
         <div className="grid gap-3">
-          <div className="notice grid gap-1.5 text-[0.8125rem]" role="status" aria-live="polite" data-testid="card-progress">
+          <div className="notice grid gap-1.5 text-ui" role="status" aria-live="polite" data-testid="card-progress">
             <p className="flex items-center gap-2 text-text">
               <span className="spinner text-accent" aria-hidden="true" />
               Waiting for your payment
@@ -578,8 +578,8 @@ export function CardTab({ onDone }: { onDone: () => void }) {
       ) : null}
 
       {flow.phase === "on-base" ? (
-        <div className="notice grid gap-2 text-[0.8125rem]" data-tone="ok" role="status" data-testid="card-on-base">
-          <p className="text-[0.9375rem] font-semibold">USDC arrived on Base: {money(flow.received)}</p>
+        <div className="notice grid gap-2 text-ui" data-tone="ok" role="status" data-testid="card-on-base">
+          <p className="text-lead font-semibold">USDC arrived on Base: {money(flow.received)}</p>
           <p>Now move it to Arc with Circle&rsquo;s CCTP: one confirmation in your browser wallet, paid in ETH on Base. Circle delivers it on Arc, so you need no Arc gas.</p>
           <button type="button" className="btn btn-primary w-fit" onClick={() => void moveToArc(flow.received)} data-testid="card-move-to-arc">
             Move it to Arc
@@ -588,7 +588,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
       ) : null}
 
       {flow.phase === "bridging" ? (
-        <div className="notice flex items-center gap-2 text-[0.8125rem]" role="status" aria-live="polite" data-testid="card-bridging">
+        <div className="notice flex items-center gap-2 text-ui" role="status" aria-live="polite" data-testid="card-bridging">
           <span className="spinner text-accent" aria-hidden="true" />
           <span className="min-w-0 flex-1 text-text">{flow.label}</span>
         </div>
@@ -596,7 +596,7 @@ export function CardTab({ onDone }: { onDone: () => void }) {
 
       {flow.phase === "arrived" ? (
         <div className="notice grid gap-2" data-tone="ok" role="status" data-testid="card-arrived">
-          <p className="text-[0.9375rem] font-semibold">
+          <p className="text-lead font-semibold">
             {arrivedSym} arrived: <span className="num">{money(flow.received)}</span> {flow.where}
           </p>
           {flow.hash ? (
@@ -614,12 +614,12 @@ export function CardTab({ onDone }: { onDone: () => void }) {
       ) : null}
 
       {flow.phase === "failed" ? (
-        <p role="alert" className="notice text-[0.8125rem]" data-tone="error" data-testid="card-failed">
+        <p role="alert" className="notice text-ui" data-tone="error" data-testid="card-failed">
           {flow.error}
         </p>
       ) : null}
       {flow.phase === "cancelled" ? (
-        <p className="notice text-[0.8125rem]" role="status" data-testid="card-cancelled">
+        <p className="notice text-ui" role="status" data-testid="card-cancelled">
           The payment was cancelled.
         </p>
       ) : null}

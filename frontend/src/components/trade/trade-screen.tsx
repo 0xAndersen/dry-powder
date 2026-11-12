@@ -334,7 +334,7 @@ export function TradeScreen() {
 
       <div className="trade-grid">
         <div className="[grid-area:market] min-w-0">
-          <MarketHeader instrument={instrument} instruments={instruments} price={price} chainNow={chainNow} pickerOpen={pickerOpen} onPickerChange={setPickerOpen} onSelect={selectMarket} />
+          <MarketHeader instrument={instrument} instruments={instruments} price={price} chainNow={chainNow} pickerOpen={pickerOpen} onPickerChange={setPickerOpen} onSelect={selectMarket} positionValue={view.watching ? null : positionValue} />
         </div>
         <div className="[grid-area:chart] min-w-0">
           <PriceChart
@@ -459,10 +459,10 @@ function TradeActionBar({
           </>
         )}
       </button>
-      <button type="button" className="btn btn-long h-11 min-w-[6.5rem] text-[0.9375rem]" disabled={!canTrade} onClick={() => onOpen(true)} data-testid="actionbar-long">
+      <button type="button" className="btn btn-long h-11 min-w-[6.5rem] text-lead" disabled={!canTrade} onClick={() => onOpen(true)} data-testid="actionbar-long">
         Long
       </button>
-      <button type="button" className="btn btn-short h-11 min-w-[6.5rem] text-[0.9375rem]" disabled={!canTrade} onClick={() => onOpen(false)} data-testid="actionbar-short">
+      <button type="button" className="btn btn-short h-11 min-w-[6.5rem] text-lead" disabled={!canTrade} onClick={() => onOpen(false)} data-testid="actionbar-short">
         Short
       </button>
     </div>

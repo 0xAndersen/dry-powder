@@ -73,7 +73,7 @@ export function ServiceWorkerManager() {
   if (!waiting) return null;
   return (
     <div className="update-banner" role="status" data-testid="update-banner">
-      <span className="min-w-0 flex-1 text-[0.8125rem]">A new version of Dry Powder is ready.</span>
+      <span className="min-w-0 flex-1 text-ui">A new version of Dry Powder is ready.</span>
       <button
         type="button"
         className="btn btn-sm btn-primary"

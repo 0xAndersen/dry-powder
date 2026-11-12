@@ -171,7 +171,7 @@ export function WallChart({
             </option>
           ))}
         </select>
-        <span className="num text-[0.8125rem]">{display !== null ? fmtNum(display, dp) : "—"}</span>
+        <span className="num text-ui">{display !== null ? fmtNum(display, dp) : "—"}</span>
         {change !== null ? (
           <span className={`num text-2xs ${change > 0 ? "text-long" : change < 0 ? "text-short" : "text-muted"}`} title="Change over the candles shown">
             {fmtPercent(change, 2, true)}

@@ -22,7 +22,7 @@ function Cell({ label, children, hint }: { label: string; children: React.ReactN
   return (
     <div className="min-w-0" title={hint}>
       <dt className="truncate text-2xs text-muted">{label}</dt>
-      <dd className="num mt-px truncate text-[0.8125rem]">{children}</dd>
+      <dd className="num mt-px truncate text-ui">{children}</dd>
     </div>
   );
 }
@@ -53,7 +53,7 @@ export function AccountBar({ view, account, loading }: { view: AccountView; acco
 
   if (!view.address) {
     return (
-      <section className="panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[0.8125rem] text-muted" aria-label="Account">
+      <section className="panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-ui text-muted" aria-label="Account">
         <span>Connect a wallet to trade, or watch any account read-only from the header.</span>
         {cfg.collateralIsTest ? <span className="text-xs text-faint">This deployment uses test {sym}: free to mint once connected.</span> : null}
       </section>
@@ -67,7 +67,7 @@ export function AccountBar({ view, account, loading }: { view: AccountView; acco
         <div className="flex items-center gap-2">
           {view.watching ? <span className="watch-badge">Watching</span> : null}
           {view.instant ? <span className="tag" data-tone="accent" title="Orders go out from your trading account, signed by this browser's key">Trading account</span> : null}
-          <span className="num text-[0.8125rem] text-muted">{shortAddress(view.address)}</span>
+          <span className="num text-ui text-muted">{shortAddress(view.address)}</span>
           <PracticeMark />
         </div>
         <dl className="order-3 grid w-full grid-cols-3 gap-x-5 gap-y-2 sm:grid-cols-6 lg:order-none lg:w-auto lg:flex-1">

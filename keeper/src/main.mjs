@@ -17,8 +17,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { createPublicClient, createWalletClient, defineChain, fallback, http, keccak256, toHex } from "viem";
+import { createPublicClient, createWalletClient, custom, defineChain, fallback, http, keccak256, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { hedgedRequest } from "./rpc.mjs";
 import { BITSTAMP_WS_URL, COINBASE_WS_URL, KRAKEN_REST_URL, KRAKEN_WS_URL, makeBitstamp, makeCoinbase, makeKraken, makeMedianSource } from "./sources.mjs";
 import { makeGasSponsor } from "./sponsor.mjs";
 import { makeOperator } from "./operator.mjs";
@@ -90,12 +91,28 @@ const chain = defineChain({
   rpcUrls: { default: { http: [rpcUrl] } },
   contracts: { multicall3: { address: env.MULTICALL3 || "0xcA11bde05977b3631167028862bE2a173976CA11" } },
 });
-// Public RPCs rate-limit (Arc's answers 429): retry with exponential backoff, and batch every read issued in
-// the same tick into one Multicall3 eth_call.
-const transport = fallback(
-  rpcUrls.map((u) => http(u, { retryCount: 2, retryDelay: 750, timeout: 15_000 })),
-  { rank: false, retryCount: 3, retryDelay: 1_000 },
-);
+// Several endpoints: reads race (src/rpc.mjs), so a slow or rate-limited endpoint costs RPC_HEDGE_MS instead of
+// stalling the fast loop and with it order discovery; sends go to one endpoint at a time. Every read issued in the
+// same tick is batched into one Multicall3 eth_call. One endpoint (a local chain): plain HTTP with retries.
+// RPC_HEDGE_MS=0 goes back to the ordered fallback (each endpoint in turn, 15 s timeout, retries).
+const hedgeMs = num("RPC_HEDGE_MS", 1_000);
+const transport =
+  rpcUrls.length > 1 && hedgeMs <= 0
+    ? fallback(
+        rpcUrls.map((u) => http(u, { retryCount: 2, retryDelay: 750, timeout: 15_000 })),
+        { rank: false, retryCount: 3, retryDelay: 1_000 },
+      )
+    : rpcUrls.length > 1
+    ? custom(
+        {
+          request: hedgedRequest(
+            rpcUrls.map((u) => http(u, { retryCount: 0, timeout: num("RPC_TIMEOUT_MS", 10_000) })({ chain, retryCount: 0 }).request),
+            { hedgeMs },
+          ),
+        },
+        { retryCount: 1, retryDelay: 500 },
+      )
+    : http(rpcUrls[0], { retryCount: 2, retryDelay: 750, timeout: 15_000 });
 const MC3 = chain.contracts.multicall3.address;
 const probe = createPublicClient({ chain, transport });
 const hasMc3 = ((await probe.getCode({ address: MC3 }).catch(() => undefined)) ?? "0x").length > 2;

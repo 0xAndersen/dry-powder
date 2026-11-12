@@ -35,7 +35,7 @@ export function CopyPreview({ leader, instrument, draft }: { leader: Address | n
 
   if (!leader) {
     return (
-      <div className="grid min-h-48 place-items-center px-4 py-8 text-center text-[0.8125rem] text-muted" data-testid="copy-preview">
+      <div className="grid min-h-48 place-items-center px-4 py-8 text-center text-ui text-muted" data-testid="copy-preview">
         <p className="max-w-[44ch]">
           Enter the address to copy, or pick an agent from the directory below. Any trader works: a wallet or another agent account.
         </p>
@@ -73,10 +73,10 @@ export function CopyPreview({ leader, instrument, draft }: { leader: Address | n
         <span className="text-2xs text-faint">A copy follows live trades, so there is no replay.</span>
       </div>
 
-      <dl className="grid gap-px overflow-hidden rounded-[6px] border border-line bg-line sm:grid-cols-2">
+      <dl className="grid gap-px overflow-hidden rounded-ui border border-line bg-line sm:grid-cols-2">
         <div className="bg-panel px-3 py-2.5">
           <dt className="text-xs text-muted">They hold now</dt>
-          <dd className="mt-0.5 text-[0.8125rem]" data-testid="copy-leader-position">
+          <dd className="mt-0.5 text-ui" data-testid="copy-leader-position">
             {positions.isLoading ? (
               <span className="skeleton" />
             ) : theirs ? (
@@ -95,7 +95,7 @@ export function CopyPreview({ leader, instrument, draft }: { leader: Address | n
         </div>
         <div className="bg-panel px-3 py-2.5">
           <dt className="text-xs text-muted">The copy would hold</dt>
-          <dd className="mt-0.5 text-[0.8125rem]">
+          <dd className="mt-0.5 text-ui">
             {copySide ? (
               <>
                 <span className={copySide === "long" ? "text-long" : "text-short"}>{copySide === "long" ? "Long" : "Short"}</span>{" "}
@@ -126,15 +126,15 @@ export function CopyPreview({ leader, instrument, draft }: { leader: Address | n
           <dl className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
             <div>
               <dt className="text-2xs text-faint">PnL, 7 days</dt>
-              <dd className={`num text-[0.8125rem] ${tone(week?.net)}`}>{week ? fmtUsdc(week.net, 2, { sign: true }) : "—"}</dd>
+              <dd className={`num text-ui ${tone(week?.net)}`}>{week ? fmtUsdc(week.net, 2, { sign: true }) : "—"}</dd>
             </div>
             <div>
               <dt className="text-2xs text-faint">ROI, all</dt>
-              <dd className="num text-[0.8125rem]">{roiOf(all) === null ? "—" : fmtPercent(roiOf(all)!, 1, true)}</dd>
+              <dd className="num text-ui">{roiOf(all) === null ? "—" : fmtPercent(roiOf(all)!, 1, true)}</dd>
             </div>
             <div>
               <dt className="text-2xs text-faint">Win rate</dt>
-              <dd className="num text-[0.8125rem]">
+              <dd className="num text-ui">
                 {winRateOf(all) === null ? "—" : fmtPercent(winRateOf(all)!, 0)}
                 <span className="text-faint">
                   {" "}
@@ -144,7 +144,7 @@ export function CopyPreview({ leader, instrument, draft }: { leader: Address | n
             </div>
             <div>
               <dt className="text-2xs text-faint">Liquidations</dt>
-              <dd className={`num text-[0.8125rem] ${all.liquidations > 0 ? "text-short" : ""}`}>{all.liquidations}</dd>
+              <dd className={`num text-ui ${all.liquidations > 0 ? "text-short" : ""}`}>{all.liquidations}</dd>
             </div>
           </dl>
         )}

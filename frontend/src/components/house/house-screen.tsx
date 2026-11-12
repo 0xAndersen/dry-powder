@@ -134,7 +134,7 @@ export function HouseScreen() {
           returns are negative when traders win. Traders who lose are rebated in DRY, and staked DRY earns a share of what
           the house actually makes.
         </p>
-        <p className="mt-2 max-w-[70ch] text-[0.8125rem] text-muted">
+        <p className="mt-2 max-w-[70ch] text-ui text-muted">
           Can it pay every winner right now?{" "}
           <AppLink route="solvency" className="link" data-testid="house-solvency-link">
             See its solvency

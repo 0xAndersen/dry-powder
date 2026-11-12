@@ -33,7 +33,7 @@ export function PasskeyApprovals() {
         </div>
       }
     >
-      <dl className="grid gap-1.5 text-[0.8125rem]">
+      <dl className="grid gap-1.5 text-ui">
         {current.lines.map((line) => (
           <div key={line.label} className="kv">
             <dt>{line.label}</dt>

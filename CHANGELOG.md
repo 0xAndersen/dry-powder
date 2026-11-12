@@ -1,5 +1,27 @@
 # Changelog
 
+## App and keeper, 12 November 2026: the design review applied
+
+- Keeper: with several RPC endpoints, reads race (`keeper/src/rpc.mjs`): the endpoint that answered first last time
+  goes first, the next is asked too after `RPC_HEDGE_MS` (1 s) or at once if one fails, and the first answer wins.
+  A slow public endpoint used to stall the fast loop, and order discovery with it, for 8 to 21 s. Sends still go to
+  one endpoint at a time. A new keeper run now starts as soon as the old run's Run step has ended (checked every
+  second) rather than when the whole old run completes.
+- Prices: the stale-price warning ("Waiting for the next price") shows only when the exchanges' tape has not moved
+  for 30 s, a closed market or a stuck feed. A market nobody has traded lately reads "Live from the exchanges: fills
+  at the next price"; its old stored price no longer greys the price, tags the market or marks a position's value
+  as indicative.
+- Positions table (and its phone cards): Close half, Stop to entry beside the stop-loss, the ticket's presets in
+  the take-profit and stop editor (% of margin), and the room to liquidation in typical one-minute moves of the
+  market, from the keeper's last hour of prices. With a position open, the market header shows your liquidation,
+  its distance and that room beside the market's own numbers.
+- Simple: every leverage chip shows the move that ends the trade before it is tapped (2x −45% to 1000x −0.09%).
+- Copy: "Practice" for the practice badge; a Turbo win "pays a 20% share of its profit" (no more "the house
+  keeps"); the profit cap says it is a cap; the minimum hold reads "Exits wait 10 seconds after it opens; liquidation
+  never waits"; every engine and prize error the app can meet has a plain sentence.
+- Design system: `--text-ui` (13 px), `--text-lead` (15 px), `--radius-sheet` and `--color-venue-*` tokens replace
+  236 arbitrary sizes, radii and inline venue colours.
+
 ## App, 12 November 2026
 
 - Practice money is one signature for any signed-in wallet without a trading account: the trade sheet, Simple's

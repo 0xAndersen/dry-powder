@@ -142,7 +142,7 @@ export function StakingCard({ stats }: { stats: HouseStats | undefined }) {
         <h2 id={`${id}-title`} className="panel-title">
           Loss rebates and staking
         </h2>
-        <p className="mt-1.5 max-w-[62ch] text-[0.8125rem] text-muted">
+        <p className="mt-1.5 max-w-[62ch] text-ui text-muted">
           Every 1 {sym} a trader loses mints them 100 DRY. Staked DRY shares 15% of house profit above the vault&rsquo;s
           high-water mark: each epoch&rsquo;s share is streamed to stakers second by second, in {sym}, in proportion to
           their stake. Nothing is paid while the house is below its previous high. No approval is needed to stake, and you can
@@ -157,7 +157,7 @@ export function StakingCard({ stats }: { stats: HouseStats | undefined }) {
         <Figure label="Claimable yield" value={earned !== undefined ? fmtUsdc(earned, 4) : dash} unit={sym} tone="accent" />
       </dl>
 
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-line bg-bg/40 px-4 py-3 text-[0.8125rem]" data-testid="yield-stream">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-b border-line bg-bg/40 px-4 py-3 text-ui" data-testid="yield-stream">
         <div>
           <dt className="text-xs text-muted">Yield stream</dt>
           <dd className="num mt-0.5">

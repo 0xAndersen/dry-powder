@@ -12,7 +12,7 @@ export function Avatar({ address, size = 40 }: { address: string; size?: number 
     }
   }
   return (
-    <svg width={size} height={size} viewBox="0 0 7 7" aria-hidden="true" className="shrink-0 rounded-[var(--radius-ui)]" style={{ background: `hsl(${hue} 30% 16%)` }}>
+    <svg width={size} height={size} viewBox="0 0 7 7" aria-hidden="true" className="shrink-0 rounded-ui" style={{ background: `hsl(${hue} 30% 16%)` }}>
       {cells.map((c) => (
         <rect key={`${c.x}-${c.y}`} x={c.x + 1} y={c.y + 1} width={1.02} height={1.02} fill={`hsl(${hue} 55% 66%)`} />
       ))}

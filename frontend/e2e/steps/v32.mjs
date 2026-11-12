@@ -102,7 +102,11 @@ export default async function run({ step, page, t, read, shot, num, addresses, p
       const pos = await engine("getPosition", [who, id]);
       if (pos.margin !== 50n * USDC || pos.size !== 10_000n * USDC) throw new Error(`position is ${pos.margin}/${pos.size}, expected 50 margin and 10,000 size`);
       const spent = before - (await balanceOf(who));
-      if (spent !== pos.margin + executionFee) throw new Error(`opening cost ${spent}; the margin plus one keeper fee (${pos.margin + executionFee}) was expected, with no trading fee`);
+      // Simple's stop-loss is on by default, at every leverage: each bracket escrows its own keeper fee.
+      const brackets = (pos.slOrderId !== 0n ? 1n : 0n) + (pos.tpOrderId !== 0n ? 1n : 0n);
+      if (pos.slOrderId === 0n) throw new Error("Simple's default stop-loss was not attached to the Turbo position");
+      const wanted = pos.margin + executionFee * (1n + brackets);
+      if (spent !== wanted) throw new Error(`opening cost ${spent}; the margin plus ${1n + brackets} keeper fees (${wanted}) was expected, with no trading fee`);
       const opened = await waitEvent("PositionOpened", { trader: who }, fromBlock);
       if (opened.args.fee !== 0n) throw new Error(`a Turbo open charged a fee of ${opened.args.fee}`);
       const openMid = await midBefore(FEEDS.EUR, opened);

@@ -38,7 +38,7 @@ function Section({ id, title, intro, children }: { id: string; title: string; in
         <h2 id={`${id}-title`} className="panel-title text-sm">
           {title}
         </h2>
-        {intro ? <p className="mt-1 max-w-[80ch] text-[0.8125rem] text-muted">{intro}</p> : null}
+        {intro ? <p className="mt-1 max-w-[80ch] text-ui text-muted">{intro}</p> : null}
       </div>
       {children}
     </section>
@@ -155,7 +155,7 @@ function Headline({ r }: { r: SolvencyReport }) {
   const multiple = r.maxProfitMultiple.toString();
   const top = [r.assets, r.worstNoOffsets, r.worstNet].reduce((a, b) => (b > a ? b : a), 0n);
   const bar = (value: bigint, color: string) => (
-    <span className="mt-1 block h-2 overflow-hidden rounded-[var(--radius-sm-ui)] bg-line" aria-hidden="true">
+    <span className="mt-1 block h-2 overflow-hidden rounded-sm-ui bg-line" aria-hidden="true">
       <span className="block h-full" style={{ width: width(value, top), background: color }} />
     </span>
   );
@@ -213,7 +213,7 @@ function Headline({ r }: { r: SolvencyReport }) {
             <dd className="mt-1 text-2xs text-faint">covered, net of the other side</dd>
           </div>
         </dl>
-        <p className="mt-4 max-w-[62ch] text-[0.8125rem] text-muted">{explain}</p>
+        <p className="mt-4 max-w-[62ch] text-ui text-muted">{explain}</p>
         {r.reserved.shortfall > 0n ? (
           <p className="notice mt-3" data-tone="warn">
             Since launch the vault has been unable to pay {fmtUsdc(r.reserved.shortfall)} {sym} of trader profit in full. <Src s="shortfall" />
@@ -224,8 +224,8 @@ function Headline({ r }: { r: SolvencyReport }) {
       <dl className="grid min-w-0 grid-cols-1 content-start gap-4">
         <div>
           <div className="flex items-baseline justify-between gap-3">
-            <dt className="text-[0.8125rem] text-text">Vault assets</dt>
-            <dd className="num text-[0.9375rem]" data-testid="solvency-assets" data-value={String(r.assets)}>
+            <dt className="text-ui text-text">Vault assets</dt>
+            <dd className="num text-lead" data-testid="solvency-assets" data-value={String(r.assets)}>
               {fmtUsdc(r.assets)} <span className="text-faint">{sym}</span>
             </dd>
           </div>
@@ -237,8 +237,8 @@ function Headline({ r }: { r: SolvencyReport }) {
         </div>
         <div>
           <div className="flex items-baseline justify-between gap-3">
-            <dt className="text-[0.8125rem] text-text">Worst case, every position at its cap</dt>
-            <dd className="num text-[0.9375rem]" data-testid="solvency-worst" data-value={String(r.worstNoOffsets)}>
+            <dt className="text-ui text-text">Worst case, every position at its cap</dt>
+            <dd className="num text-lead" data-testid="solvency-worst" data-value={String(r.worstNoOffsets)}>
               {fmtUsdc(r.worstNoOffsets)} <span className="text-faint">{sym}</span>
             </dd>
           </div>
@@ -255,8 +255,8 @@ function Headline({ r }: { r: SolvencyReport }) {
         </div>
         <div>
           <div className="flex items-baseline justify-between gap-3">
-            <dt className="text-[0.8125rem] text-text">Worst case at one price per market, net</dt>
-            <dd className="num text-[0.9375rem]" data-testid="solvency-worst-net" data-value={String(r.worstNet)}>
+            <dt className="text-ui text-text">Worst case at one price per market, net</dt>
+            <dd className="num text-lead" data-testid="solvency-worst-net" data-value={String(r.worstNet)}>
               {fmtUsdc(r.worstNet)} <span className="text-faint">{sym}</span>
             </dd>
           </div>
@@ -288,7 +288,7 @@ function Positions({ read, account, own }: { read: SolvencyRead; account: string
       }
     >
       {positions.length === 0 ? (
-        <p className="px-4 py-4 text-[0.8125rem] text-muted">No open positions at this block.</p>
+        <p className="px-4 py-4 text-ui text-muted">No open positions at this block.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="data-table">
@@ -344,7 +344,7 @@ function OpenOnly({ r, children }: { r: SolvencyReport; children: (open: MarketS
   const idle = r.markets.length - open.length;
   return (
     <>
-      {open.length === 0 ? <p className="px-4 py-4 text-[0.8125rem] text-muted">No market has open positions at this block.</p> : children(open)}
+      {open.length === 0 ? <p className="px-4 py-4 text-ui text-muted">No market has open positions at this block.</p> : children(open)}
       {idle > 0 && open.length > 0 ? (
         <p className="border-t border-line px-4 py-2 text-2xs text-faint">
           {idle} other {idle === 1 ? "market has" : "markets have"} no open positions.
@@ -552,7 +552,7 @@ function Exposure({ r }: { r: SolvencyReport }) {
       }
     >
       <div className="px-4 py-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 text-[0.8125rem]">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 text-ui">
           <span className="text-muted">Vault cap used</span>
           <span className={`num ${used >= 9_000n ? "text-warn" : "text-text"}`}>
             {fmtUsdc(e.totalExposure)} of {fmtUsdc(e.cap)} {sym} ({fmtBpsShare(e.capUsedBps)})
@@ -754,7 +754,7 @@ function Liveness({ r }: { r: SolvencyReport }) {
         />
         <div className="min-w-0">
           <dt className="text-xs text-muted">Keeper heartbeat</dt>
-          <dd className="mt-0.5 flex items-center gap-2 text-[0.8125rem]">
+          <dd className="mt-0.5 flex items-center gap-2 text-ui">
             {files.keeperUrl === null ? (
               <span className="text-muted">Not published for this deployment</span>
             ) : health ? (
@@ -779,7 +779,7 @@ function Liveness({ r }: { r: SolvencyReport }) {
         </div>
         <div className="min-w-0">
           <dt className="text-xs text-muted">The keeper&rsquo;s snapshot of this page</dt>
-          <dd className="mt-0.5 text-[0.8125rem]">
+          <dd className="mt-0.5 text-ui">
             {files.snapshotUrl === null ? (
               <span className="text-muted">Not published for this deployment</span>
             ) : snap ? (
@@ -841,10 +841,10 @@ function CheckIt({ read, account }: { read: SolvencyRead; account: string | null
           <span id="check-title" className="panel-title text-sm">
             Check it yourself
           </span>
-          <span className="ml-2 text-[0.8125rem] text-muted">every read above, at block {r.block.toLocaleString("en-US")}</span>
+          <span className="ml-2 text-ui text-muted">every read above, at block {r.block.toLocaleString("en-US")}</span>
         </summary>
         <div className="grid grid-cols-1 gap-3 border-t border-line px-4 py-4">
-          <ul className="grid min-w-0 grid-cols-1 gap-1 text-[0.8125rem] sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid min-w-0 grid-cols-1 gap-1 text-ui sm:grid-cols-2 lg:grid-cols-3">
             {contracts.map(([key, address]) => (
               <li key={key} className="flex min-w-0 items-baseline gap-2">
                 <span className="text-muted">{contractName(cfg, key)}</span>
@@ -854,12 +854,12 @@ function CheckIt({ read, account }: { read: SolvencyRead; account: string | null
               </li>
             ))}
           </ul>
-          <p className="text-[0.8125rem] text-muted">
+          <p className="text-ui text-muted">
             The engine is two contracts behind one address: views such as reservedLiquidity() and unrealizedTraderPnl() are answered by PerpEngineExt through the
             engine&rsquo;s address, so an explorer that only knows PerpEngine&rsquo;s ABI will not list them. With Foundry&rsquo;s cast every read works:
           </p>
           <div className="relative min-w-0">
-            <pre className="max-h-80 overflow-auto rounded-[var(--radius-ui)] border border-line bg-bg p-3 text-2xs leading-relaxed text-muted">
+            <pre className="max-h-80 overflow-auto rounded-ui border border-line bg-bg p-3 text-2xs leading-relaxed text-muted">
               <code className="num">{commands}</code>
             </pre>
             <button

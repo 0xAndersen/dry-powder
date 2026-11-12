@@ -36,7 +36,7 @@ function Toggle({ label, hint, checked, onChange, testId }: { label: string; hin
     <label className="flex items-start gap-3 py-1.5">
       <input type="checkbox" className="check mt-0.5" checked={checked} onChange={(event) => onChange(event.target.checked)} data-testid={testId} />
       <span className="min-w-0">
-        <span className="block text-[0.8125rem] text-text">{label}</span>
+        <span className="block text-ui text-text">{label}</span>
         {hint ? <span className="block text-xs text-faint">{hint}</span> : null}
       </span>
     </label>

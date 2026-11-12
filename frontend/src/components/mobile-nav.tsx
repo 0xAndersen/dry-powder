@@ -93,7 +93,7 @@ export function MobileNav() {
           <ul className="grid gap-1">
             {MORE.map((item) => (
               <li key={item.route}>
-                <AppLink route={item.route} className="flex items-center justify-between gap-3 rounded-[var(--radius-ui)] px-3 py-3 hover:bg-panel" aria-current={route === item.route ? "page" : undefined}>
+                <AppLink route={item.route} className="flex items-center justify-between gap-3 rounded-ui px-3 py-3 hover:bg-panel" aria-current={route === item.route ? "page" : undefined}>
                   <span>
                     <span className="block text-sm text-text">{item.label}</span>
                     <span className="block text-xs text-muted">{item.hint}</span>
@@ -107,7 +107,7 @@ export function MobileNav() {
             <li>
               <button
                 type="button"
-                className="flex w-full items-center justify-between gap-3 rounded-[var(--radius-ui)] px-3 py-3 text-left hover:bg-panel"
+                className="flex w-full items-center justify-between gap-3 rounded-ui px-3 py-3 text-left hover:bg-panel"
                 onClick={() => {
                   setMoreOpen(false);
                   setInstantOpen(true);
@@ -125,7 +125,7 @@ export function MobileNav() {
             <li>
               <button
                 type="button"
-                className="flex w-full items-center justify-between gap-3 rounded-[var(--radius-ui)] px-3 py-3 text-left hover:bg-panel"
+                className="flex w-full items-center justify-between gap-3 rounded-ui px-3 py-3 text-left hover:bg-panel"
                 onClick={() => {
                   setMoreOpen(false);
                   setSettingsOpen(true);
@@ -143,7 +143,7 @@ export function MobileNav() {
             <li>
               <button
                 type="button"
-                className="flex w-full items-center justify-between gap-3 rounded-[var(--radius-ui)] px-3 py-3 text-left hover:bg-panel"
+                className="flex w-full items-center justify-between gap-3 rounded-ui px-3 py-3 text-left hover:bg-panel"
                 onClick={() => {
                   setMoreOpen(false);
                   setHelpOpen(true);
@@ -161,7 +161,7 @@ export function MobileNav() {
             <li>
               <button
                 type="button"
-                className="flex w-full items-center justify-between gap-3 rounded-[var(--radius-ui)] px-3 py-3 text-left hover:bg-panel"
+                className="flex w-full items-center justify-between gap-3 rounded-ui px-3 py-3 text-left hover:bg-panel"
                 onClick={() => {
                   setMoreOpen(false);
                   setStatusOpen(true);
@@ -180,7 +180,7 @@ export function MobileNav() {
               <li>
                 <button
                   type="button"
-                  className="flex w-full items-center justify-between gap-3 rounded-[var(--radius-ui)] px-3 py-3 text-left hover:bg-panel"
+                  className="flex w-full items-center justify-between gap-3 rounded-ui px-3 py-3 text-left hover:bg-panel"
                   onClick={() => void install.prompt()}
                 >
                   <span>

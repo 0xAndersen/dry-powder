@@ -70,7 +70,7 @@ export function ConfirmDialog({
         <h2 id={`${id}-title`} className="wide text-base font-semibold">
           {title}
         </h2>
-        <dl className="mt-3 grid gap-1.5 text-[0.8125rem]">
+        <dl className="mt-3 grid gap-1.5 text-ui">
           {lines.map((line) => (
             <div key={line.label} className="flex items-baseline justify-between gap-4">
               <dt className="text-muted">{line.label}</dt>

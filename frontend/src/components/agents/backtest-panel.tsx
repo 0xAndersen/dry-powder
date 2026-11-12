@@ -23,7 +23,7 @@ function Figure({ label, children, sub, testId }: { label: string; children: Rea
   return (
     <div className="min-w-0 bg-panel px-3 py-2" data-testid={testId}>
       <dt className="text-2xs text-faint">{label}</dt>
-      <dd className="num mt-0.5 truncate text-[0.9375rem] font-semibold leading-tight">{children}</dd>
+      <dd className="num mt-0.5 truncate text-lead font-semibold leading-tight">{children}</dd>
       {sub ? <dd className="num truncate text-2xs text-faint">{sub}</dd> : null}
     </div>
   );
@@ -54,8 +54,8 @@ export function BacktestPanel({
   error: string | null;
 }) {
   const [allTrades, setAllTrades] = useState(false);
-  if (error) return <p className="px-4 py-10 text-center text-[0.8125rem] text-muted">{error}</p>;
-  if (loading || !result) return <p className="px-4 py-10 text-center text-[0.8125rem] text-muted">Loading recent candles…</p>;
+  if (error) return <p className="px-4 py-10 text-center text-ui text-muted">{error}</p>;
+  if (loading || !result) return <p className="px-4 py-10 text-center text-ui text-muted">Loading recent candles…</p>;
 
   const closed = result.trades.filter((t) => t.exit !== "open");
   const open = result.trades.find((t) => t.exit === "open");
@@ -107,7 +107,7 @@ export function BacktestPanel({
         </div>
       </div>
 
-      <dl className="mx-4 mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-[6px] border border-line bg-line sm:grid-cols-3 2xl:grid-cols-6">
+      <dl className="mx-4 mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-ui border border-line bg-line sm:grid-cols-3 2xl:grid-cols-6">
         <Figure label="Result" sub={margin > 0 ? `${fmtPercent(result.net / margin, 0, true)} of one margin` : undefined} testId="bt-net">
           <span className={toneOf(result.net)}>
             {money(result.net)} <span className="text-2xs font-normal text-muted">{sym}</span>
@@ -166,7 +166,7 @@ export function BacktestPanel({
 
       <p className="mx-4 mb-3 mt-3 text-2xs leading-relaxed text-faint">
         {fees.mode === "upside"
-          ? `Upside market: no fee to open or close and fills at the mid; the house keeps ${bpsText(fees.profitShareBps)} of a winning trade's profit.`
+          ? `Upside market: no fee to open or close and fills at the mid; a winning trade pays ${bpsText(fees.profitShareBps)} of its profit.`
           : `Fees as on this market: ${bpsText(fees.baseFeeBps)} of size on each side (at most ${bpsText(fees.feeCapBps)} of margin), plus the spread (${bpsText(Math.round(fees.spreadBps))} now).`}{" "}
         Each order the keeper fills costs {fmtNum(fees.executionFee, 2)} {sym}. Fills at candle closes; liquidation at a 90% loss of margin, profit capped at {fees.maxProfitMultiple}×
         margin; funding and price jumps between readings are left out. A preview of how the rules behave, not a forecast.

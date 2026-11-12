@@ -126,7 +126,7 @@ export function AgentsScreen() {
   ) : !account ? (
     <section className="panel flex flex-col items-start gap-3 p-4" data-testid="agents-create">
       <h2 className="panel-title">Create your agent account</h2>
-      <p className="max-w-[62ch] text-[0.8125rem] text-muted">
+      <p className="max-w-[62ch] text-ui text-muted">
         One account per wallet, at a fixed address. Creating it costs a little gas and nothing else. Launching a strategy creates it for you.
       </p>
       <button type="button" className="btn btn-primary btn-lg" disabled={tx.busy} onClick={create} data-testid="agents-create-button">
@@ -413,7 +413,7 @@ function AgentsCard({ account, owner }: { account: Address; owner: Address }) {
         <h2 id={`${id}-t`} className="panel-title">
           Agents
         </h2>
-        <p className="mt-1.5 max-w-[62ch] text-[0.8125rem] text-muted">
+        <p className="mt-1.5 max-w-[62ch] text-ui text-muted">
           An agent key signs its own transactions and needs a little native USDC for gas (faucet.circle.com). It can trade
           within the policy below and nothing else.
         </p>
@@ -425,7 +425,7 @@ function AgentsCard({ account, owner }: { account: Address; owner: Address }) {
             const p = policies.data?.[i] as readonly [bigint, number, bigint] | undefined;
             const active = p ? Number(p[0]) > now : false;
             return (
-              <li key={a} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-[0.8125rem]">
+              <li key={a} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-ui">
                 <span className="num" title={a}>
                   {shortAddress(a)}
                 </span>
@@ -506,7 +506,7 @@ function AgentsCard({ account, owner }: { account: Address; owner: Address }) {
         <TxStatus state={tx.state} onDismiss={tx.reset} />
       </form>
 
-      <details className="border-t border-line px-4 py-3 text-[0.8125rem]">
+      <details className="border-t border-line px-4 py-3 text-ui">
         <summary className="text-muted">Connect an AI agent (MCP server)</summary>
         <p className="mt-2 text-xs text-muted">
           The repository&rsquo;s <span className="num">mcp/</span> server gives Claude and other MCP clients tools to read markets and trade from

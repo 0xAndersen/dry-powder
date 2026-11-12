@@ -85,7 +85,7 @@ export default async function practice({ step, browser, newPage, read, addresses
       await terminalLive.waitFor({ state: "visible", timeout: 5_000 });
       if ((await terminalLive.getAttribute("data-locked")) === null) throw new Error("Live is not locked in the Advanced header");
       await p.getByTestId("risk-summary").getByTestId("practice-mark").waitFor({ state: "visible", timeout: 10_000 });
-      return "locked in both headers, with the audit note; the risk card says Practice dollars";
+      return "locked in both headers, with the audit note; the risk card carries the Practice mark";
     } finally {
       await context.close();
     }

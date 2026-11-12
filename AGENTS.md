@@ -125,8 +125,9 @@ whole second (the oracle takes one price per feed per second). Exits inside a po
 ends; liquidations never wait. `GET /health` on its `PORT` reports latency p50 and p95 from crossing to execution
 over the last hour (`latency.liquidation`, `latency.fill`; `slow` once the p95 passes `SLOW_P95_MS`, 2 s), how long
 a new order waited before the keeper's book had it (`latency.discovery`, whole seconds: the part of a trader's wait
-before any crossing is seen), the
-median's noise per feed (`noise.BTC`, …), the guard, and gas per key with the last hour's spend and days of runway.
+before any crossing is seen), the median's noise per feed (`noise.BTC`, …), the guard, and gas per key with the last
+hour's spend and days of runway. With several RPC endpoints its reads race (`RPC_HEDGE_MS`), so one slow endpoint
+does not hold up the loop.
 It warns once when the runway falls under 2 days (`RUNWAY_WARN_DAYS`) or a key cannot pay for its next push or
 liquidation. With `GUARD=1` (off by default) it caps BTC and ETH Turbo at 1000x through the guardian's
 `setLeverageGuard` while prices spike or it falls behind. On a practice deployment it also serves the one-signature

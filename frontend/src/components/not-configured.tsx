@@ -20,7 +20,7 @@ export function NotConfigured({ problems }: { problems: string[] }) {
       </ul>
       <div className="mt-6 text-muted">
         <p>{IS_STATIC_BUILD ? "Minimal config.json:" : "Required variables:"}</p>
-        <pre className="panel num mt-2 overflow-x-auto px-4 py-3 text-[0.8125rem] leading-6 text-text">
+        <pre className="panel num mt-2 overflow-x-auto px-4 py-3 text-ui leading-6 text-text">
           {IS_STATIC_BUILD
             ? `{
   "perpEngineAddress": "0x…",

@@ -91,13 +91,13 @@ export function RiskSheet({ positions, onClose }: { positions: readonly Position
               <dd className={`num text-base ${totals.pnlNow >= 0n ? "text-long" : "text-short"}`}>{fmtUsdc(totals.pnlNow, 2, { sign: true })}</dd>
             </div>
           </dl>
-          <p className="notice text-[0.8125rem]">
+          <p className="notice text-ui">
             Worst case: every position liquidated. You would lose <span className="num text-text">{fmtUsdc(totals.margin)} {sym}</span> of margin, never more.
           </p>
 
           <div>
             <div className="flex items-center justify-between">
-              <label htmlFor="whatif" className="text-[0.8125rem] text-muted">
+              <label htmlFor="whatif" className="text-ui text-muted">
                 What if every market moves
               </label>
               <span className={`num text-sm ${movePct > 0 ? "text-long" : movePct < 0 ? "text-short" : ""}`}>{movePct > 0 ? "+" : ""}{movePct.toFixed(movePct !== 0 && Math.abs(movePct) < 1 ? 2 : 1)}%</span>
@@ -126,7 +126,7 @@ export function RiskSheet({ positions, onClose }: { positions: readonly Position
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-[0.8125rem]">
+            <p className="mt-2 text-ui">
               PnL <span className={`num ${totals.pnlWhat >= 0 ? "text-long" : "text-short"}`}>{totals.pnlWhat >= 0 ? "+" : ""}{totals.pnlWhat.toFixed(2)} {sym}</span>
               {totals.liquidated > 0 ? <span className="text-short">, {totals.liquidated} liquidated</span> : <span className="text-muted">, nothing liquidated</span>}
             </p>

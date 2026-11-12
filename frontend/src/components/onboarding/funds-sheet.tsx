@@ -48,7 +48,7 @@ function StepLine({ progress }: { progress: Progress }) {
   if (!progress) return null;
   const href = progress.hash && progress.chain?.blockExplorers ? `${progress.chain.blockExplorers.default.url}/tx/${progress.hash}` : null;
   return (
-    <div className="notice flex items-center gap-2 text-[0.8125rem]" role="status" aria-live="polite">
+    <div className="notice flex items-center gap-2 text-ui" role="status" aria-live="polite">
       <span className="spinner text-accent" aria-hidden="true" />
       <span className="min-w-0 flex-1">{progress.label}</span>
       {href ? (
@@ -320,7 +320,7 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
                 <p className="field-label">Practice money</p>
                 {signOnce ? (
                   <>
-                    <p className="text-[0.8125rem] text-muted">
+                    <p className="text-ui text-muted">
                       Trading here uses test {sym}: free and worth nothing. Sign once and a trading account opens with {signOnce.dollars} {sym} in it. No gas, no faucet,
                       and no pop-up for each trade after that.
                     </p>
@@ -333,7 +333,7 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
                   </>
                 ) : (
                   <>
-                    <p className="text-[0.8125rem] text-muted">
+                    <p className="text-ui text-muted">
                       Trading here uses test {sym}: free, unlimited, worth nothing. {trading.active ? "It goes straight into your trading account." : "It goes to your wallet."}
                     </p>
                     <button type="button" className="btn btn-primary" disabled={tx.busy || (!trading.active && !wallet.ready)} onClick={mintTest} data-testid="funds-mint">
@@ -351,7 +351,7 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
             <CardPrompt onOpen={() => setTab("card")} />
             <section className="grid gap-2">
               <p className="field-label">Gas on Arc</p>
-              <dl className="grid gap-1.5 text-[0.8125rem]">
+              <dl className="grid gap-1.5 text-ui">
                 <div className="kv">
                   <dt>Your address</dt>
                   <dd className="num">{wallet.address ? shortAddress(wallet.address) : "Sign in first"}</dd>
@@ -377,7 +377,7 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
 
         {tab === "bridge" ? (
           <div className="grid gap-3">
-            <p className="text-[0.8125rem] text-muted">
+            <p className="text-ui text-muted">
               Burn USDC on another testnet and have it minted on Arc with Circle&rsquo;s CCTP. It arrives as USDC on Arc (that is gas here); practice trading
               uses test {sym}.
             </p>
@@ -402,21 +402,21 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
                 </span>
               </label>
             </div>
-            <label className="flex items-start gap-2 text-[0.8125rem]">
+            <label className="flex items-start gap-2 text-ui">
               <input type="checkbox" className="check mt-0.5" checked={forward} onChange={(event) => setForward(event.target.checked)} />
               <span>
                 <span className="text-text">Circle delivers it on Arc</span>
                 <span className="block text-xs text-faint">The Forwarding Service submits the mint for a small fee, so you need no Arc gas. Off: you claim it yourself.</span>
               </span>
             </label>
-            <label className="flex items-start gap-2 text-[0.8125rem]">
+            <label className="flex items-start gap-2 text-ui">
               <input type="checkbox" className="check mt-0.5" checked={fast} onChange={(event) => setFast(event.target.checked)} />
               <span>
                 <span className="text-text">Fast transfer</span>
                 <span className="block text-xs text-faint">Attested in seconds for a small fee. Off: free, after the source chain finalises (15-20 minutes on Ethereum Sepolia).</span>
               </span>
             </label>
-            <dl className="grid gap-1.5 text-[0.8125rem]" data-testid="bridge-quote">
+            <dl className="grid gap-1.5 text-ui" data-testid="bridge-quote">
               <div className="kv">
                 <dt>Arrives at</dt>
                 <dd className="num">{wallet.address ? `${shortAddress(wallet.address)} on Arc` : "Sign in first"}</dd>
@@ -440,19 +440,19 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
             </button>
             <StepLine progress={progress} />
             {flowDone ? (
-              <p className="notice text-[0.8125rem]" data-tone="ok">
+              <p className="notice text-ui" data-tone="ok">
                 {flowDone}
               </p>
             ) : null}
             {flowError ? (
-              <p role="alert" className="notice text-[0.8125rem]" data-tone="error">
+              <p role="alert" className="notice text-ui" data-tone="error">
                 {flowError}
               </p>
             ) : null}
             {transfers.length > 0 ? (
               <section className="grid gap-1.5" aria-label="Transfers">
                 <p className="field-label">Transfers from this browser</p>
-                <ul className="divide-y divide-line rounded-md border border-line text-[0.8125rem]" data-testid="bridge-transfers">
+                <ul className="divide-y divide-line rounded-md border border-line text-ui" data-testid="bridge-transfers">
                   {[...transfers].reverse().map((t) => {
                     const s = statusText(t);
                     const from = sourceByChainId(t.sourceChainId)?.chain.name ?? `domain ${t.sourceDomain}`;
@@ -497,11 +497,11 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
 
         {tab === "gateway" ? (
           <div className="grid gap-3">
-            <p className="text-[0.8125rem] text-muted">
+            <p className="text-ui text-muted">
               Circle Gateway keeps one USDC balance across chains: deposit on any of them, then move what you need to Arc in seconds with a signature. Circle mints
               it on Arc, so no Arc gas is needed.
             </p>
-            <dl className="grid gap-1.5 text-[0.8125rem]">
+            <dl className="grid gap-1.5 text-ui">
               <div className="kv">
                 <dt>Browser wallet</dt>
                 <dd className="num">{sourceAccount ? shortAddress(sourceAccount) : "not connected"}</dd>
@@ -527,7 +527,7 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
               Check my Gateway balance
             </button>
             {gatewayBalances ? (
-              <ul className="grid gap-1 text-[0.8125rem]">
+              <ul className="grid gap-1 text-ui">
                 {gatewayBalances.map((b) => (
                   <li key={b.domain} className="kv">
                     <span>{b.domain === CCTP.arcDomain ? "Arc" : (GATEWAY_SOURCES.find((s) => s.domain === b.domain)?.chain.name ?? `Domain ${b.domain}`)}</span>
@@ -589,12 +589,12 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
             </div>
             <StepLine progress={progress} />
             {flowDone ? (
-              <p className="notice text-[0.8125rem]" data-tone="ok">
+              <p className="notice text-ui" data-tone="ok">
                 {flowDone}
               </p>
             ) : null}
             {flowError ? (
-              <p role="alert" className="notice text-[0.8125rem]" data-tone="error">
+              <p role="alert" className="notice text-ui" data-tone="error">
                 {flowError}
               </p>
             ) : null}
@@ -604,10 +604,10 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
         {tab === "withdraw" ? (
           <div className="grid gap-3">
             {!session ? (
-              <p className="text-[0.8125rem] text-muted">There is no trading account in this browser. Funds in your wallet are already yours to move.</p>
+              <p className="text-ui text-muted">There is no trading account in this browser. Funds in your wallet are already yours to move.</p>
             ) : (
               <>
-                <dl className="grid gap-1.5 text-[0.8125rem]">
+                <dl className="grid gap-1.5 text-ui">
                   <div className="kv">
                     <dt>Trading account</dt>
                     <dd className="num">{shortAddress(session.account)}</dd>
@@ -625,7 +625,7 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
                 </dl>
                 <p className="text-xs text-faint">Margin in open positions and orders comes back to the account when they close or are cancelled.</p>
                 {!isOwner ? (
-                  <p className="notice text-[0.8125rem]" data-tone="warn">
+                  <p className="notice text-ui" data-tone="warn">
                     Only the wallet that owns the account can withdraw: sign in with {shortAddress(session.owner)}.
                   </p>
                 ) : null}

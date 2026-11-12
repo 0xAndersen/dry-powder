@@ -29,8 +29,8 @@ export function SessionCheck({
 }) {
   return (
     <div className={`${PLACE} panel p-3.5 shadow-[0_12px_32px_rgba(4,8,14,0.45)]`} role="region" aria-label="Session check" aria-live="polite" data-testid="session-check">
-      <p className="text-[0.8125rem] font-semibold text-text">Session check: {fmtSpent(active)} of active trading</p>
-      <p className="mt-1 text-[0.8125rem] text-muted" data-testid="session-check-net">
+      <p className="text-ui font-semibold text-text">Session check: {fmtSpent(active)} of active trading</p>
+      <p className="mt-1 text-ui text-muted" data-testid="session-check-net">
         Closed trades this session: <span className={`num ${net < 0n ? "text-short" : net > 0n ? "text-long" : "text-text"}`}>{money(net, sym, true)}</span> net, after fees and funding.
         {unrealised !== 0n ? (
           <>
@@ -58,7 +58,7 @@ export function SessionCheck({
 export function BreakBanner({ until, now, onHide }: { until: number; now: number; onHide: () => void }) {
   const left = Math.max(0, Math.ceil((until - now) / 60));
   return (
-    <div className={`${PLACE} panel flex items-start gap-3 p-3 text-[0.8125rem]`} role="status" data-testid="break-banner">
+    <div className={`${PLACE} panel flex items-start gap-3 p-3 text-ui`} role="status" data-testid="break-banner">
       <p className="min-w-0 flex-1">
         <span className="font-semibold text-text">On a break until {fmtWhen(until, now)}</span>
         <span className="block text-muted">

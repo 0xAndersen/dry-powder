@@ -10,7 +10,7 @@ import { Sparkline } from "@/components/ui/sparkline";
 import { useAppNavigate } from "@/hooks/use-app-navigate";
 import { useDayStatsMany, type DayView } from "@/hooks/use-day-stats";
 import { useLocalStore } from "@/hooks/use-local-store";
-import { useChainNow, useMarketData, type MarketPrice } from "@/hooks/use-market-data";
+import { priceStalled, useChainNow, useMarketData, type MarketPrice } from "@/hooks/use-market-data";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useVenueStats } from "@/hooks/use-venue-stats";
 import { recentBig } from "@/lib/aggregate";
@@ -52,7 +52,7 @@ function Status({ instrument, price, chainNow }: { instrument: Instrument; price
   if (isExpired(instrument, chainNow)) return <span className="tag" data-tone="warn">Expired</span>;
   if (!instrument.enabled) return <span className="tag" data-tone="warn">Closed</span>;
   if (instrument.expiry !== 0) return <span className="tag" data-tone="accent">{fmtDuration(instrument.expiry - chainNow)}</span>;
-  if (price?.status === "awaiting") return <span className="tag" data-tone="warn">Waiting for price</span>;
+  if (priceStalled(price)) return <span className="tag" data-tone="warn">Waiting for price</span>;
   return null;
 }
 
@@ -210,7 +210,7 @@ export function MarketsScreen() {
       <div className="flex flex-wrap items-end justify-between gap-3 px-1 pt-2">
         <div>
           <h1 className="wide text-xl font-semibold leading-tight sm:text-2xl">Markets</h1>
-          <p className="mt-1 text-[0.8125rem] text-muted">
+          <p className="mt-1 text-ui text-muted">
             {instruments.length > 0 ? `${instruments.length} markets. Prices from the tape; trades fill at the on-chain oracle price.` : loading ? "Loading markets…" : error ? "Markets unavailable: the RPC did not answer. Retrying." : "No markets listed."}
           </p>
         </div>
@@ -457,7 +457,7 @@ function TableRow({ href, instrument: i, price, day, starred, chainNow, volume, 
       </td>
       <td>
         <span className="flex items-center gap-2">
-          <Link href={href} className="wide text-[0.8125rem] font-semibold hover:text-accent">
+          <Link href={href} className="wide text-ui font-semibold hover:text-accent">
             {i.symbol}
           </Link>
           <Status instrument={i} price={price} chainNow={chainNow} />
@@ -502,7 +502,7 @@ function MarketCard({ href, instrument: i, price, day, starred, chainNow, volume
         <div className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             {/* The link covers the card; the star stays above it. */}
-            <Link href={href} className="wide text-[0.9375rem] font-semibold after:absolute after:inset-0 after:content-['']">
+            <Link href={href} className="wide text-lead font-semibold after:absolute after:inset-0 after:content-['']">
               {i.symbol}
             </Link>
             <Status instrument={i} price={price} chainNow={chainNow} />
@@ -511,7 +511,7 @@ function MarketCard({ href, instrument: i, price, day, starred, chainNow, volume
         </div>
         <Sparkline values={day?.closes ?? null} width={64} height={26} tone={change === null ? "flat" : change >= 0 ? "up" : "down"} className="shrink-0" />
         <div className="w-[5.75rem] shrink-0 text-right">
-          <span className="num block text-[0.9375rem]">{price?.display !== null && price?.display !== undefined ? fmtNum(price.display, i.priceDecimals) : "—"}</span>
+          <span className="num block text-lead">{price?.display !== null && price?.display !== undefined ? fmtNum(price.display, i.priceDecimals) : "—"}</span>
           <span className="num block text-xs">{day?.loading ? <span className="skeleton w-10" /> : <Change value={change} />}</span>
         </div>
       </div>

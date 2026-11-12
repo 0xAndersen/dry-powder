@@ -264,7 +264,7 @@ export function StrategyList({ account, owner }: { account: Address; owner: Addr
       ) : data.loading ? (
         <p className="px-4 py-6 text-center text-muted">Reading your strategies…</p>
       ) : (
-        <p className="px-4 py-6 text-center text-[0.8125rem] text-muted">Nothing running. Launch one from the studio above.</p>
+        <p className="px-4 py-6 text-center text-ui text-muted">Nothing running. Launch one from the studio above.</p>
       )}
       {stopped.length > 0 ? (
         <button type="button" className="link mx-4 my-2 text-xs" onClick={() => setShowStopped((v) => !v)}>

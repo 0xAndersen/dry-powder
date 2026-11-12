@@ -157,7 +157,7 @@ function IndicatorMenu({ settings, onChange }: { settings: IndicatorSettings; on
           const on = settings[row.key].on;
           return (
             <li key={row.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 py-1.5">
-              <label className="flex min-w-[9.5rem] flex-1 items-center gap-2 text-[0.8125rem]">
+              <label className="flex min-w-[9.5rem] flex-1 items-center gap-2 text-ui">
                 <input
                   type="checkbox"
                   className="check"
@@ -629,7 +629,7 @@ export function PriceChart({
               if (typedPick > 0) onPick(pick, typedPick);
             }}
           >
-            <label htmlFor={`${ids}-pick`} className="text-[0.8125rem] text-text">
+            <label htmlFor={`${ids}-pick`} className="text-ui text-text">
               Click the chart to set the {PICK_LABELS[pick]}, or type it
             </label>
             <input

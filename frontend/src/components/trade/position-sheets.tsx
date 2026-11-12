@@ -118,7 +118,7 @@ export function ClosePositionSheet({
             <span className="field-unit">{sym}</span>
           </div>
         </div>
-        <dl className="grid gap-1.5 text-[0.8125rem]">
+        <dl className="grid gap-1.5 text-ui">
           <div className="kv">
             <dt>Closing</dt>
             <dd className="num">
@@ -322,7 +322,7 @@ export function AddMarginSheet({
             </div>
           ) : null}
         </div>
-        <dl className="grid gap-1.5 text-[0.8125rem]">
+        <dl className="grid gap-1.5 text-ui">
           <div className="kv">
             <dt>Margin</dt>
             <dd className="num">

@@ -88,15 +88,16 @@ export function movePct(fraction: number): string {
 }
 
 /**
- * A trade's band terms in one line (v3.3), said when its leverage is above 1000x: "At 5000x you are liquidated after
- * a 0.016% move against you, and the house keeps 42% of a win. Held at least 10 seconds." `move` is the fraction of
- * price that liquidates it, `shareBps` the house's share (Turbo only, null elsewhere), `minHold` in seconds.
+ * A trade's band terms in one line (v3.3), said when its leverage is above 1000x: "At 5000x a 0.016% move against
+ * you liquidates it, and a win pays a 42% share of its profit. Exits wait 10 seconds after it opens; liquidation never
+ * waits." The market's move is the subject; the venue's terms are stated as rules. `move` is the fraction of price
+ * that liquidates it, `shareBps` the share of a win (Turbo only, null elsewhere), `minHold` in seconds.
  */
 export function bandTermsLine(leverage: number, move: number, shareBps: number | null, minHold: number): string {
   const pct = shareBps === null ? 0 : shareBps / 100;
-  const share = shareBps === null ? "" : `, and the house keeps ${Number.isInteger(pct) ? pct.toFixed(0) : String(Math.round(pct * 100) / 100)}% of a win`;
-  const hold = minHold > 0 ? ` Held at least ${minHold} second${minHold === 1 ? "" : "s"}.` : "";
-  return `At ${leverage}x you are liquidated after a ${movePct(move)} move against you${share}.${hold}`;
+  const share = shareBps === null ? "" : `, and a win pays a ${Number.isInteger(pct) ? pct.toFixed(0) : String(Math.round(pct * 100) / 100)}% share of its profit`;
+  const hold = minHold > 0 ? ` Exits wait ${minHold} second${minHold === 1 ? "" : "s"} after it opens; liquidation never waits.` : "";
+  return `At ${leverage}x a ${movePct(move)} move against you liquidates it${share}.${hold}`;
 }
 
 /** The band a position of `size` on `margin` falls in: the first whose top reaches `ceil(size / margin)`, else the top

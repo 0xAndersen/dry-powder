@@ -183,7 +183,7 @@ export function SimpleScreen() {
           <h1 id="simple-title" className="s-display text-[2.5rem] sm:text-[3.5rem]">
             Up or down?
           </h1>
-          <p className="mt-2 max-w-[46ch] text-[0.9375rem] text-muted">
+          <p className="mt-2 max-w-[46ch] text-lead text-muted">
             Pick a market, choose how much to put in, and see exactly what you can win or lose before you trade.
           </p>
           {view.canTrade && balance !== undefined ? (
@@ -287,14 +287,14 @@ export function SimpleScreen() {
             ))}
           </div>
           {category === "turbo" && shown.length > 0 ? (
-            <p className="mb-3 max-w-[62ch] text-[0.8125rem] text-muted" data-testid="simple-turbo-note">
+            <p className="mb-3 max-w-[62ch] text-ui text-muted" data-testid="simple-turbo-note">
               <span className="font-semibold text-text">Turbo</span> markets go up to {Math.max(...shown.filter((i) => i.upside).map((i) => i.maxLeverage), 0)}x with no trading fee unless you
-              win; then the house keeps {params?.profitShareBps !== null && params?.profitShareBps !== undefined ? fmtBps(params.profitShareBps) : "a share"} of the profit. Keepers fill
-              every Turbo order at the mid price for {params ? `${fmtUsdc(params.executionFee)} ${sym}` : "a small fee"}.
+              win: a winning close pays {params?.profitShareBps !== null && params?.profitShareBps !== undefined ? `a ${fmtBps(params.profitShareBps)}` : "a"} share of its profit. Every Turbo order
+              fills at the mid price for {params ? `${fmtUsdc(params.executionFee)} ${sym}` : "a small fee"}.
             </p>
           ) : null}
           {error && instruments.length === 0 ? (
-            <p className="rounded-[14px] border border-line bg-panel px-4 py-10 text-center text-muted">Can&rsquo;t reach the venue right now. Retrying.</p>
+            <p className="rounded-sheet border border-line bg-panel px-4 py-10 text-center text-muted">Can&rsquo;t reach the venue right now. Retrying.</p>
           ) : loading && instruments.length === 0 ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
               {Array.from({ length: 8 }, (_, n) => (
@@ -311,7 +311,7 @@ export function SimpleScreen() {
                 return (
                   <div key={i.id} className="s-tile">
                     <button type="button" className="s-tile-main" onClick={() => openTrade(i, null)} data-testid={`simple-tile-${marketSlug(i)}`}>
-                      <span className="s-name truncate text-[0.9375rem]">{simpleName(i)}</span>
+                      <span className="s-name truncate text-lead">{simpleName(i)}</span>
                       {(() => {
                         const text = price?.display !== null && price?.display !== undefined ? fmtNum(price.display, i.priceDecimals) : "—";
                         return <span className={`s-display truncate ${text.length > 9 ? "text-[1.125rem] sm:text-[1.375rem]" : "text-[1.375rem] sm:text-[1.625rem]"}`}>{text}</span>;
@@ -339,7 +339,7 @@ export function SimpleScreen() {
             </div>
           )}
           <p className="mt-6 text-center text-xs text-muted">
-            {cfg.network === "practice" ? "Practice dollars on Arc Testnet." : "Real USDC on Arc."} Want order types, charts and agents?{" "}
+            {cfg.network === "practice" ? "Practice tUSDC on Arc Testnet." : "Real USDC on Arc."} Want order types, charts and agents?{" "}
             <AppLink route="trade" className="underline underline-offset-2 hover:text-text">
               Open Advanced
             </AppLink>

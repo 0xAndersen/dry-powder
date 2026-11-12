@@ -515,7 +515,9 @@ if (want("instruments")) {
       // A closed market is recognised by its ticker not changing; give the publisher time to notice.
       await sleep(Number(process.env.FREEZE_SETTLE_MS ?? 8_000));
       await selectMarket("EUR-USD");
-      await t("market-quote").getByText(/Waiting for the next price/).waitFor({ timeout: 20_000 });
+      // The warning waits until the frozen tape has not moved for TAPE_STILL_MS (30 s): before that the market only
+      // looks quiet, and a quiet market fills at the next price without one.
+      await t("market-quote").getByText(/Waiting for the next price/).waitFor({ timeout: 50_000 });
       await setQty("Size", 300);
       await page.getByText(/Waiting for the next price from the exchanges/).waitFor({ timeout: 5_000 });
       await shot(page, "12-awaiting-price");

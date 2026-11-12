@@ -127,7 +127,7 @@ export function EmbedScreen() {
   } else {
     body = (
       <div className="grid gap-3 py-8 text-center" role="status" data-testid="embed-unavailable">
-        <p className="text-[0.9375rem]">
+        <p className="text-lead">
           {error && instruments.length === 0 ? "Can't reach the venue right now. Retrying." : `This venue does not list ${wanted.market}.`}
         </p>
         <a className="s-choice inline-flex items-center justify-center px-4" href={fullApp} target="_blank" rel="noopener">
@@ -246,7 +246,7 @@ function EmbedTrade({ instrument, wanted, fullApp }: { instrument: Instrument; w
             Use a passkey instead
           </button>
           {connectError ? (
-            <p role="alert" className="notice text-[0.8125rem]" data-tone="error">
+            <p role="alert" className="notice text-ui" data-tone="error">
               {humanizeError(connectError)}
             </p>
           ) : null}

@@ -13,10 +13,11 @@ import type { AccountData, OrderRow, PositionView } from "@/hooks/use-account-da
 import { useTradeContext } from "@/hooks/use-action-context";
 import { useLocalStore } from "@/hooks/use-local-store";
 import type { LogFeedHandle } from "@/hooks/use-log-feed";
-import { useChainNow, useMarketData, type MarketPrice } from "@/hooks/use-market-data";
+import { priceStalled, useChainNow, useMarketData, type MarketPrice } from "@/hooks/use-market-data";
 import { useTrailing, type TrailingState } from "@/hooks/use-trailing";
 import { useTwaps } from "@/hooks/use-twap";
 import { useTx, type TxHandle } from "@/hooks/use-tx";
+import { roomInMinutes, useTypicalMinuteBp } from "@/hooks/use-typical-move";
 import { useWallet, type AccountView } from "@/hooks/use-wallet";
 import { ORDER_TYPE, TEST_MINT_AMOUNT, submitAddMargin, submitBatch, submitCancel, submitRemoveMargin, submitTestMint, submitTrigger, type BatchCall } from "@/lib/actions";
 import { UserFacingError } from "@/lib/errors";
@@ -72,8 +73,11 @@ function TriggerCell({
   part,
   onPart,
   currentPart,
+  presets = [],
 }: {
   kind: "tp" | "sl";
+  /** One-click levels while editing: a gain (take-profit) or loss (stop) of a share of the margin, as price text. */
+  presets?: readonly { label: string; text: string | null }[];
   current: bigint | null;
   /** Share of the position the existing order closes (100 when all). */
   currentPart: number;
@@ -102,6 +106,7 @@ function TriggerCell({
     );
   }
   return (
+    <div className="grid gap-1">
     <form
       className="flex items-center gap-1"
       onSubmit={(event) => {
@@ -147,6 +152,21 @@ function TriggerCell({
         {"✕"}
       </button>
     </form>
+    {presets.length > 0 ? (
+      <div className="flex flex-wrap items-center gap-1" role="group" aria-label={`${name === "take-profit" ? "Take-profit at a gain" : "Stop-loss at a loss"} of margin`}>
+        <span className="mr-0.5 text-2xs text-faint" aria-hidden="true">
+          of margin
+        </span>
+        {presets.map((p) =>
+          p.text === null ? null : (
+            <button key={p.label} type="button" className="chip num" aria-pressed={editing === p.text} onClick={() => onText(p.text!)} data-testid={`${kind}-edit-preset-${p.label.replace(/[^0-9]/g, "")}`}>
+              {p.label}
+            </button>
+          ),
+        )}
+      </div>
+    ) : null}
+    </div>
   );
 }
 
@@ -307,6 +327,27 @@ function PositionRow({
       return `Close order on ${symbol} cancelled.`;
     });
   };
+  // Stop to entry: offered once the price has passed the entry in the position's favour and only when it tightens the stop.
+  const canStopToEntry =
+    canTrade && !settled && !closing && mark !== null && (pos.isLong ? mark > pos.entryPrice : mark < pos.entryPrice) && (sl === null || (pos.isLong ? sl < pos.entryPrice : sl > pos.entryPrice));
+  const stopToEntry = () => {
+    if (!params) return;
+    run(async (api) => {
+      await submitTrigger(withCtx(api), pos.priceId, ORDER_TYPE.StopLoss, pos.entryPrice, pos.slOrderId === 0n ? params.executionFee : 0n, `Stop to entry on ${symbol}`);
+      return `Stop-loss on ${symbol} moved to your entry, ${fmtPrice(pos.entryPrice, dp)}.`;
+    });
+  };
+  // The level at which the position gains (take-profit) or loses (stop) a share of its margin, before fees.
+  const levelText = (pct: number, kind: "tp" | "sl"): string | null => {
+    if (pos.size <= 0n) return null;
+    const delta = (pos.entryPrice * pos.margin * BigInt(pct)) / (pos.size * 100n);
+    const price = (kind === "tp") === pos.isLong ? pos.entryPrice + delta : pos.entryPrice - delta;
+    return price > 0n ? toInputString(price, PRICE_DECIMALS, dp) : null;
+  };
+  const tpPresets = [25, 50, 100, 200].map((p) => ({ label: `+${p}%`, text: levelText(p, "tp") }));
+  const slPresets = [10, 25, 50, 75].map((p) => ({ label: `−${p}%`, text: levelText(p, "sl") }));
+  // Room to liquidation in typical one-minute moves, from the keeper's last hour of this market's median.
+  const room = roomInMinutes(value.liquidationDistance, useTypicalMinuteBp(instrument));
 
   const liqNear = value.liquidationDistance !== null && value.liquidationDistance < 0.02;
 
@@ -329,7 +370,7 @@ function PositionRow({
       <td className="r num" data-label="Entry" data-cell="entry">{fmtPrice(pos.entryPrice, dp)}</td>
       <td className="r num" data-label="Mark" data-cell="mark">
         {mark !== null ? fmtPrice(mark, dp) : "—"}
-        {price?.status === "awaiting" ? <span className="block text-xs text-warn">indicative</span> : price?.status === "settled" ? <span className="block text-xs text-accent">settled</span> : null}
+        {priceStalled(price) ? <span className="block text-xs text-warn">indicative</span> : price?.status === "settled" ? <span className="block text-xs text-accent">settled</span> : null}
       </td>
       <td className="r" data-label="Liquidation" data-cell="liq">
         <span className={`num ${liqNear ? "text-short" : RISK_TEXT[riskTone(value.liquidationDistance) ?? "calm"]}`}>
@@ -337,6 +378,11 @@ function PositionRow({
         </span>
         {value.liquidationDistance !== null ? (
           <span className={`num block text-xs ${liqNear ? "text-short" : "text-faint"}`}>{value.liquidationDistance <= 0 ? "past threshold" : `${fmtPercent(value.liquidationDistance, 2)} away`}</span>
+        ) : null}
+        {room !== null ? (
+          <span className="num block text-2xs text-faint" title="How many of this market's typical one-minute moves fit between the price and your liquidation, from the last hour of the exchanges' median" data-testid="liq-room">
+            {room}
+          </span>
         ) : null}
       </td>
       <td className="r" data-cell="pnl">
@@ -372,6 +418,7 @@ function PositionRow({
               onEdit={() => setEdit({ marketId, type: "tp", text: tp ? toInputString(tp, PRICE_DECIMALS, dp) : "", part: tpPart })}
               onText={(text) => setEdit({ marketId, type: "tp", text, part: edit?.part ?? tpPart })}
               onSave={saveTrigger} onRemove={() => removeTrigger("tp")} onCancel={() => setEdit(null)}
+              presets={tpPresets}
             />
           </span>
           <span className="flex items-center gap-1.5">
@@ -383,7 +430,13 @@ function PositionRow({
               onEdit={() => setEdit({ marketId, type: "sl", text: sl ? toInputString(sl, PRICE_DECIMALS, dp) : "", part: slPart })}
               onText={(text) => setEdit({ marketId, type: "sl", text, part: edit?.part ?? slPart })}
               onSave={saveTrigger} onRemove={() => removeTrigger("sl")} onCancel={() => setEdit(null)}
+              presets={slPresets}
             />
+            {canStopToEntry && editingFor("sl") === null ? (
+              <button type="button" className="btn btn-sm btn-ghost px-1.5 text-xs" disabled={tx.busy} onClick={stopToEntry} title="Move the stop-loss to your entry: if the market turns back, the position closes about flat" data-testid="stop-to-entry">
+                To entry
+              </button>
+            ) : null}
             {trail ? (
               <span className="tag" data-tone="accent" title={`Trails ${fmtPercent(trail.distanceBps / 10_000, 2)} behind the best price${trail.best > 0n ? ` (${fmtPrice(trail.best, dp)} so far)` : ""}`} data-testid="trail-tag">
                 Trail {fmtPercent(trail.distanceBps / 10_000, trail.distanceBps % 100 === 0 ? 0 : 1)}
@@ -412,6 +465,9 @@ function PositionRow({
             <span className="flex flex-wrap items-center justify-end gap-1.5">
               <button type="button" className="btn btn-sm" disabled={tx.busy || !instrument} onClick={() => setSheet("margin")} data-testid="add-margin" title="Add margin (lower leverage) or take some out (higher leverage)">
                 Margin
+              </button>
+              <button type="button" className="btn btn-sm" disabled={tx.busy || !instrument} onClick={() => close(pos.size / 2n)} title="Close half the position at the next price" data-testid="close-half">
+                Close half
               </button>
               <button type="button" className="btn btn-sm" disabled={tx.busy || !instrument} onClick={() => setSheet("close")} data-testid="close-position">
                 Close
@@ -482,7 +538,7 @@ function TwapList({
         const wait = t.nextAt - chainNow;
         const pct = Math.round((t.done / t.slices) * 100);
         return (
-          <li key={m} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2.5 text-[0.8125rem]" data-testid={`twap-${symbol}`}>
+          <li key={m} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2.5 text-ui" data-testid={`twap-${symbol}`}>
             <div className="min-w-0">
               <span className="chip mr-1.5 align-middle">TWAP</span>
               <SideTag isLong={t.isLong} />{" "}
@@ -680,7 +736,7 @@ function HistoryTable({ feed, address }: { feed: LogFeedHandle; address: string 
 
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-3 py-2 text-[0.8125rem]">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-3 py-2 text-ui">
         <span>
           <span className="text-muted">Realised PnL</span>{" "}
           <span className={`num font-semibold ${summary.realised > 0n ? "text-long" : summary.realised < 0n ? "text-short" : ""}`} data-testid="history-realised">{fmtUsdc(summary.realised, 2, { sign: true })}</span>
@@ -848,7 +904,7 @@ function AlertsPanel({ instrument, price, onPickAlert }: { instrument: Instrumen
       ) : (
         <ul className="divide-y divide-line/60">
           {[...alerts].reverse().map((a) => (
-            <li key={a.id} className="flex items-center gap-3 px-3 py-2 text-[0.8125rem]" data-testid="alert-row">
+            <li key={a.id} className="flex items-center gap-3 px-3 py-2 text-ui" data-testid="alert-row">
               <span className="wide w-28 font-semibold">{a.symbol}</span>
               <span className="num flex-1">
                 {a.direction === "above" ? "At or above" : "At or below"} {fmtNum(a.price, a.marketId === instrument.id ? dp : Math.max(2, dp))}

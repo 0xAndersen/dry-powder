@@ -97,7 +97,7 @@ export function Sheet({
               {title}
             </h2>
             {description ? (
-              <p id={`${id}-desc`} className="mt-1 text-[0.8125rem] text-muted">
+              <p id={`${id}-desc`} className="mt-1 text-ui text-muted">
                 {description}
               </p>
             ) : null}

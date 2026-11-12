@@ -129,7 +129,7 @@ export function TrailSheet({
           </div>
         </div>
         {error ? <p className="text-xs text-short">{error}</p> : null}
-        <dl className="grid gap-1.5 text-[0.8125rem]">
+        <dl className="grid gap-1.5 text-ui">
           <div className="kv">
             <dt>Mark now</dt>
             <dd className="num">{mark !== null ? fmtPrice(mark, dp) : "—"}</dd>

@@ -30,7 +30,7 @@ function CheckRow({ c }: { c: RuleCheck }) {
   const tone = c.ok === false ? "bg-short" : c.kind === "limit" ? (c.fill > 0.7 ? "bg-warn" : "bg-accent") : c.ok ? "bg-long" : "bg-accent";
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1" data-testid={`challenge-check-${c.key}`}>
-      <span className="truncate text-[0.8125rem]">{c.label}</span>
+      <span className="truncate text-ui">{c.label}</span>
       <span className={`num text-xs ${c.ok === false ? "text-short" : c.ok ? "text-long" : "text-muted"}`}>
         {c.detail}
         {c.ok === true ? " · met" : c.ok === false ? (c.kind === "limit" ? " · broken" : " · missed") : ""}
@@ -211,7 +211,7 @@ export function Challenges({
           {past.map((a) => {
             const d = challengeById(a.challenge);
             return (
-              <li key={`${a.challenge}-${a.startedAt}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[0.8125rem]">
+              <li key={`${a.challenge}-${a.startedAt}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-ui">
                 <span>
                   <span className="font-semibold">{d?.name ?? a.challenge}</span>{" "}
                   <span className={a.result === "passed" ? "text-long" : a.result === "failed" ? "text-short" : "text-muted"}>

@@ -120,7 +120,7 @@ export function FundingOiPanel({ marketId, className = "", height = 240 }: { mar
   return (
     <section className={`min-w-0 ${className}`} aria-label={`${symbol} funding and open interest history`} data-testid="funding-oi-panel">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-2.5">
-        <h3 className="flex items-center gap-1 text-[0.8125rem] font-semibold">
+        <h3 className="flex items-center gap-1 text-ui font-semibold">
           Funding and open interest
           <Tip label="About funding and open interest history">
             Bars: funding as a yearly rate at that moment (above zero, longs pay shorts; below, shorts pay longs). It moves with the long/short balance and is settled

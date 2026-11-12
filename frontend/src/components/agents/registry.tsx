@@ -68,7 +68,7 @@ export function ListingCard({ account, owner, suggestedKind }: { account: Addres
         <h2 id={`${id}-t`} className="panel-title">
           Agent listing
         </h2>
-        <p className="mt-1.5 text-[0.8125rem] text-muted">
+        <p className="mt-1.5 text-ui text-muted">
           Listing the account tells others what trades from it: a name, the kind of agent, a line about it. It is a label, not a permission, and anyone can copy a
           listed agent.
         </p>
@@ -78,13 +78,13 @@ export function ListingCard({ account, owner, suggestedKind }: { account: Addres
       ) : listing && !editing ? (
         <div className="flex flex-col gap-2 px-4 py-3" data-testid="listing-current">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[0.9375rem] font-semibold">{listing.name}</span>
+            <span className="text-lead font-semibold">{listing.name}</span>
             <span className="tag" data-tone="accent">
               Agent
             </span>
             <span className="tag">{kindLabel(listing.kind)}</span>
           </div>
-          {listing.description ? <p className="text-[0.8125rem] text-muted">{listing.description}</p> : null}
+          {listing.description ? <p className="text-ui text-muted">{listing.description}</p> : null}
           {listing.uri ? (
             safeLink(listing.uri) ? (
               <a className="link break-all text-xs" href={safeLink(listing.uri)!} target="_blank" rel="noreferrer noopener">
@@ -155,7 +155,7 @@ export function ListingCard({ account, owner, suggestedKind }: { account: Addres
             <textarea
               id={`${id}-d`}
               rows={3}
-              className="w-full resize-y rounded-[6px] border border-line bg-bg px-2.5 py-2 text-[0.8125rem] outline-none focus:border-accent"
+              className="w-full resize-y rounded-ui border border-line bg-bg px-2.5 py-2 text-ui outline-none focus:border-accent"
               placeholder="Follows BTC trends on 15-minute readings, 3x, stop at 3%."
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
@@ -216,7 +216,7 @@ export function AgentDirectory({ me, onCopy }: { me: Address | undefined; onCopy
       {dir.loading ? (
         <p className="px-4 py-8 text-center text-muted">Reading the registry…</p>
       ) : dir.entries.length === 0 ? (
-        <p className="px-4 py-8 text-center text-[0.8125rem] text-muted">No agents are listed yet. List yours from the Agent listing card.</p>
+        <p className="px-4 py-8 text-center text-ui text-muted">No agents are listed yet. List yours from the Agent listing card.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="data-table card-table">

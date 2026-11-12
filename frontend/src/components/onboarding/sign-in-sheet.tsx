@@ -243,7 +243,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
               Connect a browser wallet (MetaMask, Rabby, …)
             </button>
             {noBrowserWallet() ? (
-              <p role="alert" className="notice text-[0.8125rem]" data-tone="warn">
+              <p role="alert" className="notice text-ui" data-tone="warn">
                 No browser wallet found. Install a wallet extension such as MetaMask or Rabby, then reload, or use a passkey above.
               </p>
             ) : null}
@@ -256,7 +256,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
               </button>
               <p className="text-xs text-faint">A practice key kept in this browser owns the account: practice dollars only, nothing to install, no prompts.</p>
               {deviceNote ? (
-                <p className="notice text-[0.8125rem]" role="status" data-testid="practice-device-note">
+                <p className="notice text-ui" role="status" data-testid="practice-device-note">
                   Not available right now: the free set-up service is not answering. A passkey works the same way, with no extension and no seed phrase.
                 </p>
               ) : null}
@@ -264,7 +264,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
             </section>
           ) : null}
           {error ? (
-            <p role="alert" className="notice text-[0.8125rem]" data-tone="error">
+            <p role="alert" className="notice text-ui" data-tone="error">
               {error}
             </p>
           ) : null}
@@ -305,7 +305,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="grid gap-4">
-        <dl className="grid gap-1.5 text-[0.8125rem]">
+        <dl className="grid gap-1.5 text-ui">
           <div className="kv">
             <dt>Address on Arc</dt>
             <dd className="flex items-center gap-2">
@@ -332,7 +332,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
         </dl>
 
         {lowGas || gasValue === undefined ? (
-          <div className="notice grid gap-2 text-[0.8125rem]" data-tone="warn">
+          <div className="notice grid gap-2 text-ui" data-tone="warn">
             <p>
               Arc pays gas in USDC. Send a little to your address: copy it above, then use{" "}
               <a className="link" href="https://faucet.circle.com" target="_blank" rel="noreferrer">
@@ -351,7 +351,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         ) : !trading.active ? (
-          <p className="text-[0.8125rem] text-muted">
+          <p className="text-ui text-muted">
             Gas received. Instant trading creates your trading account, approves a key in this browser to trade from it (never withdraw), sends that key{" "}
             {Number(formatEther(keyGas)).toFixed(2)} USDC of gas{cfg.collateralIsTest ? ` and adds test ${cfg.collateralSymbol}` : ""}: one confirmation.
           </p>
@@ -388,7 +388,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
         </div>
 
         {revealed ? (
-          <div className="notice grid gap-2 text-[0.8125rem]" data-tone="warn" data-testid="passkey-key">
+          <div className="notice grid gap-2 text-ui" data-tone="warn" data-testid="passkey-key">
             <p>
               <span className="text-text">Anyone with this key controls the account.</span> Store it somewhere safe and offline. You need it only if this passkey is
               lost or the app moves to another address (a passkey works only on the site it was made for).
@@ -406,7 +406,7 @@ export function SignInSheet({ onClose }: { onClose: () => void }) {
         ) : null}
 
         {error ? (
-          <p role="alert" className="notice text-[0.8125rem]" data-tone="error">
+          <p role="alert" className="notice text-ui" data-tone="error">
             {error}
           </p>
         ) : null}

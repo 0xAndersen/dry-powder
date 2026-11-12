@@ -41,8 +41,8 @@ test("the liquidation price at the band's threshold", () => {
 test("the band line: the move, the house's share and the hold", () => {
   const move = ratio(px(100_000) - liquidationPrice(px(100_000), M, usd(50_000), true, 0n, 8000), px(100_000));
   assert.equal(movePct(move), "0.016%");
-  assert.equal(bandTermsLine(5000, move, 4200, 10), "At 5000x you are liquidated after a 0.016% move against you, and the house keeps 42% of a win. Held at least 10 seconds.");
-  assert.equal(bandTermsLine(2000, 0.00045, 3990, 10), "At 2000x you are liquidated after a 0.045% move against you, and the house keeps 39.9% of a win. Held at least 10 seconds.");
-  assert.equal(bandTermsLine(2500, 0.00036, 2000, 0), "At 2500x you are liquidated after a 0.036% move against you, and the house keeps 20% of a win.");
-  assert.equal(bandTermsLine(1500, 0.0006, null, 1), "At 1500x you are liquidated after a 0.060% move against you. Held at least 1 second.");
+  assert.equal(bandTermsLine(5000, move, 4200, 10), "At 5000x a 0.016% move against you liquidates it, and a win pays a 42% share of its profit. Exits wait 10 seconds after it opens; liquidation never waits.");
+  assert.equal(bandTermsLine(2000, 0.00045, 3990, 10), "At 2000x a 0.045% move against you liquidates it, and a win pays a 39.9% share of its profit. Exits wait 10 seconds after it opens; liquidation never waits.");
+  assert.equal(bandTermsLine(2500, 0.00036, 2000, 0), "At 2500x a 0.036% move against you liquidates it, and a win pays a 20% share of its profit.");
+  assert.equal(bandTermsLine(1500, 0.0006, null, 1), "At 1500x a 0.060% move against you liquidates it. Exits wait 1 second after it opens; liquidation never waits.");
 });

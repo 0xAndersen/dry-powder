@@ -43,7 +43,7 @@ export function PnlCalendar({ days, weeks = 13, unit, nowSeconds }: { days: Map<
     } else if (v) {
       background = "var(--color-line-strong)";
     }
-    return <span key={d} className="h-3 w-3 rounded-[2px]" style={{ background }} title={label} />;
+    return <span key={d} className="h-3 w-3 rounded-xs" style={{ background }} title={label} />;
   };
 
   return (
@@ -69,11 +69,11 @@ export function PnlCalendar({ days, weeks = 13, unit, nowSeconds }: { days: Map<
         </span>
         <span className="ml-auto flex items-center gap-1" aria-hidden="true">
           Loss
-          <span className="h-2.5 w-2.5 rounded-[2px]" style={{ background: "var(--color-short)" }} />
-          <span className="h-2.5 w-2.5 rounded-[2px]" style={{ background: "color-mix(in srgb, var(--color-short) 35%, var(--color-raised))" }} />
-          <span className="h-2.5 w-2.5 rounded-[2px]" style={{ background: "var(--color-raised)" }} />
-          <span className="h-2.5 w-2.5 rounded-[2px]" style={{ background: "color-mix(in srgb, var(--color-long) 35%, var(--color-raised))" }} />
-          <span className="h-2.5 w-2.5 rounded-[2px]" style={{ background: "var(--color-long)" }} />
+          <span className="h-2.5 w-2.5 rounded-xs" style={{ background: "var(--color-short)" }} />
+          <span className="h-2.5 w-2.5 rounded-xs" style={{ background: "color-mix(in srgb, var(--color-short) 35%, var(--color-raised))" }} />
+          <span className="h-2.5 w-2.5 rounded-xs" style={{ background: "var(--color-raised)" }} />
+          <span className="h-2.5 w-2.5 rounded-xs" style={{ background: "color-mix(in srgb, var(--color-long) 35%, var(--color-raised))" }} />
+          <span className="h-2.5 w-2.5 rounded-xs" style={{ background: "var(--color-long)" }} />
           Profit
         </span>
       </figcaption>

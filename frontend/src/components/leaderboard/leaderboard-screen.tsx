@@ -128,10 +128,10 @@ export function LeaderboardScreen() {
       <div className="flex flex-wrap items-end justify-between gap-3 px-1 pt-2">
         <div>
           <h1 className="wide text-xl font-semibold leading-tight sm:text-2xl">Leaderboard</h1>
-          <p className="mt-1 text-[0.8125rem] text-muted">Closed trades only: a position counts when it is closed or liquidated.</p>
+          <p className="mt-1 text-ui text-muted">Closed trades only: a position counts when it is closed or liquidated.</p>
         </div>
         {myRank >= 0 ? (
-          <p className="num text-[0.8125rem] text-muted" data-testid="my-rank">
+          <p className="num text-ui text-muted" data-testid="my-rank">
             Your rank: <span className="text-text">#{myRank + 1}</span> of {ranked.length}
           </p>
         ) : null}
@@ -163,7 +163,7 @@ export function LeaderboardScreen() {
           <p className="num text-xs text-muted">
             {fmtUtc(season.start)} to {fmtUtc(season.end)}
           </p>
-          <p className="num ml-auto text-[0.8125rem]">
+          <p className="num ml-auto text-ui">
             {now < season.end ? (
               <>
                 Ends in <span className="text-accent">{fmtDuration(season.end - now)}</span>

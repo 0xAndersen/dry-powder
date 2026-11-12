@@ -1,6 +1,7 @@
 /** Kraken public REST: tape prices and candles for display. Never used for execution. */
 
-export type Ticker = { bid: number; ask: number; last: number };
+/** `changedAt`: when the price last moved (ms), as this app saw it; an unmoving ticker is a closed market or a stuck feed. */
+export type Ticker = { bid: number; ask: number; last: number; changedAt?: number };
 export type Candle = { time: number; open: number; high: number; low: number; close: number; volume: number };
 
 export const RESOLUTIONS = [
@@ -147,7 +148,8 @@ export function composeTicker(base: Ticker | undefined, quote: Ticker | undefine
     last = 1 / last;
   }
   if (!(bid > 0 && ask > 0 && last > 0)) return null;
-  return { bid, ask, last };
+  const changedAt = Math.max(base.changedAt ?? 0, quote?.changedAt ?? 0) || undefined;
+  return { bid, ask, last, changedAt };
 }
 
 export type TapeStatus = "connecting" | "live" | "offline";
@@ -209,6 +211,12 @@ export class KrakenStore {
     const timeout = setTimeout(() => controller.abort(), 4_000);
     try {
       const next = await fetchTickers(this.url, this.pairs, controller.signal);
+      const now = Date.now();
+      for (const [pair, t] of next) {
+        const before = this.tickers.get(pair);
+        const same = before && before.bid === t.bid && before.ask === t.ask && before.last === t.last;
+        t.changedAt = same ? (before.changedAt ?? now) : now;
+      }
       if (next.size > 0) {
         this.tickers = next;
         this.failures = 0;

@@ -17,9 +17,9 @@ export function Toasts() {
         >
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-text">{t.title}</p>
-            {t.body ? <p className="num mt-0.5 text-[0.8125rem] text-muted">{t.body}</p> : null}
+            {t.body ? <p className="num mt-0.5 text-ui text-muted">{t.body}</p> : null}
             {t.action ? (
-              <AppLink route={t.action.route} params={t.action.params} className="mt-1 inline-block text-[0.8125rem] text-accent hover:underline" onClick={() => toastStore.dismiss(t.id)}>
+              <AppLink route={t.action.route} params={t.action.params} className="mt-1 inline-block text-ui text-accent hover:underline" onClick={() => toastStore.dismiss(t.id)}>
                 {t.action.label}
               </AppLink>
             ) : null}

@@ -32,7 +32,8 @@ KEEPER_WS_URL=""
 if [ "${KEEPER_WS:-0}" = "1" ]; then KEEPER_WS_URL="ws://127.0.0.1:${KRAKEN_PORT:-8647}/v2"; fi
 # The local engine accepts prices at most 3 s old (10 s on testnet) and the UI steps read live prices, so reader
 # pushes keep a 5 bp threshold here (the keeper's default is 10 bp, for gas).
-( cd ../keeper && DEPLOYMENT=../frontend/e2e/.state/addresses.json RPC_URL=http://127.0.0.1:${ANVIL_PORT:-8645} CHAIN_ID=31337 \
+# Two addresses for the one local node, so the keeper runs its multi-endpoint transport (src/rpc.mjs) here too.
+( cd ../keeper && DEPLOYMENT=../frontend/e2e/.state/addresses.json RPC_URL=http://127.0.0.1:${ANVIL_PORT:-8645} RPC_URLS=http://127.0.0.1:${ANVIL_PORT:-8645},http://localhost:${ANVIL_PORT:-8645} CHAIN_ID=31337 \
   KRAKEN_URL=http://127.0.0.1:${KRAKEN_PORT:-8647} KRAKEN_WS_URL=$KEEPER_WS_URL PUBLISHER_KEY=$BOT_KEY KEEPER_KEY=$BOT_KEY MIN_FEE_GWEI=2 STALE_FEED_MS=4000 \
   HEARTBEAT_SECONDS=60 MOVE_BPS=${KEEPER_MOVE_BPS:-5} SETTLE_EPOCHS=0 SETTLE_MARKET_DELAY_SECONDS=20 \
   SETUP_RELAY=1 COLLATERAL=test DEV=1 PORT=$RELAY_PORT RELAYER_KEY=$RELAYER_KEY FUNDER_KEY=$FUNDER_KEY exec node src/main.mjs ) > "$LOGS/keeper.log" 2>&1 &

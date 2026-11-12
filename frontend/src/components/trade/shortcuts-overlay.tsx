@@ -44,7 +44,7 @@ export function ShortcutsOverlay({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         <p className="mt-1 text-xs text-muted">Active on the trading screen whenever you are not typing in a field.</p>
-        <dl className="mt-3 grid gap-1.5 text-[0.8125rem]">
+        <dl className="mt-3 grid gap-1.5 text-ui">
           {SHORTCUTS.map((s) => (
             <div key={s.action} className="flex items-baseline justify-between gap-4">
               <dt className="text-muted">{s.action}</dt>

@@ -17,7 +17,7 @@ export function FundingOiToggle({ marketId }: { marketId: string }) {
     <section className="panel mt-2 min-w-0" aria-label="Funding and open interest">
       <button
         type="button"
-        className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-[0.8125rem] font-semibold"
+        className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-ui font-semibold"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         data-testid="trade-history-toggle"

@@ -22,7 +22,7 @@ function Item({ label, children, tip }: { label: string; children: React.ReactNo
         {label}
         {tip ? <Tip label={`About ${label.toLowerCase()}`}>{tip}</Tip> : null}
       </dt>
-      <dd className="num mt-0.5 text-[0.9375rem]">{children}</dd>
+      <dd className="num mt-0.5 text-lead">{children}</dd>
     </div>
   );
 }
@@ -69,7 +69,7 @@ export function EpochCard({ stats }: { stats: HouseStats | undefined }) {
       <div className="flex flex-wrap items-center gap-x-8 gap-y-3 px-4 py-3">
         <div className="min-w-[13rem] flex-1">
           <h2 className="panel-title">Profit share, settled each epoch</h2>
-          <p className="mt-1 max-w-[62ch] text-[0.8125rem] text-muted">
+          <p className="mt-1 max-w-[62ch] text-ui text-muted">
             Once per epoch anyone can settle. If the value of a vault share is above its previous high, {sharePct}% of that gain is set aside and
             streamed to DRY stakers over {stats ? fmtDuration(Number(stats.streamPeriod)) : "the stream period"}. After a losing stretch the house must
             first recover to the old high before stakers earn again.

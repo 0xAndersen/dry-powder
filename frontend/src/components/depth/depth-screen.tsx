@@ -53,7 +53,8 @@ const LEVERAGES = [100, 500, 1000, 2000, 5000] as const;
 const MIN_SAMPLES = 60;
 
 const VENUE_LABEL: Record<Venue, string> = { coinbase: "Coinbase", kraken: "Kraken", bitstamp: "Bitstamp" };
-const VENUE_COLOR: Record<Venue, string> = { coinbase: "var(--venue-coinbase)", kraken: "var(--venue-kraken)", bitstamp: "var(--venue-bitstamp)" };
+/** Each exchange's hue as a class (theme tokens --color-venue-*). */
+const VENUE_BG: Record<Venue, string> = { coinbase: "bg-venue-coinbase", kraken: "bg-venue-kraken", bitstamp: "bg-venue-bitstamp" };
 const MARK_TEXT: Record<LadderMark["tone"], string> = { short: "text-short", warn: "text-warn", long: "text-long", muted: "text-muted" };
 const MARK_LINE: Record<LadderMark["tone"], string> = { short: "var(--color-short)", warn: "var(--color-warn)", long: "var(--color-long)", muted: "var(--color-faint)" };
 const MARK_RANK: Record<LadderMark["tone"], number> = { short: 3, warn: 2, long: 1, muted: 0 };
@@ -188,7 +189,7 @@ function Ladder({ rows, dp, median, marks }: { rows: LadderRow[]; dp: number; me
             <div className="flex h-3 items-center justify-end gap-1.5" role="cell">
               <span className="text-faint">{fmtSize(r.bidTotal)}</span>
               <span className="flex h-full justify-end" style={{ width: `${(r.bidTotal / top) * 70}%` }}>
-                {VENUES.map((v) => (r.bids[v] > 0 ? <span key={v} style={{ width: `${(r.bids[v] / r.bidTotal) * 100}%`, background: VENUE_COLOR[v], opacity: 0.85 }} /> : null))}
+                {VENUES.map((v) => (r.bids[v] > 0 ? <span key={v} className={`${VENUE_BG[v]} opacity-85`} style={{ width: `${(r.bids[v] / r.bidTotal) * 100}%` }} /> : null))}
               </span>
             </div>
             <span role="cell" className={`min-w-24 whitespace-nowrap text-center ${r.bidTotal > 0 && r.askTotal === 0 ? "text-long" : r.askTotal > 0 && r.bidTotal === 0 ? "text-short" : "text-muted"}`}>
@@ -201,7 +202,7 @@ function Ladder({ rows, dp, median, marks }: { rows: LadderRow[]; dp: number; me
             </span>
             <div className="flex h-3 items-center gap-1.5" role="cell">
               <span className="flex h-full" style={{ width: `${(r.askTotal / top) * 70}%` }}>
-                {VENUES.map((v) => (r.asks[v] > 0 ? <span key={v} style={{ width: `${(r.asks[v] / r.askTotal) * 100}%`, background: VENUE_COLOR[v], opacity: 0.85 }} /> : null))}
+                {VENUES.map((v) => (r.asks[v] > 0 ? <span key={v} className={`${VENUE_BG[v]} opacity-85`} style={{ width: `${(r.asks[v] / r.askTotal) * 100}%` }} /> : null))}
               </span>
               <span className="text-faint">{fmtSize(r.askTotal)}</span>
             </div>
@@ -298,7 +299,7 @@ function Tape({ feed, dp, bigPrintUsd }: { feed: DepthSnapshot; dp: number; bigP
               <tr key={`${t.t}-${t.venue}-${i}`} className={big ? "bg-raised font-semibold" : ""}>
                 <td className="text-faint">{new Date(t.t).toISOString().slice(11, 21)}</td>
                 <td title={VENUE_LABEL[t.venue]}>
-                  <span className="inline-block h-2 w-2 rounded-full align-middle" style={{ background: VENUE_COLOR[t.venue] }} aria-hidden="true" />{" "}
+                  <span className={`inline-block h-2 w-2 rounded-full align-middle ${VENUE_BG[t.venue]}`} aria-hidden="true" />{" "}
                   <span className="hidden text-muted sm:inline">{VENUE_LABEL[t.venue]}</span>
                   <span className="sr-only sm:hidden">{VENUE_LABEL[t.venue]}</span>
                 </td>
@@ -586,7 +587,7 @@ export function DepthScreen() {
       <header className="mb-3 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="wide text-xl">Market depth</h1>
-          <p className="max-w-[72ch] text-[0.8125rem] text-muted">
+          <p className="max-w-[72ch] text-ui text-muted">
             Live order books and trades from Coinbase, Kraken and Bitstamp. The oracle signs the median of these exchanges, so every price your position sees is
             set here: what moves these books moves your position.
           </p>
@@ -659,7 +660,7 @@ export function DepthScreen() {
             <span className="flex flex-wrap gap-x-2">
               {VENUES.filter((v) => VENUE_SYMBOLS[key][v]).map((v) => (
                 <span key={v} className="whitespace-nowrap">
-                  <span className="inline-block h-2 w-2 rounded-sm align-middle" style={{ background: VENUE_COLOR[v] }} aria-hidden="true" /> {VENUE_LABEL[v]}
+                  <span className={`inline-block h-2 w-2 rounded-sm align-middle ${VENUE_BG[v]}`} aria-hidden="true" /> {VENUE_LABEL[v]}
                 </span>
               ))}
               <span className="num whitespace-nowrap">step {fmtNum(step, info.dp)}</span>
@@ -703,7 +704,7 @@ export function DepthScreen() {
                     return (
                       <tr key={venue}>
                         <td>
-                          <span className="inline-block h-2 w-2 rounded-full align-middle" style={{ background: stale ? "var(--color-faint)" : VENUE_COLOR[venue] }} aria-hidden="true" />{" "}
+                          <span className={`inline-block h-2 w-2 rounded-full align-middle ${stale ? "bg-faint" : VENUE_BG[venue]}`} aria-hidden="true" />{" "}
                           <span className={stale ? "text-faint" : ""}>{VENUE_LABEL[venue]}</span>
                           {stale ? <span className="ml-1 text-2xs text-warn">{st?.connected ? "quiet" : "connecting"}</span> : null}
                         </td>

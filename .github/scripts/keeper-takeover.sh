@@ -61,14 +61,18 @@ case "${1:-}" in
     for id in $older; do
       gh api -X POST "repos/$repo/actions/runs/$id/cancel" > /dev/null && echo "::notice::taking over from run $id"
     done
-    # Wait for them to stop (a cancelled job gets a few seconds to exit).
-    for _ in $(seq 1 30); do
+    # Wait for them to stop. The old keeper is gone once its Run step has ended (a cancelled job's process gets a few
+    # seconds to exit); the rest of its job is clean-up that never touches the chain, so this run starts then rather
+    # than when the whole run completes. Checked every second: each second here is a second no keeper sees orders.
+    for _ in $(seq 1 120); do
       left=""
       for id in $older; do
-        [ "$(gh api "repos/$repo/actions/runs/$id" --jq .status 2> /dev/null)" = "completed" ] || left+=" $id"
+        [ "$(gh api "repos/$repo/actions/runs/$id" --jq .status 2> /dev/null)" = "completed" ] && continue
+        step=$(gh api "repos/$repo/actions/runs/$id/jobs" --jq '[.jobs[].steps[]? | select(.name == "Run") | .status] | first // "none"' 2> /dev/null)
+        [ "$step" = "completed" ] || left+=" $id"
       done
       [ -z "$left" ] && break
-      sleep 4
+      sleep 1
     done
     [ -z "${left:-}" ] || echo "::warning::still stopping:$left"
     ;;

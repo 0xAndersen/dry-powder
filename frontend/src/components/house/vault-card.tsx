@@ -243,7 +243,7 @@ export function VaultCard({ stats }: { stats: HouseStats | undefined }) {
           void submit();
         }}
       >
-        <dl className="grid gap-1.5 text-[0.8125rem]">
+        <dl className="grid gap-1.5 text-ui">
           <Row
             label="Your position"
             value={
@@ -328,7 +328,7 @@ export function VaultCard({ stats }: { stats: HouseStats | undefined }) {
           ) : null}
         </div>
 
-        <dl className="grid gap-1.5 border-t border-line pt-3 text-[0.8125rem]">
+        <dl className="grid gap-1.5 border-t border-line pt-3 text-ui">
           <Row label={isDeposit ? "You receive" : redeemAll ? "You receive" : "Shares burned"} value={preview} />
           <Row label="Share price" value={stats ? `${fmtUsdc(stats.sharePrice, 6)} ${sym}` : "…"} />
         </dl>

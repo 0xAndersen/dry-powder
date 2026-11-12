@@ -168,7 +168,7 @@ export function TodayCard({ feed }: { feed: LogFeedHandle }) {
 
   return (
     <section className="pb-6" aria-labelledby="simple-today" data-testid="today-card">
-      <div className="rounded-[14px] border border-line bg-panel p-4">
+      <div className="rounded-sheet border border-line bg-panel p-4">
         <div className="flex items-baseline justify-between gap-3">
           <h2 id="simple-today" className="s-name text-[1.25rem]">
             Today
@@ -176,11 +176,11 @@ export function TodayCard({ feed }: { feed: LogFeedHandle }) {
           <span className="text-xs text-muted">{DATE.format(new Date(nowMs))}</span>
         </div>
         {block ? (
-          <p className="mt-2 rounded-[10px] border border-warn/50 bg-warn/10 px-3 py-2 text-[0.8125rem] text-text" role="status" data-testid="today-block">
+          <p className="mt-2 rounded-[10px] border border-warn/50 bg-warn/10 px-3 py-2 text-ui text-text" role="status" data-testid="today-block">
             {blockText(block, sym, now)}.
           </p>
         ) : null}
-        <ul className="mt-2 grid gap-1.5 text-[0.8125rem]" data-testid="today-cues">
+        <ul className="mt-2 grid gap-1.5 text-ui" data-testid="today-cues">
           {cues.length === 0 ? <li className="text-muted">Nothing on your plan today.</li> : null}
           {cues.map((c) => (
             <li key={c.id} className="flex items-start gap-2">

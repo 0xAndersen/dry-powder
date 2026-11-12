@@ -83,7 +83,7 @@ export function ReviewReminder() {
       <label className="flex items-start gap-3 py-1">
         <input type="checkbox" className="check mt-0.5" checked={on} disabled={busy || !desk} onChange={(event) => void toggle(event.target.checked)} data-testid="review-reminder" />
         <span className="min-w-0">
-          <span className="block text-[0.8125rem] text-text">Remind me on Mondays to review last week</span>
+          <span className="block text-ui text-text">Remind me on Mondays to review last week</span>
           <span className="block text-xs text-faint">
             {relay && hasPush
               ? "09:00 your time, by push while the app is closed, and in the app. Only after a week with trades."

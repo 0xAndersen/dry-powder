@@ -204,7 +204,7 @@ function NoteSheet({ trade, entryKey, entry, symbol, onClose }: { trade: ClosedT
         <label className="grid gap-1">
           <span className="field-label">Note</span>
           <textarea
-            className="min-h-28 w-full rounded-[var(--radius-ui)] border border-line bg-bg px-3 py-2 text-[0.875rem] text-text placeholder:text-faint focus:border-accent focus:outline-none"
+            className="min-h-28 w-full rounded-ui border border-line bg-bg px-3 py-2 text-[0.875rem] text-text placeholder:text-faint focus:border-accent focus:outline-none"
             value={note}
             maxLength={2000}
             onChange={(event) => setNote(event.target.value)}

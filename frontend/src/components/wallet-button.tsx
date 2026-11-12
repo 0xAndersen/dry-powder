@@ -140,7 +140,7 @@ export function WalletButton({ tight = false }: { tight?: boolean }) {
           )}
         </button>
         {open && connectError ? (
-          <div role="alert" className="panel absolute right-0 top-full z-40 mt-2 w-72 p-3 text-[0.8125rem] text-short">
+          <div role="alert" className="panel absolute right-0 top-full z-40 mt-2 w-72 p-3 text-ui text-short">
             {connectErrorMessage(connectError)}
           </div>
         ) : null}

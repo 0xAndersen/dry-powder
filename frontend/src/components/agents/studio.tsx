@@ -225,7 +225,7 @@ function SelectField({ id, label, value, onChange, children, testId, tip }: { id
         </label>
         {tip ? <Tip label={`About: ${label}`}>{tip}</Tip> : null}
       </div>
-      <select id={id} className="field h-9 w-full text-[0.8125rem]" value={value} onChange={(e) => onChange(e.target.value)} data-testid={testId}>
+      <select id={id} className="field h-9 w-full text-ui" value={value} onChange={(e) => onChange(e.target.value)} data-testid={testId}>
         {children}
       </select>
     </div>
@@ -233,7 +233,7 @@ function SelectField({ id, label, value, onChange, children, testId, tip }: { id
 }
 
 function ConnectHint() {
-  return <p className="text-[0.8125rem] text-muted">Connect the wallet that will own the agent account to launch. The preview works without one.</p>;
+  return <p className="text-ui text-muted">Connect the wallet that will own the agent account to launch. The preview works without one.</p>;
 }
 
 /**
@@ -453,7 +453,7 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
           <h2 id={`${id}-t`} className="wide text-base leading-tight">
             Strategy studio
           </h2>
-          <p className="mt-1 max-w-[64ch] text-[0.8125rem] text-muted">
+          <p className="mt-1 max-w-[64ch] text-ui text-muted">
             Pick a strategy, tune it, see how it would have done on recent prices, then launch it on your agent account. It runs on-chain: the keeper checks
             it, and it can only trade the account, never withdraw.
           </p>
@@ -462,7 +462,7 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
           <label className="field-label" htmlFor={fid("market")}>
             Market
           </label>
-          <select id={fid("market")} className="field h-9 w-full text-[0.8125rem]" value={instrument?.id ?? ""} onChange={(e) => chooseMarket(e.target.value)} data-testid="studio-market">
+          <select id={fid("market")} className="field h-9 w-full text-ui" value={instrument?.id ?? ""} onChange={(e) => chooseMarket(e.target.value)} data-testid="studio-market">
             {groups.map((g) => (
               <optgroup key={g.kind.key} label={g.kind.label}>
                 {g.items.map((i) => (
@@ -510,7 +510,7 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
       ) : (
         <div className="grid min-w-0 xl:grid-cols-[minmax(0,25rem)_minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-4 border-line p-4 xl:border-r">
-            <div className="flex flex-col gap-2 text-[0.8125rem] leading-relaxed text-muted" data-testid="studio-explain">
+            <div className="flex flex-col gap-2 text-ui leading-relaxed text-muted" data-testid="studio-explain">
               {explain(draft, instrument.symbol, sym).map((line, i) => (
                 <p key={i} className={i === 0 ? "text-text" : undefined}>
                   {line}
@@ -518,7 +518,7 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
               ))}
               {instrument.upside ? (
                 <p className="text-xs text-accent">
-                  {instrument.symbol} is an Upside market: no fee to open or close, fills at the mid, and the house keeps a share of a winning trade&rsquo;s profit.
+                  {instrument.symbol} is an Upside market: no fee to open or close, fills at the mid, and a winning trade pays a share of its profit.
                 </p>
               ) : null}
             </div>
@@ -580,7 +580,7 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
                 <Field id={fid("sl")} label="Stop-loss" unit="%" placeholder="off" value={form.stop} onChange={(v) => set({ stop: v })} invalid={bad.has("stopLossBps")} testId="studio-stop" tip="Placed with each new position, this far from its entry (0.1% to 50%). Leave empty for none." />
                 <Field id={fid("tp")} label="Take-profit" unit="%" placeholder="off" value={form.target} onChange={(v) => set({ target: v })} invalid={bad.has("takeProfitBps")} testId="studio-target" tip="Placed with each new position; it must be wider than the slippage bound. Leave empty for none." />
                 <Field id={fid("slip")} label="Slippage bound" unit="%" value={form.slippage} onChange={(v) => set({ slippage: v })} invalid={bad.has("slippageBps")} testId="studio-slippage" tip="The worst fill an order accepts, from the price when it is placed (up to 5%)." />
-                <label className="mt-5 flex items-center gap-2 text-[0.8125rem] text-muted">
+                <label className="mt-5 flex items-center gap-2 text-ui text-muted">
                   <input type="checkbox" className="check" checked={form.allowShort} onChange={(e) => set({ allowShort: e.target.checked })} data-testid="studio-shorts" />
                   {kind === "copy" ? "Copy their shorts too" : "Can go short"}
                 </label>
@@ -634,7 +634,7 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
             ) : null}
           </div>
           {!cfg.strategies ? (
-            <p className="mt-2 text-[0.8125rem] text-muted">This deployment has no Strategies contract (STRATEGIES_ADDRESS): the studio can preview strategies but not launch them.</p>
+            <p className="mt-2 text-ui text-muted">This deployment has no Strategies contract (STRATEGIES_ADDRESS): the studio can preview strategies but not launch them.</p>
           ) : (
             <>
               <div className="mt-3 grid gap-2 sm:grid-cols-3">
@@ -672,7 +672,7 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
               {owner ? (
                 <ol className="mt-3 flex flex-col gap-1.5" data-testid="launch-steps" aria-label="What you will sign">
                   {steps.map((s, i) => (
-                    <li key={s.key} className="flex gap-2.5 text-[0.8125rem]">
+                    <li key={s.key} className="flex gap-2.5 text-ui">
                       <span className="num mt-px grid h-5 w-5 flex-none place-items-center rounded-full border border-line-strong text-2xs text-muted" aria-hidden="true">
                         {i + 1}
                       </span>

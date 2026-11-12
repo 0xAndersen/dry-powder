@@ -196,7 +196,7 @@ export function describeProvider(id: OnrampProviderId, server: SessionInfo | nul
       title: "Practice deposit (simulated)",
       processor: "Simulated",
       methods: "No card: nothing is charged",
-      feeNote: "None. Practice dollars are free.",
+      feeNote: "None. Practice tUSDC is free.",
       kycNote: "None. Nothing about you is asked or stored.",
       payLabel: "Add practice dollars",
       network: "arc",

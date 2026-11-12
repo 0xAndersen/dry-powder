@@ -7,8 +7,9 @@ import { Tip } from "@/components/tip";
 import { TxStatus } from "@/components/tx-status";
 import { useTradeContext } from "@/hooks/use-action-context";
 import { useDayStats } from "@/hooks/use-day-stats";
-import { useMarketData, type MarketPrice } from "@/hooks/use-market-data";
+import { priceStalled, useMarketData, type MarketPrice } from "@/hooks/use-market-data";
 import { useTx } from "@/hooks/use-tx";
+import { roomInMinutes, useTypicalMinuteBp } from "@/hooks/use-typical-move";
 import { useAccountView, useWallet } from "@/hooks/use-wallet";
 import { submitSettleMarket } from "@/lib/actions";
 import { depthBaseOf } from "@/lib/depth";
@@ -17,6 +18,8 @@ import { UserFacingError } from "@/lib/errors";
 import { USDC_DECIMALS, fmtAge, fmtCompact, fmtDuration, fmtNum, fmtPercent, fmtPrice, fmtUtc } from "@/lib/format";
 import { groupInstruments, isExpired, isSettled, kindInfo, type Instrument } from "@/lib/instruments";
 import { ratio } from "@/lib/math";
+import type { PositionValue } from "@/lib/position";
+import { RISK_TEXT, riskTone } from "@/lib/risk-tone";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { toggleWatch, watchlist } from "@/lib/social";
 
@@ -25,7 +28,7 @@ function StatusChip({ instrument, price, chainNow }: { instrument: Instrument; p
   if (isExpired(instrument, chainNow)) return <span className="tag" data-tone="warn">Expired</span>;
   if (!instrument.enabled) return <span className="tag" data-tone="warn">Closed</span>;
   if (instrument.expiry !== 0) return <span className="tag" data-tone="accent">{fmtDuration(instrument.expiry - chainNow)}</span>;
-  if (price.status === "awaiting") return <span className="tag" data-tone="warn">Waiting for price</span>;
+  if (priceStalled(price)) return <span className="tag" data-tone="warn">Waiting for price</span>;
   return null;
 }
 
@@ -124,13 +127,13 @@ function MarketPicker({
                     >
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
-                          <span className={`wide text-[0.8125rem] font-semibold ${i.id === current.id ? "text-accent" : "text-text"}`}>{i.symbol}</span>
+                          <span className={`wide text-ui font-semibold ${i.id === current.id ? "text-accent" : "text-text"}`}>{i.symbol}</span>
                           {p ? <StatusChip instrument={i} price={p} chainNow={chainNow} /> : null}
                         </span>
                         <span className="block truncate text-xs text-faint">{i.name}</span>
                       </span>
                       <span className="text-right">
-                        <span className="num block text-[0.8125rem]">{p?.display !== null && p?.display !== undefined ? fmtNum(p.display, i.priceDecimals) : "—"}</span>
+                        <span className="num block text-ui">{p?.display !== null && p?.display !== undefined ? fmtNum(p.display, i.priceDecimals) : "—"}</span>
                         <span className="num block text-xs text-faint">up to {i.maxLeverage}x</span>
                       </span>
                     </button>
@@ -152,7 +155,7 @@ function Stat({ label, children, tip }: { label: string; children: React.ReactNo
         {label}
         {tip ? <Tip label={`About ${label.toLowerCase()}`}>{tip}</Tip> : null}
       </dt>
-      <dd className="num mt-px whitespace-nowrap text-[0.8125rem]">{children}</dd>
+      <dd className="num mt-px whitespace-nowrap text-ui">{children}</dd>
     </div>
   );
 }
@@ -165,6 +168,7 @@ export function MarketHeader({
   pickerOpen,
   onPickerChange,
   onSelect,
+  positionValue = null,
 }: {
   instrument: Instrument;
   instruments: Instrument[];
@@ -173,7 +177,10 @@ export function MarketHeader({
   pickerOpen: boolean;
   onPickerChange: (open: boolean) => void;
   onSelect: (instrument: Instrument) => void;
+  /** Your open position on this market, valued at the mark: its liquidation goes beside the market's numbers. */
+  positionValue?: PositionValue | null;
 }) {
+  const minuteBp = useTypicalMinuteBp(instrument);
   const { prices } = useMarketData();
   const wallet = useWallet();
   const view = useAccountView();
@@ -219,7 +226,7 @@ export function MarketHeader({
               className={`flex shrink-0 flex-col items-start border-b-2 px-3 py-1.5 text-left transition-colors ${selected ? "border-accent bg-raised/60" : "border-transparent hover:bg-raised/30"}`}
             >
               <span className={`wide whitespace-nowrap text-xs font-semibold ${selected ? "text-text" : "text-muted"}`}>{i.symbol}</span>
-              <span className={`num text-xs ${p?.status === "awaiting" ? "text-faint" : "text-text"}`}>
+              <span className={`num text-xs ${priceStalled(p) ? "text-faint" : "text-text"}`}>
                 {p?.display !== null && p?.display !== undefined ? fmtNum(p.display, i.priceDecimals) : "—"}
               </span>
             </button>
@@ -262,7 +269,7 @@ export function MarketHeader({
         </div>
 
         <div className="min-w-[9rem]">
-          <p className={`num text-2xl font-semibold leading-tight ${price.status === "awaiting" ? "text-muted" : "text-text"}`} data-testid="market-price">
+          <p className={`num text-2xl font-semibold leading-tight ${priceStalled(price) ? "text-muted" : "text-text"}`} data-testid="market-price">
             {price.display !== null ? fmtNum(price.display, dp) : <span className="skeleton w-28" />}
           </p>
           <p className="num text-xs text-faint" data-testid="market-quote">
@@ -273,9 +280,15 @@ export function MarketHeader({
                 Bid {fmtPrice(price.exec.bid, dp)} / Ask {fmtPrice(price.exec.ask, dp)}
                 {age !== null ? <span title="Age of the on-chain oracle price orders execute against"> · {fmtAge(age)} old</span> : null}
               </>
-            ) : price.status === "awaiting" ? (
+            ) : priceStalled(price) ? (
               <span className="text-warn">
                 Waiting for the next price{age !== null ? `: last ${fmtAge(age)} ago` : ""}
+              </span>
+            ) : price.status === "awaiting" ? (
+              // Nobody has traded this market lately, so its stored price is old; the exchanges are live and an order
+              // fills at the next price, so this is no warning.
+              <span title={age !== null ? `The price stored on chain is ${fmtAge(age)} old. Every order carries a fresh one when it fills.` : undefined}>
+                Live from the exchanges: fills at the next price
               </span>
             ) : (
               "No price yet"
@@ -290,6 +303,20 @@ export function MarketHeader({
             <span className="ml-1 text-xs text-faint">{fundingPerHour > 0 ? "longs pay" : fundingPerHour < 0 ? "shorts pay" : "balanced"}</span>
           </Stat>
           <Stat label="Max leverage">{instrument.maxLeverage}x</Stat>
+          {positionValue && positionValue.liquidationPrice !== null && positionValue.liquidationDistance !== null ? (
+            <Stat
+              label="Your liquidation"
+              tip="Where your position here closes on its own, how far the market is from it, and how many of this market's typical one-minute moves fit in that distance."
+            >
+              <span className={`num ${RISK_TEXT[riskTone(positionValue.liquidationDistance) ?? "calm"]}`} data-testid="header-liq">
+                {fmtPrice(positionValue.liquidationPrice, dp)}
+              </span>
+              <span className="ml-1 text-xs text-faint">
+                {positionValue.liquidationDistance <= 0 ? "past threshold" : `${fmtPercent(positionValue.liquidationDistance, 2)} away`}
+                {roomInMinutes(positionValue.liquidationDistance, minuteBp) ? `, ${roomInMinutes(positionValue.liquidationDistance, minuteBp)}` : ""}
+              </span>
+            </Stat>
+          ) : null}
           {instrument.expiry !== 0 ? (
             <Stat
               label={settled ? "Settled at" : expired ? "Expired" : "Expires in"}
@@ -352,7 +379,7 @@ export function MarketHeader({
       </div>
 
       {instrument.expiry !== 0 ? (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-3 py-2 text-[0.8125rem]" data-testid="dated-banner">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-3 py-2 text-ui" data-testid="dated-banner">
           <p className="min-w-0 flex-1 text-muted">
             {settled
               ? `Settled at ${fmtPrice(instrument.settlementPrice, dp)}. Open positions close at that price: use Settle & close on your position.`

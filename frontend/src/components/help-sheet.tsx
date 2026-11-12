@@ -105,7 +105,7 @@ export function HelpSheet({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title="Help" description="Straight answers. Nothing here is financial advice." onClose={onClose} wide testId="help-sheet">
       <div className="grid gap-4">
-        <ul className="divide-y divide-line rounded-[var(--radius-ui)] border border-line">
+        <ul className="divide-y divide-line rounded-ui border border-line">
           {list.map((item, i) => (
             <li key={item.q}>
               <button type="button" className="flex w-full items-center justify-between gap-3 px-3 py-3 text-left text-[0.875rem] text-text" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>
@@ -114,19 +114,19 @@ export function HelpSheet({ onClose }: { onClose: () => void }) {
                   {open === i ? "−" : "+"}
                 </span>
               </button>
-              {open === i ? <p className="px-3 pb-3 text-[0.8125rem] leading-relaxed text-muted">{item.a}</p> : null}
+              {open === i ? <p className="px-3 pb-3 text-ui leading-relaxed text-muted">{item.a}</p> : null}
             </li>
           ))}
         </ul>
         <section className="notice" data-tone="warn">
           <p className="font-semibold">Stay safe</p>
-          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[0.8125rem]">
+          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-ui">
             <li>Nobody from Dry Powder will ever message you first, ask for your seed phrase, or ask you to sign something to &ldquo;fix&rdquo; an account.</li>
             <li>The official app is served from the project&rsquo;s GitHub Pages; the code is open at the repository below.</li>
             <li>A custom-deployment badge in the header means the page address changed the contract addresses. Only trade if you trust the link.</li>
           </ul>
         </section>
-        <section className="text-[0.8125rem] text-muted">
+        <section className="text-ui text-muted">
           <p className="font-semibold text-text">Support</p>
           <p className="mt-1">
             Questions and bugs: open an issue on{" "}

@@ -59,7 +59,7 @@ export function RunLive({
   if (forLive.length === 0) return null;
   const remove = (s: SavedStrategy) => setSaved((all) => ({ ...all, live: (all.live ?? []).filter((x) => x !== s && !(x.kind === s.kind && x.symbol === s.symbol && x.savedAt === s.savedAt)) }));
   return (
-    <div className="mt-3 grid gap-1.5 border-t border-line pt-3 text-[0.8125rem]" data-testid="run-live-saved">
+    <div className="mt-3 grid gap-1.5 border-t border-line pt-3 text-ui" data-testid="run-live-saved">
       <p className="text-muted">Saved from Practice to run live. Loading one fills the studio; nothing launches until you sign.</p>
       <ul className="grid gap-1">
         {[...forLive].reverse().map((s) => (

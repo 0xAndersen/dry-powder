@@ -74,7 +74,7 @@ export function ChartWall() {
       <div className="flex flex-wrap items-end justify-between gap-3 px-1 pt-2">
         <div>
           <h1 className="wide text-xl font-semibold leading-tight sm:text-2xl">Charts</h1>
-          <p className="mt-1 text-[0.8125rem] text-muted">Up to six charts side by side. Each keeps its own market and interval in this browser.</p>
+          <p className="mt-1 text-ui text-muted">Up to six charts side by side. Each keeps its own market and interval in this browser.</p>
         </div>
         <div className="flex items-center gap-2">
           <div className="flex gap-1" role="group" aria-label="Charts on the wall">

@@ -95,14 +95,30 @@ export default async function marketData({ step, page, t, shot, newPage, browser
     await page.goto(`${WEB_URL}/trade/?market=BTC-USD`);
     await page.getByRole("heading", { name: "Trade BTC-USD" }).waitFor({ state: "attached", timeout: 20_000 });
     await ensureWallet();
-    if ((await position()).size === 0n) {
-      await page.getByRole("group", { name: "Quantity entered as" }).getByRole("button", { name: "Margin", exact: true }).click();
-      await t("ticket-qty").fill("50");
-      await page.getByRole("button", { name: "10x", exact: true }).click();
-      await submitTicket();
-      await waitFilled();
+    // A fresh 10x long: an earlier section may have left a BTC-USD position at another leverage.
+    if ((await position()).size !== 0n) {
+      await t("tab-positions").click();
+      await t("position-BTC-USD").getByTestId("close-position").click();
+      await t("close-confirm").click();
+      await waitPosition("BTC-USD", false, 45_000);
     }
+    await page.getByRole("group", { name: "Quantity entered as" }).getByRole("button", { name: "Margin", exact: true }).click();
+    await t("ticket-qty").fill("50");
+    await page.getByRole("button", { name: "10x", exact: true }).click();
+    await submitTicket();
+    await waitFilled();
     await waitPosition("BTC-USD");
+    // The positions table has the same exits: Close half, and presets in the stop editor (−50% of margin is a fall of
+    // half the margin's share of the size: 5% at 10x).
+    const row = t("position-BTC-USD");
+    await row.getByTestId("close-half").waitFor({ timeout: 5_000 });
+    await row.getByTestId("edit-sl").click();
+    await row.getByTestId("sl-edit-preset-50").click();
+    const level = Number((await row.getByTestId("input-sl").inputValue()).replace(/,/g, ""));
+    const held = await position();
+    const wantRatio = 1 - (0.5 * Number(held.margin)) / Number(held.size);
+    if (Math.abs(level / (Number(held.entryPrice) / 1e18) - wantRatio) > 0.001) throw new Error(`the −50% stop preset filled ${level} for an entry of ${Number(held.entryPrice) / 1e18} at ${Number(held.size) / Number(held.margin)}x`);
+    await row.getByRole("button", { name: "Cancel editing" }).click();
     await t("open-depth").click();
     await page.waitForURL(/\/depth\/?\?(.*&)?market=BTC-USD/, { timeout: 15_000 });
     const card = t("depth-positions").getByTestId("depth-position-BTC-USD");

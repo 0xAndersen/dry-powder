@@ -201,7 +201,7 @@ export function ActivityScreen() {
       <div className="flex flex-wrap items-end justify-between gap-3 px-1 pt-2">
         <div>
           <h1 className="wide text-xl font-semibold leading-tight sm:text-2xl">Venue activity</h1>
-          <p className="mt-1 text-[0.8125rem] text-muted" role="status" aria-live="polite">
+          <p className="mt-1 text-ui text-muted" role="status" aria-live="polite">
             <span aria-hidden="true" className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle ${status.phase === "live" ? "bg-long" : status.phase === "error" ? "bg-short" : "bg-warn"}`} />
             {status.phase === "error"
               ? `Event logs unavailable (${status.error ?? "RPC error"}). Retrying.`

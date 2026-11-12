@@ -114,7 +114,7 @@ export function ReviewScreen() {
     <div className="flex flex-wrap items-end justify-between gap-3 px-1 pt-2">
       <div>
         <h1 className="wide text-xl font-semibold leading-tight sm:text-2xl">Your week</h1>
-        <p className="mt-1 max-w-[62ch] text-[0.8125rem] text-muted">Two minutes on how the week went: what you made or lost after fees, how many trades had a stop, and one thing to try next week.</p>
+        <p className="mt-1 max-w-[62ch] text-ui text-muted">Two minutes on how the week went: what you made or lost after fees, how many trades had a stop, and one thing to try next week.</p>
       </div>
       {mode === "simple" ? (
         <AppLink route="simple" className="btn btn-sm">
@@ -186,25 +186,25 @@ export function ReviewScreen() {
           <h2 className="panel-title">Biggest loss</h2>
           {biggest ? (
             <>
-              <p className="mt-1.5 text-[0.8125rem]">
+              <p className="mt-1.5 text-ui">
                 <span className="font-semibold">{biggestInst?.symbol ?? "A trade"}</span> {biggest.trade.isLong === null ? "" : biggest.trade.isLong ? "long" : "short"}
                 {biggest.trade.leverage !== null ? ` at ${biggest.trade.leverage}x` : ""}, closed {fmtWhen(biggest.trade.closeTime, now)}: <span className="num text-short">{money(biggest.trade.net, sym, true)}</span>
                 {biggest.trade.liquidated ? " (liquidated)" : ""}.
               </p>
               {effect ? (
-                <p className="mt-1 text-[0.8125rem] text-muted" data-testid="review-stop-effect">
+                <p className="mt-1 text-ui text-muted" data-testid="review-stop-effect">
                   {stopEffectText(effect, sym)}
                 </p>
               ) : null}
             </>
           ) : (
-            <p className="mt-1.5 text-[0.8125rem] text-muted">{summary.trades > 0 ? "No losing trade this week." : "No closed trades this week."}</p>
+            <p className="mt-1.5 text-ui text-muted">{summary.trades > 0 ? "No losing trade this week." : "No closed trades this week."}</p>
           )}
         </section>
         <section className="panel px-3 py-3" aria-label="One thing to try next week" data-testid="review-try">
           <h2 className="panel-title">One thing to try next week</h2>
-          <p className="mt-1.5 text-[0.8125rem] font-semibold">{try_.title}</p>
-          <p className="mt-0.5 text-[0.8125rem] text-muted">{try_.body}</p>
+          <p className="mt-1.5 text-ui font-semibold">{try_.title}</p>
+          <p className="mt-0.5 text-ui text-muted">{try_.body}</p>
         </section>
       </div>
 
@@ -221,7 +221,7 @@ export function ReviewScreen() {
           </div>
           <ul className="divide-y divide-line" data-testid="review-trade-list">
             {weekTrades.slice(-12).reverse().map((w) => (
-              <li key={w.trade.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[0.8125rem]">
+              <li key={w.trade.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-ui">
                 <span className="min-w-0">
                   <span className="font-semibold">{byId.get(w.trade.marketId.toLowerCase())?.symbol ?? "Unknown"}</span>{" "}
                   {w.trade.isLong !== null ? <span className={w.trade.isLong ? "text-long" : "text-short"}>{w.trade.isLong ? "Long" : "Short"}</span> : null}
@@ -244,7 +244,7 @@ export function ReviewScreen() {
             {streak ? <StreakWeeks history={streak.history} /> : null}
           </div>
           {reviewed && !justReviewed ? (
-            <p className="text-[0.8125rem] text-muted" data-testid="review-done">
+            <p className="text-ui text-muted" data-testid="review-done">
               Reviewed {fmtWhen(reviewed.at, now)}.{" "}
               {canReview && reviewed.trades !== summary.trades ? (
                 <button type="button" className="link" onClick={() => key && (markReviewed(key, start, summary.trades, Date.now() / 1000), setJustReviewed(true))}>
@@ -253,7 +253,7 @@ export function ReviewScreen() {
               ) : null}
             </p>
           ) : justReviewed ? (
-            <p className="text-[0.8125rem] text-long" role="status" data-testid="review-done">
+            <p className="text-ui text-long" role="status" data-testid="review-done">
               Reviewed. This week counts for your process streak.
             </p>
           ) : (

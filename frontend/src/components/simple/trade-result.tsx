@@ -110,7 +110,7 @@ export function TradeResult({ data, instrument, onReview, onDone }: { data: Trad
       <p className={`s-display mt-1 text-[2rem] ${loss ? "text-short" : "text-text"}`} data-testid="simple-result-net">
         {s.outcome === "even" ? "$0.00" : dollars(s.net)}
       </p>
-      <p className="text-[0.8125rem] text-muted">
+      <p className="text-ui text-muted">
         {s.outcome === "even" ? "Even, " : loss ? "Lost, " : "Made, "}after {dollars(fees, false)} in fees
         {s.keeperFees > 0n ? ` (${dollars(s.keeperFees, false)} of them to keepers)` : ""}. {HOW[s.how]}
       </p>
@@ -160,7 +160,7 @@ export function TradeReviewSheet({ data, instrument, onClose }: { data: TradeRes
 
   return (
     <Sheet title={`Review: ${name}`} description={`${move !== null && moved ? `${name} ${moved} ${movePct(move)} while you held it. ` : ""}${HOW[s.how]}`} onClose={onClose} testId="simple-review-sheet">
-      <div className="grid gap-4 text-[0.8125rem]">
+      <div className="grid gap-4 text-ui">
         <dl className="grid gap-1.5">
           {rows.map(([label, value]) => (
             <div key={label} className="flex justify-between gap-3">
