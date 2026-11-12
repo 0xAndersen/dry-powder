@@ -20,6 +20,7 @@ import {
   type IrisMessage,
   type PendingTransfer,
 } from "./cctp-core";
+import { transfersTo } from "./chain-scope";
 import { createLocalStore } from "./storage";
 import { UserFacingError } from "./errors";
 
@@ -80,6 +81,8 @@ const isTransfer = (t: unknown): t is PendingTransfer => {
 
 /** Burns this browser started, until they have arrived (and a few finished ones, for the record). */
 export const cctpTransfers = createLocalStore<PendingTransfer[]>("dp:cctp:v1", [], (stored) => (Array.isArray(stored) ? stored.filter(isTransfer).slice(-20) : null));
+
+export { transfersTo };
 
 /** Circle's fee quote for a route. Throws a readable error when the attestation service cannot be reached. */
 export async function fetchFees(sourceDomain: number, forward: boolean, iris: string = CCTP.iris): Promise<IrisFee[]> {
@@ -186,6 +189,7 @@ export async function startCctpDeposit(input: {
     : await wallet.writeContract({ address: net.tokenMessenger, abi: TOKEN_MESSENGER_ABI, functionName: "depositForBurn", args: [...common] });
   const transfer: PendingTransfer = {
     burnTx,
+    destChainId: homeChain.id,
     sourceChainId: source.chain.id,
     sourceDomain: source.domain,
     amount: amount.toString(),

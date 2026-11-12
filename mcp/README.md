@@ -2,8 +2,9 @@
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server (stdio) that lets AI agents read Dry Powder
 markets and trade **for one account, with guardrails**. Ported from Project Nexus's MCP server (caps, allowed
-markets, price band, two-step confirmation) onto Dry Powder's on-chain engine; protocol v3.2: Turbo markets (no
-fee unless you win, up to 5000x on the euro), good-til-time orders, margin removal, referrals and on-chain strategies.
+markets, price band, two-step confirmation) onto Dry Powder's on-chain engine; protocol v3.3: Turbo markets (no
+fee unless you win, up to 5000x, priced by leverage band), good-til-time orders, margin removal, referrals and
+on-chain strategies.
 
 The safe way to run it is with an **agent account**: an `AgentAccount` contract owned by your wallet, holding the
 trading funds, with this server's key approved as an agent. The agent key can open, add to, close (all or part),
@@ -44,11 +45,15 @@ With `DP_REQUIRE_CONFIRM=true` (default) the first call to `dp_open`, `dp_limit`
 preview and a single-use `confirmToken`, valid for 120 s and only for exactly the same arguments. Pausing a
 strategy needs no confirmation: it only ever reduces risk.
 
-**Turbo markets** (`BTC-USD-TURBO` and `ETH-USD-TURBO` to 1000x, `EUR-USD-TURBO` to 5000x, `XAU-USD-TURBO` to 2500x) charge
-no fee unless you win: nothing to open or close, fills at the mid, and a winning close pays the house a share of
-its profit (20%; 19% with a referrer). Every quote and preview states the share. At 5000x a 0.018% move
-liquidates; a stop past the liquidation price is refused. `DP_MAX_LEVERAGE` (default 20) still caps them: raise
-it deliberately.
+**Turbo markets** (`BTC-USD-TURBO` and `ETH-USD-TURBO` priced by leverage band up to 5000x, `EUR-USD-TURBO` to
+5000x, `XAU-USD-TURBO` to 2500x) charge no fee unless you win: nothing to open or close, fills at the mid, and a
+winning close pays the house a share of its profit (20% up to 1000x; 19% with a referrer). In BTC and ETH Turbo
+each band up keeps more of a win (to 42% on BTC and 48% on ETH at 5000x), liquidates at an 80% loss above 2000x,
+and holds a position 5 s before it can be closed (10 s above 1000x). `dp_markets` lists the bands (one above
+`maxLeverage` is listed but not open yet), the position cap and, while the guardian caps leverage,
+`maxLeverageNow` (BTC and ETH Turbo open at 2000x); every quote and preview states the position's terms. At 5000x a
+0.016% move liquidates on BTC (0.018% on the euro); a stop past the liquidation price is refused. `DP_MAX_LEVERAGE`
+(default 20) still caps them: raise it deliberately.
 
 **Strategies** run on-chain: the venue's keeper pokes them, and each places one keeper order at a time through the
 account, inside the account's policy for the Strategies contract. That policy is the owner's to give, so

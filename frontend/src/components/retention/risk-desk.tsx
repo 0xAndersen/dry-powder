@@ -41,7 +41,7 @@ import type { SessionState } from "@/lib/retention-session";
 import { initDesk, limitsInForce, riskDesk, writePrefs } from "@/lib/retention-store";
 import { PUSH_DAILY_CAP } from "@/lib/retention-notify";
 import { setDailyBudget } from "@/lib/strategy-actions";
-import { uiMode } from "@/lib/ui-mode";
+import { useUiMode } from "@/hooks/use-ui-mode";
 
 const LABEL: Record<LimitKey, string> = { dailyLoss: "Daily loss limit", dailyMargin: "Daily margin budget", coolOff: "Cool-off after a liquidation" };
 
@@ -182,7 +182,7 @@ export function RiskDeskSheet({ onClose, figures, chainNow }: { onClose: () => v
   const sym = cfg.collateralSymbol;
   const [desk] = useLocalStore(riskDesk);
   const [p] = useLocalStore(prefs);
-  const [mode] = useLocalStore(uiMode);
+  const mode = useUiMode();
   const nowMs = useNow(1_000);
   const now = nowMs / 1000;
   const [note, setNote] = useState<string | null>(null);

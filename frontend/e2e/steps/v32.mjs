@@ -71,14 +71,13 @@ export default async function run({ step, page, t, read, shot, num, addresses, p
     const p = await context.newPage();
     try {
       await p.goto(`${WEB_URL}/simple/`);
-      await p.getByTestId("mode-chooser").waitFor({ timeout: 20_000 });
-      await p.getByTestId("choose-simple").click();
       await p.getByTestId("simple-tiles").waitFor({ timeout: 20_000 });
       await p.getByRole("button", { name: "Connect wallet", exact: true }).first().click();
       await p.getByRole("button", { name: /0x[0-9a-fA-F]{4}…/ }).waitFor({ timeout: 10_000 });
       await p.getByRole("group", { name: "Show" }).getByRole("button", { name: "Turbo", exact: true }).click();
       await p.getByTestId("simple-turbo-note").waitFor({ timeout: 5_000 });
-      const tiles = await p.locator('[data-testid^="simple-tile-"]').count();
+      // The tiles themselves, not their Up and Down buttons (simple-tile-up-…, simple-tile-down-…).
+      const tiles = await p.locator('[data-testid^="simple-tile-"]:not([data-testid^="simple-tile-up-"]):not([data-testid^="simple-tile-down-"])').count();
       if (tiles !== 4) throw new Error(`${tiles} tiles in the Turbo group, expected the 4 Turbo markets`);
       await shot(p, "40-turbo-group");
       await p.getByTestId("simple-tile-EUR-USD-TURBO").click();

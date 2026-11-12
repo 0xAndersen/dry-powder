@@ -1,5 +1,6 @@
 "use client";
 
+import { PracticeMark } from "@/components/network/practice-mark";
 import { Fuse } from "@/components/simple/fuse";
 import type { PositionView } from "@/hooks/use-account-data";
 import type { MarketPrice } from "@/hooks/use-market-data";
@@ -77,6 +78,7 @@ export function PositionCard({
         <p className={`s-display text-[2rem] ${tone}`} data-testid="simple-pnl">
           {pnl === null ? "—" : `${pnl >= 0n ? "+" : "−"}${fmtUsdc(pnl < 0n ? -pnl : pnl)}`}
         </p>
+        <PracticeMark className="mb-1" />
         <p className="s-num text-sm text-muted">
           {value.roe !== null ? `${value.roe >= 0 ? "+" : "−"}${Math.abs(value.roe * 100).toFixed(1)}%` : ""}
           {worth !== null ? `, worth ${fmtUsdc(worth > 0n ? worth : 0n)} ${sym} now` : ""}

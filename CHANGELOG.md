@@ -1,5 +1,121 @@
 # Changelog
 
+## v3.3 (unreleased)
+
+**Turbo leverage priced by band: BTC and ETH Turbo open at 2000x, listed to 5000x.** (Contracts; a new deployment.)
+- Leverage bands per market (`setLeverageBands`, up to six). A position takes the liquidation threshold, house share
+  and minimum hold of the band its leverage falls in when it opens, and keeps them: an addition takes the merged
+  position's band and a margin removal the higher leverage's, each keeping the stricter of every term (the threshold
+  only falls, the share and the hold only rise). A market without bands works as before.
+- BTC and ETH Turbo bands up to 1000x / 2000x / 3000x / 5000x: liquidation at a loss of 90% / 90% / 80% / 80% of
+  margin (a 0.016% move at 5000x), the house keeps 20% / 26% / 26% / 42% of a win on BTC and 20% / 29% / 31% / 48%
+  on ETH, and a position is held 5 / 10 / 10 / 10 s. EUR Turbo (5000x) and gold Turbo (2500x) have one band each,
+  on the v3.2 terms: 90%, 20%, no hold.
+- At launch BTC and ETH Turbo open at 2000x, with the 3000x and 5000x bands listed but closed. One owner call per
+  market opens them, `setMarket(id, true, 5000, 1e15, 1e15)` (`setMarket(..., 2000, ...)` closes them again), sent
+  only once the live keeper's `/health` shows `latency.liquidation.p95Ms` at most 500 and the median's noise
+  estimate for BTC and ETH at most 0.5 bp (the larger of `etaAcBp` and `etaSigBp` under `noise`; `sd1sBp` is the
+  plain 1 s move), and the guard has armed and cleared on testnet (SECURITY.md).
+- The hold (`HoldNotOver`): closes, take-profits, stop-losses and close orders wait for it, in block time, and an
+  order stays on the book until it is over. Liquidation and settlement never wait. An increase, a top-up
+  (`addMargin`) and a margin removal into a longer hold restart it.
+- `PositionTooLarge`: at most $5M of notional in one position on every Turbo market (`setMaxPositionSize`).
+- A guardian, the keeper's address at deploy (`setGuardian`): `setLeverageGuard(marketId, maxLeverage, duration)`
+  caps opens and increases below the market's maximum for at most an hour (`duration` up to 3,600 s), and
+  `clearLeverageGuard(marketId)` lifts the cap. It can only lower leverage; the owner can do both and can always
+  clear it.
+- `MAX_LEVERAGE` is 10,000 (5,000 in v3.2). New views: `getLeverageBands`, `guardian` and
+  `quoteTerms(trader, marketId, size, margin)`.
+- Gas: a banded Turbo open fill costs about 547k (521k in v3.2) and a close order about 17k less; a round trip
+  about 6k more than the same market without bands.
+- **Breaking:** the `Market`, `Position`, `PositionView` and `MarketView` ABIs changed. `Market` gains `bandCount`,
+  `guardLeverage`, `guardUntil` and `maxPositionSize`; `Position` gains `liquidationThresholdBps`, `profitShareBps`
+  and `minHold`; the lens's `MarketView` gains `bands` and `maxLeverageNow`, and `PositionView` gains
+  `liquidationThresholdBps`, `profitShareBps` and `holdUntil`. Tests: 531 Foundry; keeper 155, frontend 141, SDK 61,
+  MCP 20.
+
+**One signature to start trading.** (Contracts in the same deployment; the app and a relay.)
+- The factory's `createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, deadline, signature)`:
+  the owner signs one `personal_sign` message on any network (no gas, no network switch) and anyone sends it,
+  paying the gas. It creates the account unless it exists, approves the key with `setAgent`'s checks and forwards
+  `msg.value` to the key as gas. The message (`setupMessage`) names the key, its leverage and margin caps and its
+  expiry, then ends with `setupHash`, which binds them with the chain, the factory, the owner's nonce (`nonces`) and
+  a deadline. Each signature works once, until its deadline (`SignatureExpired`; anything else is
+  `InvalidSignature`). ECDSA is tried first (owners with an EIP-7702 delegation), then ERC-1271.
+  `AgentAccount.setAgentFromFactory` is the factory-only hook (`NotFactory`).
+- The set-up relay, `keeper/src/setup-relay.mjs` (`POST /setup`, `GET /setup/health`), on the keeper's port. On
+  testnet a Cloudflare quick tunnel from the keeper run reaches it (`relayUrl` in `status/keeper.json`), as a
+  testnet convenience only; `ops/setup-relay` runs the same handler on a real host. Limits: 5 set-ups an hour per
+  IP, 3 a day per wallet, and a gas budget of 2 native USDC an hour and 20 a day, each per keeper run (about four
+  runs a day). A practice account gets 10,000 practice dollars once, and a new key 0.03 native USDC of gas
+  (`AGENT_GAS`; the keeper's gas sponsor tops up keys whose account holds collateral).
+- Five clicks from landing to a filled practice trade with MetaMask: *Start practicing*, *Connect a browser wallet*,
+  *Sign once to start*, *Up* on a market, then the trade button. One `eth_requestAccounts` and one `personal_sign`;
+  no transaction and no network switch. Without a wallet it is three clicks and no prompt. Without a healthy relay
+  the app keeps the one-transaction set-up.
+
+**The keeper acts on each quote.** (Keeper.)
+- Kraken, Coinbase and Bitstamp stream over WebSockets, with a REST fallback per feed.
+- Every quote is checked against the book: a crossed liquidation price or trigger goes out at once as
+  `liquidateBatch` or `executeOrder` with the signed price inside (about 60 ms to the receipt on a local chain, 0.35
+  to 0.75 s projected on Arc). The oracle takes one price per feed per second, so the worst case is the turn of the
+  next whole second.
+- Reader pushes follow demand: markets with open interest or orders on a 10 bp move or every 60 s, idle markets
+  every 30 minutes; fills and liquidations carry their own price. (Pushing every market on every 5 bp move cost the
+  testnet publisher about 70 USDC of gas a day.)
+- `/health` reports gas per key, the last hour's spend and days of runway; latency p50 and p95 from crossing to
+  execution over the last hour (`slow` past 2 s); the median's noise per feed. It warns when the runway falls under
+  2 days or a key cannot pay for its next push or liquidation.
+- A feed three venues list needs two of them; a lone venue counts only within 25 bp of the last price two agreed on.
+- The volatility guard (`GUARD=1`, off by default) caps new opens on BTC and ETH Turbo at 1000x through
+  `setLeverageGuard` while prices spike or the keeper falls behind, re-arms before the hour lapses and clears after
+  a 60 s cool-down.
+- Closes, take-profits and stop-losses inside a position's minimum hold wait until it ends; liquidations never wait.
+- Gas top-ups: on testnet the funder tops a role key up 1 USDC at a time once it is under 0.25 USDC, and sends what
+  it can spare when it is short itself.
+- On testnet it runs around the clock: each run lasts about 5 h 40 min and hands over to its successor.
+
+**In the app.**
+- Card payments in the funds sheet's Card tab: Arc Onramp Kit or Transak through `ops/onramp-session`, or Ramp to
+  Base and then CCTP; a practice deposit on test deployments. Arrival is judged by the balance on chain
+  (`docs/card-payments.md`).
+- A public `/solvency` page and `status/solvency.json`, every 5 minutes: whether the vault can pay every winner
+  (`docs/solvency.md`).
+- An embeddable trade widget (`widget.js`, `/embed`) that earns builder fees, and wallet call bundles in the SDK
+  (EIP-5792, `sdk/src/wallet.ts`); `docs/widget.md`, `docs/wallet-sdk.md`.
+- Clickjacking: the full app refuses other sites' frames. In the widget, a trade no wallet window follows (instant
+  trading, the passkey wallet) needs a second click on a confirm that arms after 800 ms and a pointer movement, and
+  never while IntersectionObserver v2 says it is covered; browsers without IntersectionObserver v2 get a link that
+  places the trade in the app's own tab.
+- The retention layer: Risk Desk (limits on by default for new Simple traders; tighten at once, loosen after 24
+  hours), session checks, a weekly review (Your week), a process streak (weekly, forgiving, never for volume or
+  P&L), a Today card with FOMC, CPI and payrolls, and a notification budget (`docs/retention.md`).
+- Practice and Live: a Practice | Live toggle in both headers, Practice by default. Live stays locked until a live
+  deployment is configured (both go in one `config.json`); the first switch asks for confirmation and offers loss
+  limits. A "Practice dollars" mark sits wherever practice money shows. In Live only, leverage above 1000x opens 24
+  hours after three scenario questions.
+- A first visit lands in Simple with no chooser. The first trade on a network starts at 2x with "stop at half" on,
+  the trade sheet leads with the most you can lose, and after a loss the next step offered is a review of the trade.
+- Turbo trades are quoted on their band's terms, and the vault cap is checked the way the engine checks it.
+
+**For builders.** The SDK and the MCP server quote on the band's terms (`market.bands`, `maxLeverageNow`,
+`maxPositionSize`, `position.terms`, `holdUntil`), and the SDK builds the set-up message (`agentSetupMessage`,
+`agentSetupHash`), tested with the app's copy against vectors the contract generates.
+
+**The security review.** An independent review of the release found two high, four medium and three low issues and
+three notes; SECURITY.md lists each with its status.
+- The keeper's volatility guard called functions the engine does not have (HIGH-1): it now sends `setLeverageGuard`
+  with a duration and `clearLeverageGuard`, checked against the engine's ABI and armed and cleared end to end.
+- The top bands' edge was thin (HIGH-2): the 1000x band holds a position 5 s, and the 3000x and 5000x bands stay
+  closed at launch behind measured gates; `BandFarm.t.sol` runs the farm in every band.
+- The onramp session server reads the client IP from the right of `X-Forwarded-For` (MEDIUM-3); framed widget
+  trades in browsers without IntersectionObserver v2 go to the app's own tab (MEDIUM-4); the median no longer falls
+  back to one venue (MEDIUM-5); the set-up message names the key and its limits (MEDIUM-6); a margin removal into a
+  longer hold restarts it (L-8). Stuck-transaction replacement in the keeper is open (L-9).
+
+**Deploy.** The v3.3 broadcast is about 42.5M gas, about 0.94 USDC at Arc's 20 gwei base fee and a 2 gwei tip, so
+the Forge workflow now offers at most 26 gwei (40 before) and asks the deployer for 1.3 USDC of gas (2 before).
+
 ## v3.2 (2026-10-25)
 
 **Turbo markets: up to 5000x, no fee unless you win.** (Contracts; a new deployment.)

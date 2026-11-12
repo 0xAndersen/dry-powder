@@ -1,0 +1,4 @@
+# wrangler's local state, a filled-in wrangler.toml (copied from wrangler.example.toml), and the secrets file
+.wrangler/
+wrangler.toml
+.env

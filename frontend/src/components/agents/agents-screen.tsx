@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { useConfig, useConnect, useReadContracts, useSwitchChain } from "wagmi";
+import { useConfig, useReadContracts, useSwitchChain } from "wagmi";
+import { useSignIn } from "@/hooks/use-sign-in";
 import { simulateContract, writeContract } from "wagmi/actions";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -53,7 +54,7 @@ function useKnownAgents(account: Address | undefined) {
 function ConnectButton() {
   const { chain } = useApp();
   const wallet = useWallet();
-  const { connect, connectors, isPending } = useConnect();
+  const { signIn, connecting: isPending } = useSignIn();
   const { switchChain, isPending: switching } = useSwitchChain();
   if (wallet.wrongNetwork) {
     return (
@@ -62,9 +63,8 @@ function ConnectButton() {
       </button>
     );
   }
-  const connector = connectors[0];
   return (
-    <button type="button" className="btn btn-primary btn-lg" disabled={isPending || !connector} onClick={() => connector && connect({ connector, chainId: chain.id })}>
+    <button type="button" className="btn btn-primary btn-lg" disabled={isPending} onClick={signIn}>
       {isPending ? "Connecting" : "Connect wallet"}
     </button>
   );

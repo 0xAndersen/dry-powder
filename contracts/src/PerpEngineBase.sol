@@ -15,7 +15,17 @@ import {IHouseVault} from "./interfaces/IHouseVault.sol";
 import {IRewardToken} from "./interfaces/IRewardToken.sol";
 import {PositionMath} from "./libraries/PositionMath.sol";
 import {PythOracle} from "./PythOracle.sol";
-import {FeeMode, LimitParams, Market, OraclePrice, Order, OrderType, Position, PriceStatus} from "./Types.sol";
+import {
+    FeeMode,
+    LeverageBand,
+    LimitParams,
+    Market,
+    OraclePrice,
+    Order,
+    OrderType,
+    Position,
+    PriceStatus
+} from "./Types.sol";
 
 /// @title PerpEngineBase
 /// @notice Storage, events, errors and every internal routine of the engine. Two contracts derive from it and share
@@ -40,7 +50,14 @@ import {FeeMode, LimitParams, Market, OraclePrice, Order, OrderType, Position, P
 ///    and trigger conditions are evaluated at the mid price.
 ///  - A position can only be closed (by its trader or by an order) against a price published after the second
 ///    it was opened or last increased in; liquidation has no such restriction.
-///  - A position is liquidatable once price loss plus funding owed reaches 90% of its margin.
+///  - A position is liquidatable once price loss plus funding owed reaches 90% of its margin, or the threshold of
+///    its leverage band.
+///  - Leverage bands (v3.3, per market, optional): a position takes the liquidation threshold, Upside profit share and
+///    minimum hold of the band its leverage `ceil(size / margin)` falls in, stored with it when it opens. An increase
+///    takes the band of the merged position, and margin removal the band of the higher leverage, each keeping the
+///    stricter of every term; adding margin never loosens them. A market without bands works as before v3.3.
+///  - Within its minimum hold (whole seconds of block time from `openedAt`) a position cannot be closed by its trader
+///    or its orders; liquidation and dated-market settlement never wait.
 ///  - Profit is capped at `maxProfitMultiple` times margin, for a whole position and for each part closed.
 ///  - Engine USDC holdings always equal open position margins plus open order escrows plus deferred payments
 ///    (`totalClaimable`, which includes referral rewards not yet collected).
@@ -58,8 +75,9 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
 
     uint256 internal constant BPS = 10_000;
 
-    /// @notice Hard ceiling on per-market leverage.
-    uint256 public constant MAX_LEVERAGE = 5_000;
+    /// @notice Hard ceiling on per-market leverage. Above what a market's bands are priced for nothing opens: a banded
+    ///         market's maximum stays within its top band.
+    uint256 public constant MAX_LEVERAGE = 10_000;
     /// @notice Above this leverage a position can be opened and closed only through keeper-executed orders, which
     ///         fill at a price published after the order. Direct calls read a stored price up to `maxPriceAge` old;
     ///         at 1000x a 0.1% move is the whole margin, so a stale price would be a free option on the vault.
@@ -99,6 +117,13 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
     ///      then pays the house more on the winning leg than the DRY minted on the losing leg can earn in staker
     ///      yield.
     uint256 internal constant MIN_NET_PROFIT_SHARE_BPS = 1_500;
+    /// @dev Leverage bands: at most this many per market, each liquidating at a loss of at least 50% of margin and
+    ///      holding positions for at most five minutes.
+    uint256 internal constant MAX_BANDS = 6;
+    uint256 internal constant MIN_LIQUIDATION_THRESHOLD_BPS = 5_000;
+    uint256 internal constant MAX_MIN_HOLD = 300;
+    /// @dev The longest the guardian can cap a market's leverage in one call.
+    uint256 internal constant MAX_GUARD_DURATION = 1 hours;
 
     // ───────────────────────────── Immutables ─────────────────────────────
 
@@ -162,6 +187,13 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
     /// @notice Who referred `trader` (a front-end, wallet, agent builder or person). Set once, by the trader.
     mapping(address trader => address) public referrerOf;
 
+    /// @dev Each market's leverage bands, the first `Market.bandCount` of them in use (`getLeverageBands`), one word
+    ///      of 64 bits per band (`_unpackBand`) so that four share a storage slot: a struct per band would take a slot
+    ///      each, and every band an open looks past would cost a cold read.
+    mapping(bytes32 marketId => uint64[MAX_BANDS]) internal _bands;
+    /// @dev May cap a market's leverage for new risk for up to an hour at a time (`guardian`, `setLeverageGuard`).
+    address internal _guardian;
+
     // ───────────────────────────── Events ─────────────────────────────
 
     event MarketConfigured(
@@ -179,6 +211,13 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
     event MaxProfitMultipleSet(uint256 maxProfitMultiple);
     event ProfitShareSet(uint256 profitShareBps);
     event ReferralParamsSet(uint256 referralShareBps, uint256 referralDiscountBps);
+    /// @notice A market's leverage bands were replaced (an empty list removes them: default terms for new positions).
+    event LeverageBandsSet(bytes32 indexed priceId, LeverageBand[] bands);
+    event MaxPositionSizeSet(bytes32 indexed priceId, uint256 maxPositionSize);
+    event GuardianSet(address indexed guardian);
+    /// @notice `by` (the guardian or the owner) capped opens and increases in a market at `maxLeverage` until `until`;
+    ///         both zero when the cap was lifted.
+    event LeverageGuardSet(bytes32 indexed priceId, uint16 maxLeverage, uint64 until, address indexed by);
     event PositionOpened(
         bytes32 indexed key,
         address indexed trader,
@@ -286,6 +325,13 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
     /// @notice {removeMargin} would leave less equity than the market's initial margin at the exit price.
     error InsufficientMargin();
     error MarketOiCapExceeded();
+    /// @notice The position would be larger than its market's `maxPositionSize`.
+    error PositionTooLarge();
+    /// @notice A close (direct, close order, take-profit or stop-loss) inside the position's minimum hold. An order
+    ///         stays on the book and can execute once the hold is over.
+    error HoldNotOver();
+    /// @notice Only the guardian or the owner may cap or lift a market's leverage.
+    error NotGuardian();
     error VaultOiCapExceeded();
     error SlippageExceeded();
     error InvalidTrigger();
@@ -372,8 +418,10 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
     /// @dev Opens a position of `size` at `price`, or adds that to the trader's position on the same side (the
     ///      other side reverts). An increase takes its entry price from units, so the market's unit counter (the
     ///      vault's mark-to-market) stays the exact sum over its positions; blends the entry funding index so the
-    ///      funding owed is unchanged; and restarts `openedAt`, so no close can use a price from before it. Open
-    ///      interest, units and the caps apply to the added size as for a new position.
+    ///      funding owed is unchanged; and restarts `openedAt`, so no close can use a price from before it (and any
+    ///      minimum hold runs again from it). Open interest, units and the caps apply to the added size as for a new
+    ///      position; the market's position cap to the position as it will be. In a banded market the position takes
+    ///      the terms of its band after the trade, keeping the stricter of its own on an increase.
     function _open(
         address trader,
         bytes32 marketId,
@@ -416,6 +464,10 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
         pos.size += size;
         pos.margin += margin;
         pos.openedAt = uint64(block.timestamp);
+        uint256 cap = m.maxPositionSize;
+        if (cap != 0 && pos.size > cap) revert PositionTooLarge();
+        uint256 bands = m.bandCount;
+        if (bands != 0) _applyBand(marketId, bands, pos);
 
         uint256 unitsAfter = PositionMath.units(pos.size, pos.entryPrice);
         uint256 exposureBefore = _exposure(m);
@@ -483,8 +535,8 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
     /// @dev Realises `pos` (a whole position or the part of one being closed) at `price` with the vault: profit up
     ///      to the cap is paid by the vault, a loss of up to the margin goes to it, and the result is reported to
     ///      the DRY rebate. Standard markets take the close fee out of what is left of the margin; Upside markets
-    ///      charge nothing on a loss and keep `profitShareBps` of a profit. Returns the PnL after the cap, the fee
-    ///      and what the trader gets.
+    ///      charge nothing on a loss and keep the position's profit share (its band's, else `profitShareBps`) of a
+    ///      profit. Returns the PnL after the cap, the fee and what the trader gets.
     function _settle(Position memory pos, Market storage m, uint256 price)
         internal
         returns (int256 pnl, uint256 fee, uint256 payout)
@@ -498,7 +550,8 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
             uint256 profit = pnl.toUint256();
             payout = margin;
             if (upside) {
-                fee = _discounted(pos.trader, Math.mulDiv(profit, profitShareBps, BPS, Math.Rounding.Ceil));
+                uint256 share = PositionMath.profitShare(pos, profitShareBps);
+                fee = _discounted(pos.trader, Math.mulDiv(profit, share, BPS, Math.Rounding.Ceil));
                 // The house keeps the share by paying out less; the referrer's part of it is paid out with the
                 // profit and credited to them, last, so a short-paying vault shorts the referrer first.
                 uint256 owed = profit - fee;
@@ -527,10 +580,13 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
         }
     }
 
-    /// @dev Checks shared by every close a trader or an order makes, and its execution price: the price must be
-    ///      newer than the position's last open or increase, and past the liquidation threshold the position
-    ///      belongs to liquidators. Upside markets fill at the mid price. Accrues funding for `m`.
+    /// @dev Checks shared by every close a trader or an order makes, and its execution price: the position's minimum
+    ///      hold must be over, the price must be newer than its last open, increase or top-up, and past the
+    ///      liquidation threshold the position belongs to liquidators. Upside markets fill at the mid price. Accrues
+    ///      funding for `m`. The hold is counted in block time, which has whole-second resolution on Arc: a close
+    ///      executes from block timestamp `openedAt + minHold` on, and in no earlier block.
     function _exitPrice(Position memory pos, Market storage m, OraclePrice memory px) internal returns (uint256) {
+        if (block.timestamp < uint256(pos.openedAt) + pos.minHold) revert HoldNotOver();
         if (px.publishTime <= pos.openedAt) revert PriceNotAfterOpen();
         _accrueFunding(m);
         if (PositionMath.isLiquidatable(pos, px.mid, m.fundingIndex)) revert PositionLiquidatable();
@@ -815,11 +871,40 @@ abstract contract PerpEngineBase is Ownable2Step, Pausable, ReentrancyGuard {
         return orderType == OrderType.LimitOpen || orderType == OrderType.StopOpen;
     }
 
+    /// @dev A trade of `size` on `margin` (an open, or what an increase adds): within the market's leverage cap, or
+    ///      the guardian's lower one while it lasts, and alone within the market's position cap.
     function _validateTrade(Market storage m, uint256 margin, uint256 size) internal view {
         if (!m.enabled) revert MarketDisabled();
         if (m.expiry != 0 && block.timestamp >= m.expiry) revert MarketExpired();
         if (margin < minMargin) revert MarginTooLow();
-        if (size < margin || size > margin * m.maxLeverage) revert LeverageOutOfRange();
+        uint256 maxLeverage = PositionMath.maxLeverageAt(m.maxLeverage, m.guardLeverage, m.guardUntil, block.timestamp);
+        if (size < margin || size > margin * maxLeverage) revert LeverageOutOfRange();
+        uint256 cap = m.maxPositionSize;
+        if (cap != 0 && size > cap) revert PositionTooLarge();
+    }
+
+    /// @dev Gives `pos` (its size and margin as they will be) the terms of the band its leverage `ceil(size /
+    ///      margin)` falls in, out of the first `n` (non-zero) bands of `marketId`; above the top band (a position from
+    ///      before the bands were narrowed), the top band's. Terms it already has are kept where they are stricter:
+    ///      the lower threshold, the higher share, the longer hold. Zero, the default, is the loosest of each, since
+    ///      every band liquidates at 90% or less and keeps at least the engine's `profitShareBps`.
+    function _applyBand(bytes32 marketId, uint256 n, Position memory pos) internal view {
+        uint64[MAX_BANDS] storage bands = _bands[marketId];
+        uint256 leverage = Math.ceilDiv(pos.size, pos.margin);
+        uint256 i;
+        while (i < n - 1 && uint16(bands[i]) < leverage) ++i;
+        LeverageBand memory b = _unpackBand(bands[i]);
+        uint256 threshold = pos.liquidationThresholdBps;
+        if (threshold == 0 || b.liquidationThresholdBps < threshold) {
+            pos.liquidationThresholdBps = b.liquidationThresholdBps;
+        }
+        if (b.profitShareBps > pos.profitShareBps) pos.profitShareBps = b.profitShareBps;
+        if (b.minHold > pos.minHold) pos.minHold = b.minHold;
+    }
+
+    /// @dev A band as stored: its top leverage in the low 16 bits, then the threshold, the share and the hold.
+    function _unpackBand(uint64 word) internal pure returns (LeverageBand memory) {
+        return LeverageBand(uint16(word), uint16(word >> 16), uint16(word >> 32), uint16(word >> 48));
     }
 
     /// @dev At creation a take-profit must sit on the profit side of the reference price and a stop-loss on the

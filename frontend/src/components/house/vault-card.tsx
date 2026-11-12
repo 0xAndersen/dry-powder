@@ -1,7 +1,8 @@
 "use client";
 
 import { useId, useState } from "react";
-import { useConfig, useConnect, useReadContract, useReadContracts, useSwitchChain } from "wagmi";
+import { useConfig, useReadContract, useReadContracts, useSwitchChain } from "wagmi";
+import { useSignIn } from "@/hooks/use-sign-in";
 import { useApp } from "@/components/providers";
 import type { HouseStats } from "@/components/house/house-screen";
 import { TxStatus } from "@/components/tx-status";
@@ -34,7 +35,7 @@ export function VaultCard({ stats }: { stats: HouseStats | undefined }) {
   const { config: cfg, chain } = useApp();
   const wagmiConfig = useConfig();
   const wallet = useWallet();
-  const { connect, connectors, isPending: connecting } = useConnect();
+  const { signIn, connecting } = useSignIn();
   const { switchChain, isPending: switching } = useSwitchChain();
   const tx = useTx();
   const id = useId();
@@ -175,14 +176,8 @@ export function VaultCard({ stats }: { stats: HouseStats | undefined }) {
 
   let button: React.ReactNode;
   if (!wallet.connected) {
-    const connector = connectors[0];
     button = (
-      <button
-        type="button"
-        className="btn btn-primary btn-lg"
-        disabled={connecting || !connector}
-        onClick={() => connector && connect({ connector, chainId: chain.id })}
-      >
+      <button type="button" className="btn btn-primary btn-lg" disabled={connecting} onClick={signIn}>
         {connecting ? "Connecting" : "Connect wallet"}
       </button>
     );

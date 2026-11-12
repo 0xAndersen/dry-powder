@@ -14,31 +14,38 @@ that liquidates you, and the most you can make.
 - **One USDC vault is the counterparty** to every trade, at the oracle price. No order book, no matching, no
   liquidity fragmentation: anyone can be the house by depositing into the vault.
 - **Turbo markets: up to 5000x, and no fee unless you win.** Nothing to open or close; the house keeps 20% of a
-  winning trade's profit. Every Turbo fill is a keeper order at the mid of a price published after it.
+  winning trade's profit, and more in BTC and ETH Turbo above 1000x, by leverage band (up to 42% on BTC and 48% on
+  ETH at 5000x). Every Turbo fill is a keeper order at the mid of a price published after it.
 - **Guardrails in the contract.** Above 100x, trades fill only through keeper orders. Liquidation at 90% of
-  margin; you can never lose more than margin plus fees; profit per position is capped at 10x margin, and the
-  vault's risk is measured in that capped exposure.
+  margin (80% above 2000x in BTC and ETH Turbo); you can never lose more than margin plus fees; profit per position
+  is capped at 10x margin, and the vault's risk is measured in that capped exposure.
 - **Two apps in one.** *Simple*: a tile per market, up or down, how much, and one sheet that says what you can
   win and lose before you tap; cash out in one tap. *Advanced*: the terminal, with market, limit, stop, scale,
   TWAP, trailing and good-until orders, brackets, partial closes, margin in and out, charts side by side, funding
   and open-interest history, portfolio analytics, leaderboards, seasons with prizes and referral links.
-  Installable, with a passkey wallet and USDC deposits from other chains (CCTP, Gateway).
+  Installable, with a passkey wallet, card payments and USDC deposits from other chains (CCTP, Gateway); a public
+  solvency page shows whether the vault can pay every winner, and a trade widget puts one market on any site.
+- **Instant trading by one signature.** With MetaMask on Practice it is five clicks from landing to a filled trade:
+  *Start practicing*, *Connect a browser wallet*, *Sign once to start*, *Up* on a market, then the trade button. The
+  signature approves a trading key for your account and the venue's relay pays the gas: no faucet, no network
+  switch. After that, orders go out with no wallet pop-up.
 - **Agents are first-class.** Agent accounts let a bot trade inside an on-chain policy (expiry, leverage, margin
-  per order, markets, a daily budget) and never withdraw. Agent Studio builds, replays and launches trend,
-  mean-reversion and copy strategies that run on-chain. Use the TypeScript SDK, the MCP server, or the contracts
-  directly.
+  per order, markets, a daily budget) and never withdraw; the owner approves a key with one transaction, or with one
+  signature that anyone relays. Agent Studio builds, replays and launches trend, mean-reversion and copy strategies
+  that run on-chain. Use the TypeScript SDK, the MCP server, or the contracts directly.
 - **USDC everywhere.** Margin, settlement and gas are all USDC on Arc. Prices are the median of Kraken, Coinbase
   and Bitstamp.
 
 ![The trade screen: the risk card leads the ticket, the account bar shows the nearest liquidation](media/brand-trade.png)
 
-Markets: EUR Turbo (5000x), gold Turbo (2500x), BTC and ETH Turbo (1000x); BTC, ETH (1000x); SOL, EUR, gold (500x); a dated
-BTC future (250x); JPY, ETH-BTC (100x).
+Markets: EUR Turbo (5000x), gold Turbo (2500x), BTC and ETH Turbo priced by band: 2000x at launch, 5000x once the
+keeper qualifies; BTC, ETH (1000x); SOL, EUR, gold (500x); a dated BTC future (250x); JPY, ETH-BTC (100x).
 
 ## Start here
 
-**Trade.** Open the [app](https://0xandersen.github.io/dry-powder/trade/), connect a wallet on Arc Testnet
-(chain 5042002, gas from [faucet.circle.com](https://faucet.circle.com)) and press *Get test funds*.
+**Trade.** Open the [app](https://0xandersen.github.io/dry-powder/trade/), press *Start practicing*, connect a
+wallet on any network and sign once: no gas while the venue's set-up relay is up. Without the relay, connect on Arc
+Testnet (chain 5042002, gas from [faucet.circle.com](https://faucet.circle.com)) and press *Get test funds*.
 
 **Build an agent (TypeScript).**
 
@@ -61,13 +68,13 @@ from an agent account. **Read the rules** in [`AGENTS.md`](AGENTS.md). **Machine
 
 | Path | What it is |
 | --- | --- |
-| `contracts/` | Foundry: engine (two halves behind one address), lens, vault, DRY token, oracles, agent accounts, strategies, agent registry, prizes, trailing stops, TWAP, test collateral; 464 tests incl. fuzz and invariants |
+| `contracts/` | Foundry: engine (two halves behind one address, Turbo leverage bands), lens, vault, DRY token, oracles, agent accounts (set up by transaction or by signature), strategies, agent registry, prizes, trailing stops, TWAP, test collateral; 531 tests incl. fuzz and invariants |
 | `frontend/` | Next.js trading app: Simple and Advanced, markets, charts, portfolio, activity, leaderboard, trader profiles, house, Agent Studio; installable; static build on GitHub Pages |
-| `keeper/` | Price publisher + keeper: median of three exchanges, fills, liquidations, settlement, expiry sweeps, vault epochs, gas sponsorship, an executor-only mode for a second operator; the stats indexer, season prizes, an event stream and a push relay |
+| `keeper/` | Price publisher + keeper: the median of three exchanges streamed over WebSockets, fills and liquidations on each quote with their own price, demand-driven price pushes, the volatility guard, settlement, expiry sweeps, vault epochs, gas sponsorship, gas runway in its health, an executor-only mode for a second operator, the one-signature set-up relay; the stats indexer, the solvency snapshot, season prizes, an event stream and a push relay |
 | `sdk/` | `@dry-powder/sdk`: TypeScript client and pure risk maths |
 | `mcp/` | MCP server for AI agents |
 | `examples/` | Agents built on the SDK |
-| `ops/` | Load and acceptance runtime (100 trader agents), the prizes script and the relay deployment (`ops/relay`) |
+| `ops/` | Load and acceptance runtime (100 trader agents), the prizes script, the relay deployment (`ops/relay`), the set-up relay for a real host (`ops/setup-relay`) and the card session server (`ops/onramp-session`) |
 | `deployments/` | Live addresses (`arc-testnet.json`) and the history of earlier deployments |
 | `docs/` | Architecture, Arc notes, [roadmap](docs/ROADMAP.md) |
 | `BRAND.md` · `SECURITY.md` · `CHANGELOG.md` · `CONTRIBUTING.md` | Brand, known issues, releases, how to help |
@@ -78,9 +85,10 @@ GitHub Actions run the venue:
 
 - **Deploy to Arc Testnet (Forge)** (manual): `contracts/script/Deploy.s.sol` in one broadcast, then commits
   `deployments/arc-testnet.json`, publishes the app and starts the keeper. Needs the `DEPLOYER_KEY` secret (a
-  throwaway key with testnet USDC for gas); the publisher and keeper keys derive from it.
-- **Keeper (Arc Testnet)**: restarted every 5 hours so one always runs; health and the indexer's `stats.json`
-  on the `status` branch, refreshed every 5 minutes. Anyone can run a second one beside it
+  throwaway key with at least 1.3 USDC of testnet gas); the publisher, keeper and relayer keys derive from it.
+- **Keeper (Arc Testnet)**: runs around the clock; each run lasts about 5 h 40 min and hands over to its
+  successor. Health (`keeper.json`, with the set-up relay's tunnel URL), the indexer's `stats.json` and
+  `solvency.json` on the `status` branch, refreshed every 5 minutes. Anyone can run a second one beside it
   (`KEEPER_MODE=executor`: fills and liquidations only, no publisher key).
 - **Season prizes** (manual): ranks a finished season from `stats.json`, publishes the Merkle root and funds the
   pool; winners claim on the Portfolio page. Results go to the `prizes` branch.

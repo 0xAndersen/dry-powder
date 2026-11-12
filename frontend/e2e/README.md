@@ -88,4 +88,5 @@ withdraw, stake, settle epoch, claim), `responsive` (360 / 768 px, no wallet, UR
 Step modules in `steps/` add more; `widget` (`steps/widget.mjs`) trades from `/embed/` with a builder's `?ref=` and
 checks the fill and the referral on-chain, then loads `widget.js` on a page of another site and checks the frame
 mounts, follows the card's height and ignores forged height messages.
+`signtotrade` (`steps/sign-to-trade.mjs`; the keeper's set-up relay, which `with-keeper.sh` starts on `RELAY_PORT`, default 8646, else one started in-process) counts clicks and wallet prompts from landing to a filled trade: MetaMask on another network, no wallet, and the relay down.
 Assertions read the chain directly wherever a number matters.

@@ -22,6 +22,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { BITSTAMP_WS_URL, COINBASE_WS_URL, KRAKEN_REST_URL, KRAKEN_WS_URL, makeBitstamp, makeCoinbase, makeKraken, makeMedianSource } from "./sources.mjs";
 import { makeGasSponsor } from "./sponsor.mjs";
 import { makeOperator } from "./operator.mjs";
+import { mountSetupRelay } from "./setup-relay.mjs";
 
 const env = process.env;
 const num = (k, d) => (env[k] === undefined || env[k] === "" ? d : Number(env[k]));
@@ -249,7 +250,15 @@ const sponsor = sponsorOn
   : null;
 // The sponsor runs inside the keeper's slow loop, after its gas top-ups: both send from the funder's key.
 // The guard's calls are guardian-only: GUARDIAN_KEY, or the keeper's key when the deployment made it the guardian.
-const guardian = opts.guard.enabled && env.GUARDIAN_KEY ? wallet(env.GUARDIAN_KEY) : null;
+const guardian = !opts.guard.enabled
+  ? null
+  : env.GUARDIAN_KEY
+    ? wallet(env.GUARDIAN_KEY)
+    : a.guardian && keeper && a.guardian.toLowerCase() === keeper.account.address.toLowerCase()
+      ? keeper
+      : null;
+// A guard that cannot sign would fail silently (the review's HIGH-1): say so once at start instead.
+if (opts.guard.enabled && !guardian) log("guard", `GUARD=1 but no key can sign as the deployment's guardian (${a.guardian ?? "none recorded"}): set GUARDIAN_KEY; the guard will not arm`);
 // Gas trouble (runway under RUNWAY_WARN_DAYS, a key that cannot pay for its next transaction): one log line and one
 // annotation when it starts.
 const warn = (msg) => {
@@ -270,9 +279,12 @@ const runFor = num("RUN_SECONDS", 0) * 1000;
 // The fast loop: chain head, engine events, a sweep of every market, heartbeats. Price moves do not wait for it.
 const tickMs = Math.max(250, num("TICK_MS", 1000));
 
-const healthBody = () => ({ ok: Date.now() - last.at < 60_000, last, stats: op.stats, kraken: op.krakenOk(), sources: sourceNames, ...op.health(), sponsor: sponsor?.stats ?? null, uptimeS: Math.round((Date.now() - started) / 1000) });
+// Set-up relay on PORT (POST /setup, GET /setup/health; setup-relay.mjs): SETUP_RELAY=1, default on for practice.
+const setupRelay = await mountSetupRelay({ env, pub, chain, transport, addresses: a, key, funder, log, executorOnly });
+const healthBody = () => ({ ok: Date.now() - last.at < 60_000, last, stats: op.stats, kraken: op.krakenOk(), sources: sourceNames, ...op.health(), sponsor: sponsor?.stats ?? null, relayUrl: setupRelay?.publicUrl() ?? null, uptimeS: Math.round((Date.now() - started) / 1000) });
 if (env.PORT) {
   createServer((req, res) => {
+    if (setupRelay?.serve(req, res)) return;
     res.writeHead(req.url === "/health" ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(healthBody()));
   }).listen(Number(env.PORT));
 }

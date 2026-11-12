@@ -27,9 +27,11 @@ Set them as `data-` attributes, or pass them to `mount()`. Every one is optional
 | `data-ref` | Your address | none | The referrer the card offers the trader. See [Builder fees](#builder-fees). |
 | `data-theme` | `dark` or `light` | the visitor's system setting | The card's colours. |
 
-Leverage is the trader's choice: five presets, the last one the market's maximum (1000x on BTC and ETH Turbo, 5000x
-on euro Turbo). The card shows, before the button, how far the price can move before the trade closes on its own,
-what each 1% is worth, the most it can win and lose, and the fees (in Turbo markets: none unless the trade wins).
+Leverage is the trader's choice: five presets, the last one the market's maximum for new trades right now (2000x on
+BTC and ETH Turbo at launch, lower while the keeper's guard caps them; 5000x on euro Turbo), or the trader's own
+leverage cap where that is lower. The card shows, before the button, how far the price can move before the trade
+closes on its own, what each 1% is worth, the most it can win and lose, and the fees (in Turbo markets: none unless
+the trade wins, then its leverage band's share of the profit).
 
 ### Mounting from code
 
@@ -55,7 +57,8 @@ JavaScript) and remounts if the element already holds a widget.
 
 ### Without the script
 
-The page can be framed directly; the frame then keeps whatever height you give it:
+The page can be framed directly; the frame then keeps whatever height you give it. Only the `embed/` page runs in
+another site's frame: every other page of the app refuses to.
 
 ```html
 <iframe
@@ -127,8 +130,12 @@ The page **cannot**:
 - read anything inside the card: the visitor's address, balance, amounts, what they type or choose;
 - trade, sign, approve or connect a wallet by itself. Every trade is confirmed by the visitor, after the card has shown
   what it can cost: in a browser wallet's own window, which no page can draw over, or, with the passkey wallet or
-  instant trading, inside the card. A page can draw over a frame and try to steer clicks into it, so treat instant
-  trading in a widget as you would anywhere: its key's caps (leverage and margin per order) are the limit;
+  instant trading, inside the card. A page can draw over a frame and try to steer clicks into it, so in another
+  site's frame a trade no wallet window follows takes a second click: a confirm button that arms only after 800 ms
+  and a pointer movement on it (a key press or a touch on it counts too), and never while IntersectionObserver v2
+  says something covers, fades or transforms it. A browser without IntersectionObserver v2 (Safari and Firefox
+  today) gets **Place this trade in Dry Powder** instead, which opens the trade in the app's own tab. The key's caps
+  (leverage and margin per order) still bound what instant trading can do;
 - point the card at other contracts. The app accepts deployment overrides in its address (`?engine=`, `?rpc=` and
   the others); the widget ignores them, so the card always trades the deployment its own origin is configured for;
 - send the card instructions. It acts on nothing a page posts to it.
@@ -154,7 +161,9 @@ The card uses the app's own wallets.
   app's site, so the one a trader uses in the app works in every widget, and the reverse. Most current browsers allow
   passkeys in a frame that the page delegates them to; where one does not, **Open in Dry Powder** is the way.
 - **Instant trading** (orders without a wallet pop-up, from a trading account the wallet owns) works in the card as
-  in the app: **Trade without a wallet pop-up each time** sets it up with one confirmation.
+  in the app: **Trade without a wallet pop-up each time** sets it up with one signature and no gas while the
+  venue's set-up relay is up, and with one wallet confirmation on Arc otherwise. Each trade it places in another
+  site's frame takes the second click above.
 - **Wrong network**: the card offers to switch the wallet to Arc.
 
 Browsers keep a framed page's storage separate for each site it is framed on. Inside your widget the app therefore

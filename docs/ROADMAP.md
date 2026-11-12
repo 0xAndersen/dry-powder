@@ -115,7 +115,7 @@ in `SECURITY.md`), and takes the rest as the list below.
 | # | Item | Status |
 | --- | --- | --- |
 | 59 | A key in this browser trades through your agent account: no wallet pop-up per order | Live |
-| 60 | Set up with one wallet confirmation (two before v3.1) | Live |
+| 60 | Set up with one wallet confirmation (two before v3.1), or one signature with no gas (v3.3) | Live |
 | 61 | Trade with no wallet connected once set up | Live |
 | 62 | Deposit, withdraw, top up gas, renew and revoke from one panel | Live |
 
@@ -176,7 +176,7 @@ in `SECURITY.md`), and takes the rest as the list below.
 | --- | --- | --- |
 | 94 | Deposit USDC from other chains with CCTP | Live |
 | 95 | One USDC balance across chains with Gateway | Live |
-| 96 | Card and Apple Pay on-ramp | Mainnet |
+| 96 | Card and Apple Pay on-ramp | Ready (needs a provider account) |
 
 ## 12. Economics and launch
 
@@ -191,8 +191,8 @@ in `SECURITY.md`), and takes the rest as the list below.
 
 Shipped in v3.2 on top of the list:
 
-- **Turbo markets**: EUR to 5000x, gold to 2500x, BTC and ETH to 1000x; no fee unless you win, mid-price keeper
-  fills.
+- **Turbo markets**: EUR to 5000x, gold to 2500x, BTC and ETH priced by band (from v3.3: 2000x at launch, 5000x
+  once the keeper qualifies); no fee unless you win, mid-price keeper fills.
 - **Simple and Advanced**: two apps in one. Simple is a tile per market, up or down, and one sheet with what you
   can win and lose; Advanced is the terminal.
 - **Agent Studio**: build, replay on past prices, launch and manage trend, mean-reversion and copy strategies
@@ -200,9 +200,28 @@ Shipped in v3.2 on top of the list:
 - **Exposure-based vault caps**, which let leverage rise without the vault taking more risk, and a mark that no
   longer counts losses it cannot collect.
 
-Next: the twenty improvements in the analysis that accompanies this release, led by breadth (200+ markets with
-market hours, weekend markets, baskets), capacity (hedging the vault, LP tranches) and trust (a multi-publisher
-oracle, audits, an insurance fund and a public solvency page).
+Shipped in v3.3:
+
+- **Turbo leverage by band**: BTC and ETH Turbo priced by band to 5000x, each band up keeping more of a win,
+  liquidating sooner and holding a position longer; they open at 2000x, and the 3000x and 5000x bands wait for a
+  keeper measured fast enough. A $5M cap per position, and a guardian that can cap leverage for an hour.
+- **One signature to start**: a trading key approved by one signature that the venue's relay sends, with no gas
+  and no network switch; five clicks from landing to a filled practice trade.
+- **Practice and Live**: a toggle in both headers, Practice by default and Live locked until a live deployment is
+  configured; a first visit lands in Simple, and the first trade starts at 2x with a stop at half.
+- **A keeper that acts on each quote**: prices streamed from three exchanges, fills and liquidations sent with
+  their own price, pushes only where a price is needed, gas runway in its health, a volatility guard.
+- **Card payments, a solvency page, a trade widget and wallet call bundles**: buy USDC with a card (a practice
+  deposit on testnet), check that the vault can pay every winner, put a trade card on any site, build trades in a
+  wallet (EIP-5792). The full app refuses other sites' frames, and in another site's frame the widget asks for a
+  deliberate second click before a trade no wallet window confirms.
+- **The retention layer**: Risk Desk, session checks, a weekly review, process streaks, a Today card and a
+  notification budget, each rewarding process rather than P&L.
+- **An independent review**: its findings fixed, priced or listed in `SECURITY.md`.
+
+Next: the twenty improvements in the analysis that accompanies v3.2, led by breadth (200+ markets with market
+hours, weekend markets, baskets), capacity (hedging the vault, LP tranches) and trust (a multi-publisher oracle,
+audits and an insurance fund; the public solvency page shipped in v3.3).
 
 ## Sources
 

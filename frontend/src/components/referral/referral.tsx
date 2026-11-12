@@ -14,7 +14,7 @@ import { perpEngineAbi } from "@/lib/abi";
 import { submitSetReferrer } from "@/lib/actions";
 import { UserFacingError } from "@/lib/errors";
 import { fmtBps, fmtUsdc, shortAddress } from "@/lib/format";
-import { captureReferral, referralLink, referralStore, widgetSnippet } from "@/lib/referral";
+import { captureReferral, dismissReferral, referralDismissed, referralLink, referralStore, widgetSnippet } from "@/lib/referral";
 import { writeContract, simulateContract } from "wagmi/actions";
 import { useConfig } from "wagmi";
 
@@ -45,6 +45,7 @@ export function useReferrerOf(trader: Address | undefined) {
  * or dismissed. Recording is one transaction, once; it lowers every fee and cannot be changed later.
  */
 export function ReferralPrompt() {
+  const { config: cfg } = useApp();
   const { params } = useMarketData();
   const view = useAccountView();
   const [stored, setStored] = useLocalStore(referralStore);
@@ -52,7 +53,7 @@ export function ReferralPrompt() {
   const current = useReferrerOf(trader);
   const tradeContext = useTradeContext();
   const tx = useTx();
-  if (!stored || stored.dismissed || !trader || !view.canTrade) return null;
+  if (!stored || referralDismissed(stored, cfg.chainId, cfg.network === "practice") || !trader || !view.canTrade) return null;
   if (params?.referralDiscountBps === null || params?.referralDiscountBps === undefined) return null;
   if (current === undefined || current === null || current !== zeroAddress) return tx.state.phase === "confirmed" ? <TxStatus state={tx.state} onDismiss={tx.reset} /> : null;
   if (stored.referrer.toLowerCase() === trader.toLowerCase()) return null;
@@ -74,7 +75,7 @@ export function ReferralPrompt() {
         <button type="button" className="btn btn-sm btn-primary" disabled={tx.busy} onClick={link} data-testid="referral-link">
           Link and save {fmtBps(params.referralDiscountBps)}
         </button>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setStored({ ...stored, dismissed: true })} data-testid="referral-dismiss">
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setStored(dismissReferral(stored, cfg.chainId))} data-testid="referral-dismiss">
           Not now
         </button>
       </span>

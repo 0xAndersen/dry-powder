@@ -12,6 +12,7 @@ import {
   type WalletClient,
 } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
+import { tradeFromFor, tradeFromKey } from "./chain-scope";
 import { createLocalStore } from "./storage";
 
 /**
@@ -64,13 +65,19 @@ export const sessions = createLocalStore<Session[]>("dp:sessions:v1", [], (store
   return out.slice(-20);
 });
 
-/** Where orders go from: the instant-trading account (when set up) or the wallet itself. Per owner. */
+/**
+ * Where orders go from: the instant-trading account (when set up) or the wallet itself. Per chain and owner
+ * (`${chainId}:${owner}`), like sessions, so a choice made in Practice never changes Live. Entries from before
+ * Practice and Live (keyed by owner alone) were made on the only chain the app knew then: they count for Practice.
+ */
 export const tradeFrom = createLocalStore<Record<string, "account" | "wallet">>("dp:trade-from:v1", {}, (stored) => {
   if (!stored || typeof stored !== "object") return null;
   const out: Record<string, "account" | "wallet"> = {};
   for (const [k, v] of Object.entries(stored as Record<string, unknown>)) if (v === "account" || v === "wallet") out[k.toLowerCase()] = v;
   return out;
 });
+
+export { tradeFromFor };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -94,8 +101,8 @@ export function forgetSession(target: Session): void {
   sessions.set((list) => list.filter((s) => !(s.chainId === target.chainId && same(s.factory, target.factory) && same(s.owner, target.owner))));
 }
 
-export function setTradeFrom(owner: Address, mode: "account" | "wallet"): void {
-  tradeFrom.set((map) => ({ ...map, [owner.toLowerCase()]: mode }));
+export function setTradeFrom(owner: Address, mode: "account" | "wallet", chainId: number): void {
+  tradeFrom.set((map) => ({ ...map, [tradeFromKey(chainId, owner)]: mode }));
 }
 
 export type SessionClient = WalletClient<Transport, Chain, PrivateKeyAccount> & PublicActions<Transport, Chain>;

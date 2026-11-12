@@ -1,7 +1,9 @@
 // One-signature set-up of a trading key (AgentAccountFactory.createAccountWithAgentBySig): the exact message the
 // owner signs with personal_sign (EIP-191), and the hash it ends with, built from the parameters as the factory
-// builds them (its setupMessage and setupHash views). Pure: read the owner's nonce first (`nonces(owner)` on the
-// factory). The owner signs on whatever chain the wallet is on; the hash binds the factory's chain.
+// builds them (its setupMessage and setupHash views). The message spells out the key and its policy, so the wallet
+// shows what is approved; the hash on its last line binds every parameter. Pure: read the owner's nonce first
+// (`nonces(owner)` on the factory). The owner signs on whatever chain the wallet is on; the hash binds the
+// factory's chain.
 // Tested against the vectors generated from the contract (contracts/test/fixtures/agent-setup-vectors.json); the
 // app keeps the same helper in frontend/src/lib/agent-setup.ts.
 import { encodeAbiParameters, keccak256, toHex, type Address, type Hex } from "viem";
@@ -13,8 +15,8 @@ export const AGENT_SETUP_TYPE =
 /** AgentAccountFactory.SETUP_TYPEHASH */
 export const AGENT_SETUP_TYPEHASH: Hex = keccak256(toHex(AGENT_SETUP_TYPE));
 
-/** The fixed text the owner reads: the message is this text, then the set-up hash as 0x-prefixed lowercase hex. */
-export const AGENT_SETUP_TEXT = "Dry Powder\nLet a trading key on this device trade for you. It can never withdraw.\n\nApproval ";
+/** The lines every set-up message starts with; agentSetupMessage follows them with the key, its policy and the hash. */
+export const AGENT_SETUP_TEXT = "Dry Powder\nLet this trading key trade for you. It can never withdraw.\n\n";
 
 /** What a signed set-up approves, and where. */
 export type AgentSetupParams = {
@@ -77,10 +79,49 @@ export function agentSetupHash(p: AgentSetupParams): Hex {
   );
 }
 
+/** 6-decimal `units` as the factory writes them (TextFormat.usdc): whole USDC, a fraction only when it is not zero, without trailing zeros. */
+function usdcText(units: bigint): string {
+  const whole = (units / 1_000_000n).toString();
+  const fraction = units % 1_000_000n;
+  return fraction === 0n ? whole : `${whole}.${fraction.toString().padStart(6, "0").replace(/0+$/, "")}`;
+}
+
+/**
+ * Unix time as the factory writes it (TextFormat.utcMinute): the UTC minute it falls in, "YYYY-MM-DD HH:MM", the
+ * year in full after 9999. Howard Hinnant's civil_from_days, in bigints so that every uint64 works.
+ */
+function utcMinuteText(timestamp: bigint): string {
+  const z = timestamp / 86_400n + 719_468n; // days since 0000-03-01
+  const era = z / 146_097n;
+  const doe = z - era * 146_097n; // day of the era
+  const yoe = (doe - doe / 1_460n + doe / 36_524n - doe / 146_096n) / 365n; // year of the era
+  const doy = doe - (365n * yoe + yoe / 4n - yoe / 100n); // day of the year from March 1
+  const mp = (5n * doy + 2n) / 153n; // month from March
+  const day = doy - (153n * mp + 2n) / 5n + 1n;
+  const month = mp < 10n ? mp + 3n : mp - 9n;
+  const year = era * 400n + yoe + (month <= 2n ? 1n : 0n);
+  const minute = (timestamp % 86_400n) / 60n;
+  const two = (n: bigint) => n.toString().padStart(2, "0");
+  return `${year.toString().padStart(4, "0")}-${two(month)}-${two(day)} ${two(minute / 60n)}:${two(minute % 60n)}`;
+}
+
 /**
  * AgentAccountFactory.setupMessage: the exact text the owner signs with personal_sign (EIP-191), for example
- * `walletClient.signMessage({ account: owner, message })`. Wallets show it as it is, and sign it on any chain.
+ * `walletClient.signMessage({ account: owner, message })`. Wallets show it as it is, and sign it on any chain:
+ *
+ *   Dry Powder
+ *   Let this trading key trade for you. It can never withdraw.
+ *
+ *   Key: 0xc68aad2a509e650e735a7f78fcbb20d3dd9113ee
+ *   Up to 50x and 500 USDC an order
+ *   Until 2025-10-16 08:53 UTC
+ *
+ *   Approval 0xe6d8a33db78830853b4406b951a60ae58e71ccec5d691081a0d15e831e0d4287
  */
 export function agentSetupMessage(p: AgentSetupParams): string {
-  return AGENT_SETUP_TEXT + agentSetupHash(p);
+  const hash = agentSetupHash(p); // refuses anything the contract cannot take
+  const leverage = uint("maxLeverage", p.maxLeverage, 16);
+  const margin = usdcText(uint("maxMargin", p.maxMargin, 128));
+  const until = utcMinuteText(uint("expiry", p.expiry, 64));
+  return `${AGENT_SETUP_TEXT}Key: ${p.agent.toLowerCase()}\nUp to ${leverage}x and ${margin} USDC an order\nUntil ${until} UTC\n\nApproval ${hash}`;
 }

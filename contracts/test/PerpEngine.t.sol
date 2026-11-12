@@ -27,7 +27,7 @@ contract PerpEngineTest is Base {
         assertEq(address(engine.rewardToken()), address(house));
         assertEq(engine.owner(), owner);
         assertEq(usdc.allowance(address(engine), address(vault)), type(uint256).max);
-        assertEq(engine.MAX_LEVERAGE(), 5000);
+        assertEq(engine.MAX_LEVERAGE(), 10_000);
         assertEq(engine.DIRECT_MAX_LEVERAGE(), 100);
         assertEq(engine.LIQUIDATION_THRESHOLD_BPS(), 9_000);
         assertEq(engine.REBATE_NOTIONAL_BPS(), 100);

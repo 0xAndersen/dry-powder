@@ -42,9 +42,8 @@ export default async function run({ step, browser, read, addresses, WEB_URL, KRA
 
   try {
     await step("retention: a new trader in Simple starts with the Risk Desk's limits on; lowering the loss limit is instant, raising it waits 24 hours", async () => {
+      // A first visit lands in Simple, unasked (no chooser).
       await p.goto(`${WEB_URL}/simple/`);
-      await t("mode-chooser").waitFor({ timeout: 20_000 });
-      await t("choose-simple").click();
       await connect();
       // Practice money, through the first trade sheet like a new trader would.
       await t("simple-tile-BTC-USD").click();
@@ -97,6 +96,8 @@ export default async function run({ step, browser, read, addresses, WEB_URL, KRA
       await t("simple-tile-BTC-USD").click();
       await t("simple-trade").waitFor({ timeout: 5_000 });
       await t("simple-up").click();
+      // A first trade starts at 2x; the loss-limit step below counts on 10x.
+      await t("simple-lev-10").click();
       await t("simple-place").filter({ hasText: /^Up with/ }).waitFor({ timeout: 20_000 });
       await t("simple-place").click();
       await t("simple-position-BTC-USD").waitFor({ timeout: 45_000 });

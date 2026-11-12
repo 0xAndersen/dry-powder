@@ -1339,6 +1339,35 @@
     color: var(--color-panel);
   }
 
+  /* The Advanced header holds the nav, both switches and the wallet: narrower segments until the widest screens. */
+  .mode-switch[data-tight] > button {
+    padding: 0 0.5rem;
+  }
+
+  /* From 1680 px: at 1536 the network status and the passkey word come in, and full segments would not fit. */
+  @media (min-width: 105rem) {
+    .mode-switch[data-tight] > button {
+      padding: 0 0.75rem;
+    }
+  }
+
+  /* Between the laptop breakpoints the nav fills the Advanced header: Simple / Advanced shows only the way out. */
+  @media (min-width: 64rem) and (max-width: 79.99rem) {
+    .mode-switch[data-tight="collapse"] {
+      border-color: transparent;
+      background: transparent;
+      padding: 0;
+    }
+
+    .mode-switch[data-tight="collapse"] > button[aria-pressed="true"] {
+      display: none;
+    }
+
+    .mode-switch[data-tight="collapse"] > button:hover {
+      color: var(--color-text);
+    }
+  }
+
   /* Market tile: flat paper, a hairline, and the price as the loudest thing in it. */
   .s-tile {
     display: flex;
@@ -1359,6 +1388,47 @@
 
   .s-tile:active {
     transform: scale(0.985);
+  }
+
+  .s-tile-main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 0;
+    text-align: left;
+  }
+
+  /* Up / Down straight from the tile: one tap picks the market and the side. */
+  .s-tile-dirs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.375rem;
+    margin-top: 0.15rem;
+  }
+
+  .s-tile-dir {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
+    height: 2.1rem;
+    border-radius: 10px;
+    border: 1px solid var(--color-line);
+    background: var(--color-raised);
+    color: var(--color-text);
+    font-size: 0.8125rem;
+    font-weight: 650;
+    transition: border-color 120ms, color 120ms;
+  }
+
+  .s-tile-dir[data-dir="up"]:hover {
+    border-color: var(--color-long);
+    color: var(--color-long);
+  }
+
+  .s-tile-dir[data-dir="down"]:hover {
+    border-color: var(--color-short);
+    color: var(--color-short);
   }
 
   /* Turbo: the one loud mark on a tile is its leverage. */
@@ -1461,7 +1531,6 @@
     border: 1px solid var(--color-line);
     cursor: not-allowed;
   }
-
   .fuse-spark {
     animation: fuse-spark 1.4s ease-in-out infinite;
   }
@@ -1552,5 +1621,85 @@
     height: 3.25rem;
     border-radius: 14px;
     font-size: 1.1875rem;
+  }
+}
+
+/* ─────────────────────────────── Practice and Live ───────────────────────────────
+   Practice dollars wear one calm mark wherever money shows: a dashed violet pill with a hollow coin. Violet because
+   every other hue already means something here (blue acts, green and red are up, down, profit and loss, amber and
+   orange are risk). Live wears no mark: it is the real thing. */
+:root {
+  --color-practice: #b6a3ff;
+}
+
+:root[data-ui="simple"] {
+  --color-practice: #6a4fd6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-ui="simple"]:not([data-theme="light"]) {
+    --color-practice: #b6a3ff;
+  }
+}
+
+:root[data-ui="simple"][data-theme="dark"] {
+  --color-practice: #b6a3ff;
+}
+
+@layer components {
+  .practice-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    height: 1.25rem;
+    padding: 0 0.5rem;
+    border: 1px dashed color-mix(in srgb, var(--color-practice) 65%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-practice) 9%, transparent);
+    color: var(--color-practice);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+
+  .practice-mark::before {
+    content: "";
+    width: 0.45rem;
+    height: 0.45rem;
+    border: 1.5px solid currentColor;
+    border-radius: 999px;
+    flex: none;
+  }
+
+  .practice-mark[data-compact] {
+    width: 1.25rem;
+    padding: 0;
+    justify-content: center;
+  }
+
+  /* The Practice | Live toggle: the mode switch's shape; Practice selected wears the practice colour. */
+  .net-switch > button[data-net="practice"][aria-pressed="true"] {
+    background: color-mix(in srgb, var(--color-practice) 16%, transparent);
+    color: var(--color-practice);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-practice) 60%, transparent);
+  }
+
+  .net-switch > button[data-locked] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    color: var(--color-faint);
+  }
+
+  /* One line in the trade sheet when the next step needs gas. */
+  .gas-line {
+    padding: 0.55rem 0.75rem;
+    border: 1px solid color-mix(in srgb, var(--color-warn) 45%, var(--color-line));
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--color-warn) 7%, transparent);
+    font-size: 0.8125rem;
+    color: var(--color-text);
   }
 }

@@ -31,7 +31,7 @@ import { staticBaseUrl } from "@/lib/nav";
 import { PASSKEY_CONNECTOR_ID } from "@/lib/passkey-wallet";
 import { valuePosition } from "@/lib/position";
 import { prefs } from "@/lib/prefs";
-import { referralStore } from "@/lib/referral";
+import { dismissReferral, referralDismissed, referralStore } from "@/lib/referral";
 import { tradeSettings } from "@/lib/storage";
 
 /**
@@ -209,7 +209,7 @@ function EmbedTrade({ instrument, wanted, fullApp }: { instrument: Instrument; w
   const current = useReferrerOf(trader);
   const discount = params?.referralDiscountBps ?? null;
   const referrer =
-    stored && !stored.dismissed && trader && view.canTrade && discount !== null && current === zeroAddress && stored.referrer.toLowerCase() !== trader.toLowerCase()
+    stored && !referralDismissed(stored, cfg.chainId, cfg.network === "practice") && trader && view.canTrade && discount !== null && current === zeroAddress && stored.referrer.toLowerCase() !== trader.toLowerCase()
       ? stored.referrer
       : null;
 
@@ -301,7 +301,7 @@ function EmbedTrade({ instrument, wanted, fullApp }: { instrument: Instrument; w
         <p className="text-xs text-muted" data-testid="embed-referral">
           This trade also links <span className="num text-text">{shortAddress(referrer)}</span> as your referrer, once and for good: you pay {fmtBps(discount ?? 0n)} less on every
           fee.{" "}
-          <button type="button" className="underline underline-offset-2 hover:text-text" onClick={() => stored && setStored({ ...stored, dismissed: true })} data-testid="embed-referral-skip">
+          <button type="button" className="underline underline-offset-2 hover:text-text" onClick={() => stored && setStored(dismissReferral(stored, cfg.chainId))} data-testid="embed-referral-skip">
             Don&apos;t link
           </button>
         </p>

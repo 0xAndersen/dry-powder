@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fillsAtMid, gapsBracket, isExpired, isLiquidatable, triggered } from "../src/operator.mjs";
+import { fillsAtMid, gapsBracket, inHold, isExpired, isLiquidatable, triggered } from "../src/operator.mjs";
 import { FEEDS, quoteToPrice } from "../src/feeds.mjs";
 
 const px = (bid, ask) => ({ bid: BigInt(bid), ask: BigInt(ask), mid: BigInt((bid + ask) / 2) });
@@ -79,6 +79,17 @@ test("liquidation price semantics match the lens", () => {
   assert.equal(isLiquidatable(true, 90n, 90n), true);
   assert.equal(isLiquidatable(false, 110n, 110n), true);
   assert.equal(isLiquidatable(false, 110n, 109n), false);
+});
+
+test("v3.3: the lens prices liquidation at the band's threshold; exits wait out the minimum hold", () => {
+  // 5000x long at 100,000 on 10 of margin, in the 80% band: the lens says 99,984 (90% would be 99,982).
+  const e18 = 10n ** 18n;
+  assert.equal(isLiquidatable(true, 99_984n * e18, 99_985n * e18), false);
+  assert.equal(isLiquidatable(true, 99_984n * e18, 99_984n * e18), true);
+  // Held 10 s from openedAt 1,000: a close waits through 1,009 and goes from 1,010.
+  assert.equal(inHold({ holdUntil: 1_010n }, 1_009), true);
+  assert.equal(inHold({ holdUntil: 1_010n }, 1_010), false);
+  assert.equal(inHold({}, 5), false, "a lens from before v3.3 has no hold");
 });
 
 test("quote to oracle price: mid, conf = max(half spread, 1 bp)", () => {

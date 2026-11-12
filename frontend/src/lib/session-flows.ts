@@ -106,7 +106,7 @@ export async function enableInstantTrading(ctx: SessionFlowContext, policy: Sess
 
   const session: Session = { ...draft, expiry, status: "active" };
   saveSession(session);
-  setTradeFrom(owner, "account");
+  setTradeFrom(owner, "account", cfg.chainId);
 
   if (cfg.collateralIsTest) {
     const balance = await readContract(wagmi, { address: cfg.usdc, abi: erc20Abi, functionName: "balanceOf", args: [account], chainId: cfg.chainId });
@@ -175,7 +175,7 @@ export async function revokeInstantTrading(ctx: SessionFlowContext, session: Ses
     // Returning dust is best effort; the key is revoked either way.
   }
   forgetSession(session);
-  setTradeFrom(owner, "wallet");
+  setTradeFrom(owner, "wallet", cfg.chainId);
 }
 
 /** Moves collateral from the wallet into the trading account. One wallet confirmation. */

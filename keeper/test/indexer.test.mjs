@@ -296,9 +296,13 @@ function view(id, { rate = 0n, longOi = 0n, shortOi = 0n, mid = 0n, hasPrice = t
       feeMode: 0,
       lastFundingTime: 0n,
       expiry: 0n,
+      bandCount: 0,
+      guardLeverage: 0,
+      guardUntil: 0n,
       feedId: id,
       quoteFeedId: ZERO32,
       maxOiPerSide: usd(5_000_000),
+      maxPositionSize: 0n,
       skewScale: usd(1_000_000),
       longOi,
       shortOi,
@@ -313,6 +317,8 @@ function view(id, { rate = 0n, longOi = 0n, shortOi = 0n, mid = 0n, hasPrice = t
     fundingRate: rate,
     hasPrice,
     price: { mid, bid: mid, ask: mid, publishTime: 0n },
+    bands: [],
+    maxLeverageNow: 1000n,
   };
 }
 // 10% a year, per second, in 1e18.

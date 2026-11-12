@@ -1,6 +1,6 @@
-// Pure maths and rules for v3.2, the same as the engine's and the Strategies contract's (and the SDK's): margin,
-// liquidation, settlement in both fee models, margin removal, strategy configs and their validation, and what
-// each contract error means. No network.
+// Pure maths and rules for v3.3, the same as the engine's and the Strategies contract's (and the SDK's): margin,
+// leverage bands and the terms they give a position, liquidation, settlement in both fee models, margin removal,
+// strategy configs and their validation, and what each contract error means. No network.
 
 export const BPS = 10_000n;
 export const DIRECT_MAX_LEVERAGE = 100;
@@ -12,13 +12,40 @@ const max = (a, b) => (a > b ? a : b);
 /** Margin for a size at a leverage, rounded up so the leverage is never exceeded. */
 export const marginFor = (size, leverage) => ceilDiv(size * 100n, BigInt(Math.round(leverage * 100)));
 
-/** Mid price at which losses plus funding reach 90% of margin; 0n never (a long), null already. */
-export function liquidationPrice(entry, margin, size, isLong, fundingOwed = 0n) {
+/** Mid price at which losses plus funding reach the position's threshold (`thresholdBps` of margin: 90% by
+ *  default, its leverage band's in a banded market); 0n never (a long), null already. */
+export function liquidationPrice(entry, margin, size, isLong, fundingOwed = 0n, thresholdBps = 9_000n) {
   if (size === 0n || entry === 0n) return null;
-  const room = (margin * 9_000n) / BPS - fundingOwed;
+  const room = (margin * BigInt(thresholdBps)) / BPS - fundingOwed;
   if (room <= 0n) return null;
   if (isLong) return room >= size ? 0n : ceilDiv(entry * (size - room), size);
   return (entry * (size + room)) / size;
+}
+
+/**
+ * The band (EngineLens `bands`, numbers) a position of `size` on `margin` falls in: the first whose top reaches its
+ * leverage `ceil(size / margin)`, else the top band (PerpEngineBase._applyBand). Null without bands.
+ */
+export function bandFor(bands, size, margin) {
+  if (!bands?.length || margin <= 0n) return null;
+  const leverage = ceilDiv(size, margin);
+  return bands.find((b) => BigInt(b.maxLeverage) >= leverage) ?? bands[bands.length - 1];
+}
+
+/**
+ * The terms (liquidationThresholdBps, profitShareBps before any discount, minHold seconds) a position has once an open
+ * leaves it at `size` on `margin`: its band's, or for a position already `held` (its terms before) the stricter of
+ * each. Without bands: `held`'s, else 90%, `defaultShareBps`, no hold.
+ */
+export function positionTerms(bands, size, margin, { held = null, defaultShareBps = 2_000 } = {}) {
+  const base = held ?? { liquidationThresholdBps: 9_000, profitShareBps: Number(defaultShareBps), minHold: 0 };
+  const b = bandFor(bands, size, margin);
+  if (!b) return { ...base };
+  return {
+    liquidationThresholdBps: Math.min(base.liquidationThresholdBps, Number(b.liquidationThresholdBps)),
+    profitShareBps: Math.max(base.profitShareBps, Number(b.profitShareBps)),
+    minHold: Math.max(base.minHold, Number(b.minHold)),
+  };
 }
 
 /** PnL from the price move alone, rounded against the trader (PositionMath.pricePnl). */
@@ -169,11 +196,14 @@ export const ERROR_HINTS = {
   InsufficientMargin: "what stays could not cover the loss at the exit price plus the initial margin: take out less",
   PriceNotAfterOpen: "needs a price newer than the position's last open or top-up: try again in a few seconds",
   OraclePriceStale: "the on-chain price is too old right now: try again shortly",
-  LeverageOutOfRange: "leverage outside 1x to the market's limit (margin removal stops at 100x)",
+  LeverageOutOfRange: "leverage outside 1x to the market's limit, or above the guardian's temporary cap (dp_markets maxLeverageNow); margin removal stops at 100x",
   MarginTooLow: "margin below the engine's minimum",
   PositionInProfit: "margin cannot be added while the position is in profit",
   PositionExists: "the trader holds the other side of this market: close it first",
   InvalidTrigger: "a take-profit must be on the profit side and a stop-loss on the loss side of the current price",
+  HoldNotOver: "the position is inside its minimum hold (10 s above 1000x in BTC and ETH Turbo): the close order waits on the book and fills once the hold is over",
+  PositionTooLarge: "the position would be larger than the market's cap on one position (5M USDC of notional in Turbo)",
+  NotGuardian: "only the engine's guardian or owner can cap a market's leverage",
   VaultOiCapExceeded: "the house vault's exposure cap is reached: try a smaller size",
   MarketOiCapExceeded: "the market's open-interest cap for this side is reached",
   ReferrerAlreadySet: "a referrer is already set: it can be set once",

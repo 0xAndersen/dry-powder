@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { useReadContracts } from "wagmi";
 import { AppLink } from "@/components/app-link";
+import { PracticeMark } from "@/components/network/practice-mark";
 import { useAppConfig } from "@/components/providers";
 import { EpochCard } from "@/components/house/epoch-card";
 import { HouseMetrics } from "@/components/house/house-metrics";
@@ -126,6 +127,7 @@ export function HouseScreen() {
   return (
     <div className="flex flex-col gap-2">
       <div className="px-1 pb-1 pt-3 sm:pt-4">
+        <PracticeMark className="mb-2" />
         <h1 className="wide text-2xl font-semibold leading-tight sm:text-[2rem]">The house takes the other side of every trade</h1>
         <p className="mt-2 max-w-[70ch] text-muted">
           Deposit into the vault to own a share of the house. It collects trader losses and fees and pays trader profits, so

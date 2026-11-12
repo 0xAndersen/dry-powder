@@ -1,17 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { useApp } from "@/components/providers";
 import { InstantTradingSheet } from "@/components/instant-trading";
+import { PracticeStart } from "@/components/onboarding/sign-to-trade";
 import { SettingsSheet } from "@/components/settings-sheet";
-import { ModeChooser } from "@/components/simple/mode-chooser";
+import { NetworkToggle } from "@/components/network/network-toggle";
+import { PracticeMark } from "@/components/network/practice-mark";
 import { ModeSwitch } from "@/components/simple/mode-switch";
 import { ReferralPrompt } from "@/components/referral/referral";
 import { MoneyPanelRetention } from "@/components/retention/money-panel";
 import { TodayCard } from "@/components/retention/today-card";
+import { GasLine, useGasForNextStep } from "@/components/simple/gas-line";
 import { PositionCard } from "@/components/simple/position-card";
+import { TradeResult, TradeReviewSheet, useTradeResult, type TradeResultData } from "@/components/simple/trade-result";
 import { TradeSheet } from "@/components/simple/trade-sheet";
 import { ShareSheet } from "@/components/social/share-sheet";
 import { TxStatus } from "@/components/tx-status";
@@ -27,7 +31,7 @@ import { useChainNow, useMarketData } from "@/hooks/use-market-data";
 import { useRiskLimits } from "@/hooks/use-risk-limits";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTx } from "@/hooks/use-tx";
-import { useAccountView } from "@/hooks/use-wallet";
+import { useAccountView, useWallet } from "@/hooks/use-wallet";
 import { TEST_MINT_AMOUNT, submitTestMint } from "@/lib/actions";
 import { UserFacingError } from "@/lib/errors";
 import { closeFlow } from "@/lib/flows";
@@ -40,7 +44,6 @@ import { SIMPLE_CATEGORIES, simpleCategory, simpleName, type SimpleCategory } fr
 import { follows, nicknameOf } from "@/lib/social";
 import { tradeSettings } from "@/lib/storage";
 import { toast } from "@/lib/toasts";
-import { uiMode } from "@/lib/ui-mode";
 
 function Wordmark() {
   return (
@@ -65,6 +68,7 @@ export function SimpleScreen() {
   const searchParams = useSearchParams();
   const chainNow = useChainNow(5_000);
   const view = useAccountView();
+  const wallet = useWallet();
   const trading = useTradingAccount();
   const account = useAccountData(view.address);
   const feed = useLogFeed({ enabled: view.address !== undefined, trader: view.address, lookbackSeconds: 6 * 3_600 });
@@ -73,20 +77,35 @@ export function SimpleScreen() {
   const tx = useTx({ autoDismissMs: 12_000 });
   const [settings] = useLocalStore(tradeSettings);
   const [followList] = useLocalStore(follows);
-  const [mode] = useLocalStore(uiMode);
   const sym = cfg.collateralSymbol;
 
   const [category, setCategory] = useState<SimpleCategory | "all">("all");
   const [open, setOpen] = useState<Instrument | null>(null);
+  // A tile's Up or Down opens the sheet with that side chosen.
+  const [openDir, setOpenDir] = useState<"up" | "down" | null>(null);
+  const openTrade = (instrument: Instrument, dir: "up" | "down" | null) => {
+    setOpenDir(dir);
+    setOpen(instrument);
+  };
   const [panel, setPanel] = useState<null | "account" | "instant" | "settings">(null);
   const [share, setShare] = useState<TradeCard | null>(null);
+  // A close, in net terms, once; after a loss the next step offered is a review, never another trade.
+  const closed = useTradeResult(feed, view.watching ? undefined : view.address, params?.executionFee, params?.maxProfitMultiple ?? 10n);
+  const [review, setReview] = useState<TradeResultData | null>(null);
+  // Who pays for the hero's "Get practice money": without gas it shows the gas line instead of failing.
+  const payer = view.watching ? undefined : view.instant ? trading.session?.agent : wallet.connected ? wallet.address : undefined;
+  const gas = useGasForNextStep(payer);
 
-  // ?m=BTC-USD opens that market's sheet (links from elsewhere, the share card).
+  // ?m=BTC-USD opens that market's sheet (links from elsewhere, the share card), once: closed, or closed by a trade,
+  // it stays closed when the market list refreshes (it used to open again over the new trade's card).
   const wanted = searchParams.get("m");
+  const openedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!wanted || open) return;
+    if (!wanted || open || openedFor.current === wanted) return;
     const hit = findBySlug(instruments, wanted);
-    if (hit) setOpen(hit);
+    if (!hit) return;
+    openedFor.current = wanted;
+    openTrade(hit, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted, instruments]);
 
@@ -132,15 +151,21 @@ export function SimpleScreen() {
   return (
     <div className="min-h-dvh pb-16" data-testid="simple">
       <header className="sticky top-0 z-30 border-b border-line bg-bg/90 backdrop-blur" style={{ paddingTop: "env(safe-area-inset-top)" }}>
-        <div className="mx-auto flex h-14 max-w-[1080px] items-center justify-between gap-3 px-4">
+        {/* Phones and small tablets: the wordmark and the wallet on one row, Practice | Live and Simple | Advanced on
+            the next (one row needs about 720 px before signing in). */}
+        <div className="mx-auto flex max-w-[1080px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 md:h-14 md:flex-nowrap md:py-0">
           <Wordmark />
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="order-3 flex w-full items-center justify-between gap-2 md:order-2 md:ml-auto md:w-auto md:justify-end">
+            <NetworkToggle />
+            <ModeSwitch current="simple" />
+          </div>
+          <div className="order-2 ml-auto flex min-w-0 items-center gap-2 md:order-3 md:ml-0">
             {view.canTrade && balance !== undefined ? (
-              <button type="button" className="s-num hidden h-9 items-center rounded-full border border-line bg-panel px-3 text-sm sm:inline-flex" onClick={() => setPanel("account")} data-testid="simple-balance">
+              <button type="button" className="s-num hidden h-9 items-center gap-2 rounded-full border border-line bg-panel px-3 text-sm lg:inline-flex" onClick={() => setPanel("account")} data-testid="simple-balance">
                 {fmtUsdc(balance)} {sym}
+                <PracticeMark compact />
               </button>
             ) : null}
-            <ModeSwitch current="simple" />
             <WalletButton />
           </div>
         </div>
@@ -155,22 +180,43 @@ export function SimpleScreen() {
             Pick a market, choose how much to put in, and see exactly what you can win or lose before you trade.
           </p>
           {view.canTrade && balance !== undefined ? (
-            <div className="mt-4 flex flex-wrap items-center gap-2 sm:hidden">
+            <div className="mt-4 flex flex-wrap items-center gap-2 lg:hidden">
               <button type="button" className="s-num h-9 rounded-full border border-line bg-panel px-3 text-sm" onClick={() => setPanel("account")}>
                 {fmtUsdc(balance)} {sym}
               </button>
+              <PracticeMark />
             </div>
           ) : null}
           {view.canTrade && balance === 0n && positions.length === 0 && cfg.collateralIsTest ? (
-            <button type="button" className="mt-4 h-11 rounded-full bg-text px-5 text-sm font-semibold text-panel" onClick={getPractice} disabled={tx.busy} data-testid="simple-hero-practice">
-              Get {fmtUsdc(TEST_MINT_AMOUNT, 0)} practice {sym}
-            </button>
+            gas.short && payer ? (
+              <div className="mt-4 max-w-[36rem]">
+                <GasLine address={payer} payer={view.instant ? "key" : "wallet"} onTopUpKey={() => setPanel("instant")} testId="simple-hero-gas" />
+              </div>
+            ) : (
+              <button type="button" className="mt-4 h-11 rounded-full bg-text px-5 text-sm font-semibold text-panel" onClick={getPractice} disabled={tx.busy} data-testid="simple-hero-practice">
+                Get {fmtUsdc(TEST_MINT_AMOUNT, 0)} practice {sym}
+              </button>
+            )
           ) : null}
           {tx.state.phase !== "idle" ? <TxStatus state={tx.state} onDismiss={tx.reset} className="mt-4" /> : null}
+          {/* Where a first visit lands (there is no chooser): Start practicing, and Try it without a wallet. */}
+          <PracticeStart placement="hero" />
           <div className="mt-4 empty:hidden">
             <ReferralPrompt />
           </div>
         </section>
+
+        {closed.result ? (
+          <TradeResult
+            data={closed.result}
+            instrument={byId.get(closed.result.trade.marketId.toLowerCase())}
+            onReview={() => {
+              setReview(closed.result);
+              closed.acknowledge();
+            }}
+            onDone={closed.acknowledge}
+          />
+        ) : null}
 
         {positions.length > 0 ? (
           <section className="pb-6" aria-labelledby="simple-positions">
@@ -251,28 +297,37 @@ export function SimpleScreen() {
                 const change = day?.change ?? null;
                 const live = price?.status === "live" || price?.status === "awaiting";
                 return (
-                  <button key={i.id} type="button" className="s-tile" onClick={() => setOpen(i)} data-testid={`simple-tile-${marketSlug(i)}`}>
-                    <span className="s-name truncate text-[0.9375rem]">{simpleName(i)}</span>
-                    {(() => {
-                      const text = price?.display !== null && price?.display !== undefined ? fmtNum(price.display, i.priceDecimals) : "—";
-                      return <span className={`s-display truncate ${text.length > 9 ? "text-[1.125rem] sm:text-[1.375rem]" : "text-[1.375rem] sm:text-[1.625rem]"}`}>{text}</span>;
-                    })()}
-                    <span className="flex items-baseline justify-between gap-2">
-                      <span className={`s-num truncate text-xs ${!live ? "text-muted" : change === null ? "text-muted" : change >= 0 ? "text-long" : "text-short"}`}>
-                        {!live ? "Closed now" : change === null ? "Today: —" : `${change >= 0 ? "+" : "−"}${Math.abs(change * 100).toFixed(2)}% today`}
+                  <div key={i.id} className="s-tile">
+                    <button type="button" className="s-tile-main" onClick={() => openTrade(i, null)} data-testid={`simple-tile-${marketSlug(i)}`}>
+                      <span className="s-name truncate text-[0.9375rem]">{simpleName(i)}</span>
+                      {(() => {
+                        const text = price?.display !== null && price?.display !== undefined ? fmtNum(price.display, i.priceDecimals) : "—";
+                        return <span className={`s-display truncate ${text.length > 9 ? "text-[1.125rem] sm:text-[1.375rem]" : "text-[1.375rem] sm:text-[1.625rem]"}`}>{text}</span>;
+                      })()}
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className={`s-num truncate text-xs ${!live ? "text-muted" : change === null ? "text-muted" : change >= 0 ? "text-long" : "text-short"}`}>
+                          {!live ? "Closed now" : change === null ? "Today: —" : `${change >= 0 ? "+" : "−"}${Math.abs(change * 100).toFixed(2)}% today`}
+                        </span>
+                        <span className={`s-num shrink-0 text-2xs ${i.upside ? "s-turbo" : "text-muted"}`} title={`Up to ${i.maxLeverage}x`}>
+                          {i.maxLeverage}x
+                        </span>
                       </span>
-                      <span className={`s-num shrink-0 text-2xs ${i.upside ? "s-turbo" : "text-muted"}`} title={`Up to ${i.maxLeverage}x`}>
-                        {i.maxLeverage}x
-                      </span>
-                    </span>
-                    <Sparkline values={day?.closes ?? null} width={210} height={30} tone={change === null ? "flat" : change >= 0 ? "up" : "down"} className="mt-1 max-w-full" />
-                  </button>
+                      <Sparkline values={day?.closes ?? null} width={210} height={30} tone={change === null ? "flat" : change >= 0 ? "up" : "down"} className="mt-1 max-w-full" />
+                    </button>
+                    <div className="s-tile-dirs" role="group" aria-label={`Up or down on ${simpleName(i)}`}>
+                      {(["up", "down"] as const).map((dir) => (
+                        <button key={dir} type="button" className="s-tile-dir" data-dir={dir} onClick={() => openTrade(i, dir)} data-testid={`simple-tile-${dir}-${marketSlug(i)}`}>
+                          <span aria-hidden="true">{dir === "up" ? "▲" : "▼"}</span> {dir === "up" ? "Up" : "Down"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 );
               })}
             </div>
           )}
           <p className="mt-6 text-center text-xs text-muted">
-            Practice money on Arc Testnet. Want order types, charts and agents?{" "}
+            {cfg.network === "practice" ? "Practice dollars on Arc Testnet." : "Real USDC on Arc."} Want order types, charts and agents?{" "}
             <AppLink route="trade" className="underline underline-offset-2 hover:text-text">
               Open Advanced
             </AppLink>
@@ -284,6 +339,7 @@ export function SimpleScreen() {
       {open ? (
         <TradeSheet
           instrument={open}
+          start={{ dir: openDir }}
           lossLimit={lossLimit}
           onClose={() => setOpen(null)}
           onPlaced={(message) => {
@@ -302,6 +358,7 @@ export function SimpleScreen() {
             <p className="s-display text-[2.25rem]">
               {balance !== undefined ? fmtUsdc(balance) : "—"} <span className="text-base font-medium text-muted">{sym}</span>
             </p>
+            <PracticeMark className="self-start" />
             <p className="text-sm text-muted">
               {view.instant
                 ? "In your trading account. Trades go out without a wallet pop-up."
@@ -332,7 +389,7 @@ export function SimpleScreen() {
         </Sheet>
       ) : null}
       {share && view.address ? <ShareSheet card={share} title="Share this trade" text={shareText(share)} link={profileLink(view.address)} onClose={() => setShare(null)} /> : null}
-      {mode === null ? <ModeChooser /> : null}
+      {review ? <TradeReviewSheet data={review} instrument={byId.get(review.trade.marketId.toLowerCase())} onClose={() => setReview(null)} /> : null}
     </div>
   );
 }

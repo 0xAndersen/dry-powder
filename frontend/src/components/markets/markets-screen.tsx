@@ -1,11 +1,13 @@
 "use client";
 
 import { Fragment, useDeferredValue, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { FundingOiPanel } from "@/components/market-history/funding-oi-panel";
 import { Tip } from "@/components/tip";
 import { Sparkline } from "@/components/ui/sparkline";
+import { useAppNavigate } from "@/hooks/use-app-navigate";
 import { useDayStatsMany, type DayView } from "@/hooks/use-day-stats";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { useChainNow, useMarketData, type MarketPrice } from "@/hooks/use-market-data";
@@ -438,6 +440,7 @@ function HistoryToggle({ instrument, open, onToggle, className = "" }: { instrum
 }
 
 function TableRow({ href, instrument: i, price, day, starred, chainNow, volume, historyOpen, onToggleHistory }: RowProps) {
+  const nav = useAppNavigate();
   const change = day?.change ?? null;
   const total = i.longOi + i.shortOi;
   return (
@@ -445,7 +448,7 @@ function TableRow({ href, instrument: i, price, day, starred, chainNow, volume, 
       className="cursor-pointer hover:bg-raised/40"
       onClick={(event) => {
         if ((event.target as HTMLElement).closest("a,button")) return;
-        window.location.assign(href);
+        nav.open(href);
       }}
       data-testid={`market-row-${i.symbol}`}
     >
@@ -454,9 +457,9 @@ function TableRow({ href, instrument: i, price, day, starred, chainNow, volume, 
       </td>
       <td>
         <span className="flex items-center gap-2">
-          <a href={href} className="wide text-[0.8125rem] font-semibold hover:text-accent">
+          <Link href={href} className="wide text-[0.8125rem] font-semibold hover:text-accent">
             {i.symbol}
-          </a>
+          </Link>
           <Status instrument={i} price={price} chainNow={chainNow} />
         </span>
         <span className="block max-w-[16rem] truncate text-xs text-faint">
@@ -480,9 +483,9 @@ function TableRow({ href, instrument: i, price, day, starred, chainNow, volume, 
       <td className="r">
         <span className="inline-flex items-center gap-1">
           <HistoryToggle instrument={i} open={historyOpen} onToggle={onToggleHistory} />
-          <a href={href} className="btn btn-sm" aria-label={`Trade ${i.symbol}`}>
+          <Link href={href} className="btn btn-sm" aria-label={`Trade ${i.symbol}`}>
             Trade
-          </a>
+          </Link>
         </span>
       </td>
     </tr>
@@ -499,9 +502,9 @@ function MarketCard({ href, instrument: i, price, day, starred, chainNow, volume
         <div className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             {/* The link covers the card; the star stays above it. */}
-            <a href={href} className="wide text-[0.9375rem] font-semibold after:absolute after:inset-0 after:content-['']">
+            <Link href={href} className="wide text-[0.9375rem] font-semibold after:absolute after:inset-0 after:content-['']">
               {i.symbol}
-            </a>
+            </Link>
             <Status instrument={i} price={price} chainNow={chainNow} />
           </span>
           <span className="block truncate text-xs text-faint">{i.name}</span>

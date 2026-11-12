@@ -24,13 +24,11 @@ type AppContextValue = {
   rpcUrls: readonly string[];
 };
 
-/** Public Arc Testnet RPCs (docs.arc.io) used when the configured one fails. */
-const ARC_TESTNET_FALLBACK_RPCS = [
-  "https://rpc.testnet.arc.io",
-  "https://rpc.quicknode.testnet.arc.io",
-  "https://rpc.drpc.testnet.arc.io",
-  "https://rpc.blockdaemon.testnet.arc.io",
-];
+/** Public Arc RPCs (docs.arc.io) used when the configured one fails, by chain: Arc Testnet, then Arc mainnet. */
+const ARC_FALLBACK_RPCS: Record<number, readonly string[]> = {
+  5042002: ["https://rpc.testnet.arc.io", "https://rpc.quicknode.testnet.arc.io", "https://rpc.drpc.testnet.arc.io", "https://rpc.blockdaemon.testnet.arc.io"],
+  5042: ["https://rpc.mainnet.arc.io"],
+};
 
 const AppContext = createContext<AppContextValue | null>(null);
 
@@ -52,26 +50,25 @@ export function isChainRead(query: Query): boolean {
   return typeof head === "string" && CHAIN_READ_KEYS.has(head);
 }
 
+/**
+ * The chain, wallets, reads and prices for one deployment. Created once per mount: the config gate keys it by
+ * Practice or Live, so switching builds a fresh set on the other chain.
+ */
 export function Providers({ config, children }: { config: RuntimeConfig; children: ReactNode }) {
   const chain = useMemo(() => buildChain(config), [config]);
-  const rpcUrls = useMemo(
-    () => [config.rpcUrl, ...(chain.id === 5042002 ? ARC_TESTNET_FALLBACK_RPCS : [])].filter((u, i, all) => all.indexOf(u) === i),
-    [config.rpcUrl, chain.id],
-  );
+  const rpcUrls = useMemo(() => [config.rpcUrl, ...(ARC_FALLBACK_RPCS[chain.id] ?? [])].filter((u, i, all) => all.indexOf(u) === i), [config.rpcUrl, chain.id]);
 
   const [wagmiConfig] = useState(() =>
     createConfig({
       chains: [chain],
-      // The browser wallet stays first (screens that "connect a wallet" use connectors[0]); the passkey wallet is
-      // reached through the sign-in sheet.
+      // Screens sign in through useSignIn(): the browser wallet directly when it is the trader's way in, otherwise
+      // the sign-in sheet (passkey, browser wallet, practice on this device).
       connectors: [injected({ shimDisconnect: true }), passkeyConnector({ describe: passkeyDescriber(config) })],
       // Reads issued in the same tick travel in one JSON-RPC batch; no Multicall deployment is assumed.
-      // The configured RPC first; on Arc Testnet the other public providers take over if it fails.
+      // The configured RPC first; on Arc the other public providers take over if it fails.
       transports: {
         [chain.id]: fallback(
-          [config.rpcUrl, ...(chain.id === 5042002 ? ARC_TESTNET_FALLBACK_RPCS : [])]
-            .filter((u, i, all) => all.indexOf(u) === i)
-            .map((u) => http(u, { batch: { wait: 12 }, retryCount: 1 })),
+          rpcUrls.map((u) => http(u, { batch: { wait: 12 }, retryCount: 1 })),
           { rank: false },
         ),
       },

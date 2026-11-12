@@ -155,6 +155,8 @@ export type TransferStatus = "attesting" | "forwarding" | "claimable" | "done" |
 /** A burn this browser started, kept until it has arrived on Arc so it survives a reload. */
 export type PendingTransfer = {
   burnTx: Hex;
+  /** The Arc chain it goes to (Practice or Live). Missing on transfers from before Live existed: Arc Testnet. */
+  destChainId?: number;
   sourceChainId: number;
   sourceDomain: number;
   /** What was asked to arrive (6 decimals). */

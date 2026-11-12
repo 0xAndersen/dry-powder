@@ -16,7 +16,7 @@ import { useWallet } from "@/hooks/use-wallet";
 import { testUSDCAbi } from "@/lib/abi";
 import { erc20Abi } from "@/lib/abis-extra";
 import { TEST_MINT_AMOUNT } from "@/lib/actions";
-import { cctpTransfers, claimOnArc, fetchFees, markClaimed, refreshTransfer, sourceUsdcBalance, startCctpDeposit, type Eip1193 } from "@/lib/cctp";
+import { cctpTransfers, transfersTo, claimOnArc, fetchFees, markClaimed, refreshTransfer, sourceUsdcBalance, startCctpDeposit, type Eip1193 } from "@/lib/cctp";
 import { CCTP, CCTP_SOURCES, planBurn, sourceByChainId, type BurnPlan, type PendingTransfer } from "@/lib/cctp-core";
 import { humanizeError, UserFacingError } from "@/lib/errors";
 import { fmtUsdc, parseAmount, shortAddress, USDC_DECIMALS } from "@/lib/format";
@@ -86,7 +86,9 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
   const trading = useTradingAccount();
   const tx = useTx({ autoDismissMs: 12_000 });
   const [tab, setTab] = useState<FundsTab>(initialTab);
-  const [transfers] = useLocalStore(cctpTransfers);
+  const [allTransfers] = useLocalStore(cctpTransfers);
+  // This network's transfers only: a Practice burn never shows, or gets claimed, in Live.
+  const transfers = useMemo(() => transfersTo(allTransfers, cfg.chainId, cfg.network === "practice"), [allTransfers, cfg.chainId, cfg.network]);
   const sym = cfg.collateralSymbol;
 
   const gas = useBalance({ address: wallet.address, chainId: cfg.chainId, query: { enabled: wallet.connected, refetchInterval: 4_000 } });

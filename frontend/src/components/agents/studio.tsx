@@ -4,6 +4,7 @@ import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type Key
 import { useConfig, useReadContracts } from "wagmi";
 import { getAddress, isAddress, type Address } from "viem";
 import { AppLink } from "@/components/app-link";
+import { useEligibility } from "@/components/network/eligibility";
 import { useApp } from "@/components/providers";
 import { Tip } from "@/components/tip";
 import { TxStatus } from "@/components/tx-status";
@@ -14,6 +15,7 @@ import { useTx } from "@/hooks/use-tx";
 import { useWallet } from "@/hooks/use-wallet";
 import { testUSDCAbi } from "@/lib/abi";
 import { runBacktest, type BtConfig, type BtFees } from "@/lib/backtest";
+import { ELIGIBILITY_ABOVE } from "@/lib/first-trade";
 import { USDC_DECIMALS, fmtPercent, fmtUsdc, parseAmount, priceToNum, shortAddress, toInputString, usdcToNum } from "@/lib/format";
 import { groupInstruments } from "@/lib/instruments";
 import { prefs } from "@/lib/prefs";
@@ -36,6 +38,7 @@ import {
 import { launchStrategy, launchSteps, strategyName, type LaunchPlan } from "@/lib/strategy-actions";
 import { BacktestPanel } from "./backtest-panel";
 import { CopyPreview } from "./copy-preview";
+import { RunLive } from "./run-live";
 
 /** Opens the studio on the copy template, following `leader` (from the directory or a link). */
 export type StudioPrefill = { leader: Address; marketId?: string | null; nonce: number };
@@ -245,6 +248,9 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
   const { instruments, prices, params } = useMarketData();
   const now = useChainNow(5_000);
   const [preferences] = useLocalStore(prefs);
+  const eligibility = useEligibility();
+  // The trader's own cap; in Live, also 1000x until leverage above it is earned (agents get no way around it).
+  const leverageCap = eligibility.applies && !eligibility.eligible ? Math.min(preferences.maxLeverage ?? ELIGIBILITY_ABOVE, ELIGIBILITY_ABOVE) : preferences.maxLeverage;
   const tx = useTx();
   const id = useId();
   const sym = cfg.collateralSymbol;
@@ -254,7 +260,7 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
   const [marketId, setMarketId] = useState<string | null>(null);
   const instrument = useMemo(() => (marketId ? tradable.find((i) => i.id.toLowerCase() === marketId.toLowerCase()) : undefined), [tradable, marketId]);
   const [form, setForm] = useState<Form | null>(null);
-  const opts = { minMargin: params?.minMargin, maxLeverage: preferences.maxLeverage };
+  const opts = { minMargin: params?.minMargin, maxLeverage: leverageCap };
 
   // First market: BTC-USD where there is one.
   useEffect(() => {
@@ -294,10 +300,10 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
   const strategies = useAccountStrategies(account);
   const issueList = useMemo(() => {
     if (!draft) return [];
-    const list = validateDraft(draft, { market: instrument ?? null, minMargin: params?.minMargin ?? 0n, now, account: account ?? null, personalMaxLeverage: preferences.maxLeverage, collateralSymbol: sym });
+    const list = validateDraft(draft, { market: instrument ?? null, minMargin: params?.minMargin ?? 0n, now, account: account ?? null, personalMaxLeverage: leverageCap, collateralSymbol: sym });
     if (parsed?.leaderTyped) list.unshift({ field: "leader", message: "That is not an address" });
     return list;
-  }, [draft, parsed?.leaderTyped, instrument, params?.minMargin, Math.floor(now / 30), account, preferences.maxLeverage, sym]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draft, parsed?.leaderTyped, instrument, params?.minMargin, Math.floor(now / 30), account, leverageCap, sym]); // eslint-disable-line react-hooks/exhaustive-deps
   const bad = new Set<DraftField>(issueList.map((i) => i.field));
   const defaults = instrument ? formFrom(defaultsFor(kind, instrument, opts), form?.leader ?? "") : null;
   const isDefault = !!form && !!defaults && JSON.stringify({ ...form, leader: "" }) === JSON.stringify({ ...defaults, leader: "" });
@@ -570,7 +576,7 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
               <legend className="mb-2 text-xs font-semibold text-text">Risk</legend>
               <div className="grid grid-cols-2 gap-2">
                 <Field id={fid("margin")} label={kind === "copy" ? "Most margin per order" : "Margin per entry"} unit={sym} value={form.margin} onChange={(v) => set({ margin: v })} invalid={bad.has("margin")} testId="studio-margin" />
-                <Field id={fid("lev")} label="Leverage" unit={`x, max ${Math.min(instrument.maxLeverage, preferences.maxLeverage ?? instrument.maxLeverage)}`} value={form.leverage} onChange={(v) => set({ leverage: v })} invalid={bad.has("leverage")} testId="studio-leverage" />
+                <Field id={fid("lev")} label="Leverage" unit={`x, max ${Math.min(instrument.maxLeverage, leverageCap ?? instrument.maxLeverage)}`} value={form.leverage} onChange={(v) => set({ leverage: v })} invalid={bad.has("leverage")} testId="studio-leverage" />
                 <Field id={fid("sl")} label="Stop-loss" unit="%" placeholder="off" value={form.stop} onChange={(v) => set({ stop: v })} invalid={bad.has("stopLossBps")} testId="studio-stop" tip="Placed with each new position, this far from its entry (0.1% to 50%). Leave empty for none." />
                 <Field id={fid("tp")} label="Take-profit" unit="%" placeholder="off" value={form.target} onChange={(v) => set({ target: v })} invalid={bad.has("takeProfitBps")} testId="studio-target" tip="Placed with each new position; it must be wider than the slippage bound. Leave empty for none." />
                 <Field id={fid("slip")} label="Slippage bound" unit="%" value={form.slippage} onChange={(v) => set({ slippage: v })} invalid={bad.has("slippageBps")} testId="studio-slippage" tip="The worst fill an order accepts, from the price when it is placed (up to 5%)." />
@@ -700,6 +706,19 @@ export function AgentStudio({ account, accountKnown, prefill }: { account: Addre
               <TxStatus state={tx.state} onDismiss={tx.reset} className="mt-2" />
             </>
           )}
+          <RunLive
+            kind={kind}
+            symbol={instrument.symbol}
+            form={form}
+            onLoad={(saved) => {
+              const target = tradable.find((i) => i.symbol === saved.symbol);
+              if (!target) return;
+              const k = saved.kind as StrategyKind;
+              setKind(k);
+              setMarketId(target.id);
+              setForm({ ...formFrom(defaultsFor(k, target, opts)), ...(saved.form as Partial<Form>) });
+            }}
+          />
         </div>
       ) : null}
     </section>

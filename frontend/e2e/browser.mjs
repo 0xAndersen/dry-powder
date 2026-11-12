@@ -31,18 +31,30 @@ function findChromium() {
   return ["chrome-linux64", "chrome-linux"].map((sub) => join(root, dir, sub, "chrome")).find((p) => existsSync(p));
 }
 
-export const walletScript = (address = UI_TRADER.address, rpc = RPC_URL) => `
+/**
+ * The injected wallet. Everything it does not answer itself goes to anvil, which also answers personal_sign for its
+ * unlocked accounts. Options (steps/sign-to-trade.mjs): `chainId` the network the wallet says it is on; `signer`
+ * answers personal_sign through a `__dpWalletSign(messageHex, address)` binding (a fresh key held by the test, which
+ * anvil does not have); `record` reports every request to a `__dpWalletCall(method)` binding; `permissions: false`
+ * makes it a wallet without wallet_requestPermissions (as MetaMask Mobile), so its connect prompt is
+ * eth_requestAccounts.
+ */
+export const walletScript = (address = UI_TRADER.address, rpc = RPC_URL, { chainId = "0x7a69", signer = false, record = false, permissions = true } = {}) => `
   window.ethereum = {
     isMetaMask: true,
     _l: {},
     on(e, f) { (this._l[e] ||= []).push(f); },
     removeListener() {},
     async request({ method, params }) {
+      const unsupported = ${permissions ? "false" : 'method === "wallet_requestPermissions"'};
+      ${record ? "if (window.__dpWalletCall) await window.__dpWalletCall(unsupported ? method + ':unsupported' : method);" : ""}
+      if (unsupported) { const e = new Error("The requested method is not supported by this wallet."); e.code = 4200; throw e; }
       if (method === "eth_requestAccounts" || method === "eth_accounts") return ["${address}"];
-      if (method === "eth_chainId") return "0x7a69";
+      if (method === "eth_chainId") return "${chainId}";
       if (method === "wallet_switchEthereumChain" || method === "wallet_addEthereumChain") return null;
       if (method === "wallet_requestPermissions" || method === "wallet_getPermissions") return [{ parentCapability: "eth_accounts" }];
       if (method === "wallet_revokePermissions") return null;
+      ${signer ? 'if (method === "personal_sign") return window.__dpWalletSign(params[0], params[1]);' : ""}
       const r = await fetch("${rpc}", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: Date.now(), method, params: params || [] }) });
       const j = await r.json();
       if (j.error) { const e = new Error(j.error.message); e.code = j.error.code; e.data = j.error.data; throw e; }

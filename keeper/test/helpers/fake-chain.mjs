@@ -30,12 +30,14 @@ export function marketView({ symbol, key, turbo = false, maxLeverage = 1000, pri
   };
 }
 
-export function positionView({ market, trader, isLong = true, entry, margin, size, lp, openedAt = Math.floor(Date.now() / 1000) - 30 }) {
+/** A lens PositionView; `minHold` (v3.3) holds its exits for that many seconds from `openedAt` (`holdUntil`). */
+export function positionView({ market, trader, isLong = true, entry, margin, size, lp, openedAt = Math.floor(Date.now() / 1000) - 30, minHold = 0 }) {
   return {
     key: keccak256(encodeAbiParameters([{ type: "address" }, { type: "bytes32" }], [trader, market.id])),
-    position: { margin: usd(margin), size: usd(size), entryPrice: px18(entry), isLong, priceId: market.id, trader, openedAt: BigInt(openedAt), tpOrderId: 0n, slOrderId: 0n, closeOrderId: 0n, entryFundingIndex: 0n },
+    position: { margin: usd(margin), size: usd(size), entryPrice: px18(entry), isLong, priceId: market.id, trader, openedAt: BigInt(openedAt), tpOrderId: 0n, slOrderId: 0n, closeOrderId: 0n, minHold, entryFundingIndex: 0n },
     fundingOwed: 0n,
     liquidationPrice: px18(lp),
+    holdUntil: BigInt(openedAt + minHold),
   };
 }
 

@@ -7,7 +7,8 @@ import { SettingsSheet } from "@/components/settings-sheet";
 import { useMarketData } from "@/hooks/use-market-data";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { fmtNum } from "@/lib/format";
-import { currentRoute, hrefFor, stickyQuery, type Route } from "@/lib/nav";
+import { useAppNavigate } from "@/hooks/use-app-navigate";
+import { currentRoute, type Route } from "@/lib/nav";
 import { toggleWatch, watchlist } from "@/lib/social";
 
 /** Commands the trade screen listens for (it owns the ticket). */
@@ -19,12 +20,9 @@ export function sendTradeCommand(command: TradeCommand): void {
 
 type Item = { id: string; label: string; hint?: string; group: string; keywords?: string; run: () => void };
 
-function go(route: Route, params: Record<string, string | null> = {}): void {
-  window.location.assign(hrefFor(route, stickyQuery(new URLSearchParams(window.location.search), params)));
-}
-
 /** Ctrl/⌘ K: jump to any market or page, place a side, close, open settings. */
 export function CommandPalette() {
+  const { go } = useAppNavigate();
   const pathname = usePathname();
   const route = currentRoute(pathname);
   const { instruments, prices } = useMarketData();
@@ -112,7 +110,7 @@ export function CommandPalette() {
       { id: "instant", label: "Instant trading", hint: "no wallet pop-up per order", group: "App", keywords: "session key one click", run: () => setSheet("instant") },
     );
     return out;
-  }, [route, currentSymbol, instruments, prices, favourites]);
+  }, [route, currentSymbol, instruments, prices, favourites, go]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

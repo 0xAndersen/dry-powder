@@ -9,6 +9,7 @@ import { useApp } from "@/components/providers";
 import { HelpButton } from "@/components/help-sheet";
 import { StatusSheet } from "@/components/status-sheet";
 import { SettingsButton } from "@/components/settings-sheet";
+import { NetworkToggle } from "@/components/network/network-toggle";
 import { ModeSwitch } from "@/components/simple/mode-switch";
 import { WalletButton } from "@/components/wallet-button";
 import { useKeeperStatus } from "@/hooks/use-keeper-status";
@@ -37,7 +38,8 @@ function Wordmark() {
         <rect x="6.5" y="12.25" width="11" height="5.25" rx="1.5" fill="var(--color-accent)" />
         <path d="M6.5 9.25h11" stroke="var(--color-text)" strokeWidth="1.25" strokeLinecap="round" strokeDasharray="1.5 2.25" opacity="0.55" />
       </svg>
-      <span className="wide text-[1.0625rem] leading-none lg:hidden min-[1680px]:inline">Dry Powder</span>
+      {/* Phones and small tablets show the mark alone: the header row also holds Practice | Live and the wallet. */}
+      <span className="wide hidden text-[1.0625rem] leading-none md:inline lg:hidden min-[1680px]:inline">Dry Powder</span>
     </AppLink>
   );
 }
@@ -133,12 +135,13 @@ function WatchControl() {
 
   if (view.watching && view.address) {
     return (
-      <div className="watch-badge" role="status">
+      <div className="watch-badge" role="status" title={`Watching ${view.address}`}>
         <span className="hidden sm:inline">Watching</span>
         <span className="sm:hidden" aria-hidden="true">
           {"◉"}
         </span>
-        <span className="num">{shortAddress(view.address)}</span>
+        {/* Under 400 px the header has no room for the address beside the network toggle and the wallet button. */}
+        <span className="num max-[399px]:sr-only">{shortAddress(view.address)}</span>
         <button type="button" className="ml-0.5 hover:text-text" aria-label="Stop watching this account" onClick={() => view.watch(null)}>
           {"✕"}
         </button>
@@ -149,11 +152,10 @@ function WatchControl() {
   return (
     <div className="relative" ref={rootRef}>
       <button type="button" className="btn btn-ghost h-8 px-1.5 sm:px-2" aria-label="Watch an account" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)}>
-        <svg className="sm:hidden" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+        <svg className="min-[1680px]:hidden" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
           <path d="M1.5 9s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5Z" fill="none" stroke="currentColor" strokeWidth="1.5" />
           <circle cx="9" cy="9" r="2.2" fill="currentColor" />
         </svg>
-        <span className="hidden sm:inline min-[1680px]:hidden">Watch</span>
         <span className="hidden min-[1680px]:inline">Watch an account</span>
       </button>
       {open ? (
@@ -210,10 +212,10 @@ export function Header() {
                 key={item.route}
                 route={item.route}
                 aria-current={active ? "page" : undefined}
-                className={`relative flex items-center whitespace-nowrap px-2 text-sm font-medium 2xl:px-3 ${active ? "text-text" : "text-muted hover:text-text"}`}
+                className={`relative flex items-center whitespace-nowrap px-1.5 text-[0.8125rem] font-medium xl:px-2 xl:text-sm 2xl:px-3 ${active ? "text-text" : "text-muted hover:text-text"}`}
               >
                 {item.label}
-                {active ? <span aria-hidden="true" className="absolute inset-x-2 bottom-0 h-0.5 bg-accent 2xl:inset-x-3" /> : null}
+                {active ? <span aria-hidden="true" className="absolute inset-x-1.5 bottom-0 h-0.5 bg-accent xl:inset-x-2 2xl:inset-x-3" /> : null}
               </AppLink>
             );
           })}
@@ -228,11 +230,12 @@ export function Header() {
             </span>
           ) : null}
           <NetworkStatus />
-          <ModeSwitch current="advanced" className="hidden sm:inline-grid" />
+          <NetworkToggle tight />
+          <ModeSwitch current="advanced" className="hidden sm:inline-grid" tight />
           <WatchControl />
           <HelpButton className="hidden sm:inline-flex" />
           <SettingsButton className="hidden sm:inline-flex" />
-          <WalletButton />
+          <WalletButton tight />
         </div>
       </div>
     </header>

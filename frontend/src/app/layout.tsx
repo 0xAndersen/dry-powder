@@ -7,7 +7,7 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import "./globals.css";
-import { IS_STATIC_BUILD, rawFromEnv, readRuntimeConfig, type RuntimeConfigResult } from "@/lib/config";
+import { IS_STATIC_BUILD, rawNetworksFromEnv, readNetworks, type NetworkSetResult } from "@/lib/config";
 import { ConfigGate } from "@/components/config-gate";
 import { Shell } from "@/components/shell";
 
@@ -43,11 +43,12 @@ export const viewport: Viewport = {
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   // Server build: contract addresses come from the container environment on every request, never from the
-  // build. Static build: nothing is known here; the browser loads config.json.
-  let server: RuntimeConfigResult | null = null;
+  // build (LIVE_-prefixed variables name a live deployment). Static build: nothing is known here; the browser loads
+  // config.json.
+  let server: NetworkSetResult | null = null;
   if (!IS_STATIC_BUILD) {
     await connection();
-    server = readRuntimeConfig(rawFromEnv(process.env));
+    server = readNetworks(rawNetworksFromEnv(process.env));
   }
 
   return (

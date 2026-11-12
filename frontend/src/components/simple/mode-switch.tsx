@@ -1,24 +1,35 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
+import { useAppNavigate } from "@/hooks/use-app-navigate";
 import { useLocalStore } from "@/hooks/use-local-store";
-import { hrefFor, stickyQuery } from "@/lib/nav";
 import { MODE_HOME, uiMode, type UiMode } from "@/lib/ui-mode";
 
-/** Simple / Advanced. Remembers the choice and goes to that mode's home. */
-export function ModeSwitch({ current, className = "" }: { current: UiMode; className?: string }) {
+const LABEL: Record<UiMode, string> = { simple: "Simple", advanced: "Advanced" };
+
+/**
+ * Simple / Advanced. Remembers the choice and goes to that mode's home, without a page load. `tight` (the Advanced
+ * header): narrower segments below the widest screens, and between the laptop breakpoints, where the nav takes the
+ * room, only the way out ("Simple") shows.
+ */
+export function ModeSwitch({ current, className = "", tight = false }: { current: UiMode; className?: string; tight?: boolean }) {
   const [, setMode] = useLocalStore(uiMode);
-  const searchParams = useSearchParams();
+  const nav = useAppNavigate();
   const go = (mode: UiMode) => {
     setMode(mode);
-    if (mode === current) return;
-    window.location.assign(hrefFor(MODE_HOME[mode], stickyQuery(new URLSearchParams(searchParams.toString()))));
+    if (mode !== current) nav.go(MODE_HOME[mode]);
   };
   return (
-    <div className={`mode-switch ${className}`} role="group" aria-label="Trading mode" data-testid="mode-switch">
+    <div className={`mode-switch ${className}`} role="group" aria-label="Simple or Advanced" data-tight={tight ? "collapse" : undefined} data-testid="mode-switch">
       {(["simple", "advanced"] as const).map((mode) => (
-        <button key={mode} type="button" aria-pressed={current === mode} onClick={() => go(mode)} data-testid={`mode-${mode}`}>
-          {mode === "simple" ? "Simple" : "Advanced"}
+        <button
+          key={mode}
+          type="button"
+          aria-pressed={current === mode}
+          title={current === mode ? undefined : `Switch to ${LABEL[mode]}`}
+          onClick={() => go(mode)}
+          data-testid={`mode-${mode}`}
+        >
+          {LABEL[mode]}
         </button>
       ))}
     </div>

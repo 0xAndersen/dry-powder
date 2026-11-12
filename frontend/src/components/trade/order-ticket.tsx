@@ -2,7 +2,9 @@
 
 import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
-import { useConnect, useReadContract, useSwitchChain } from "wagmi";
+import { useReadContract, useSwitchChain } from "wagmi";
+import { EligibilitySheet, useEligibility } from "@/components/network/eligibility";
+import { PracticeMark } from "@/components/network/practice-mark";
 import { useApp } from "@/components/providers";
 import { ConfirmDialog, type ConfirmLine } from "@/components/trade/confirm-dialog";
 import { CostBySize } from "@/components/trade/cost-by-size";
@@ -12,17 +14,19 @@ import type { AccountData, PositionView } from "@/hooks/use-account-data";
 import { useTradeContext } from "@/hooks/use-action-context";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { useMarketData, type MarketPrice } from "@/hooks/use-market-data";
+import { useSignIn } from "@/hooks/use-sign-in";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTwaps } from "@/hooks/use-twap";
 import { useTx } from "@/hooks/use-tx";
 import { useWallet, type AccountView } from "@/hooks/use-wallet";
 import { perpEngineAbi } from "@/lib/abi";
 import { marketableTrigger, type OpenRequest } from "@/lib/actions";
-import { UserFacingError } from "@/lib/errors";
+import { UserFacingError, humanizeError } from "@/lib/errors";
+import { leverageCeiling } from "@/lib/first-trade";
 import { closeFlow, openFlow, waitFor } from "@/lib/flows";
 import { PRICE_DECIMALS, USDC_DECIMALS, fmtAge, fmtBps, fmtPercent, fmtPrice, fmtQty, fmtUsdc, numToPrice, parseAmount, toInputString } from "@/lib/format";
 import { isExpired, isSettled, type Instrument } from "@/lib/instruments";
-import { BPS, DIRECT_MAX_LEVERAGE, ONE, absDiff, addedExposure, baseFee, ceilDiv, ladderFill, ladderPrices, liquidationPrice, maxOpenFee, mergedPosition, needsKeeperOrders, notionalOf, pricePnl, profitCapPrice, ratio, unitsOf } from "@/lib/math";
+import { BPS, DIRECT_MAX_LEVERAGE, ONE, absDiff, addedExposure, bandTermsLine, baseFee, ceilDiv, ladderFill, ladderPrices, liquidationPrice, maxOpenFee, mergedPosition, needsKeeperOrders, notionalOf, positionTerms, pricePnl, profitCapPrice, ratio, unitsOf } from "@/lib/math";
 import { valuePosition } from "@/lib/position";
 import { prefs } from "@/lib/prefs";
 import { MAX_SCALE_ORDERS, scaleFlow, splitLadder } from "@/lib/scale";
@@ -58,7 +62,7 @@ type ExpiryKey = (typeof EXPIRY_CHOICES)[number]["key"];
 
 /** Kept back when "Max" is used, so later execution fees stay covered. */
 const SLIPPAGE_PRESETS = [10, 30, 100] as const;
-const LEVERAGE_PRESETS = [2, 5, 10, 25, 50, 100, 250, 500, 1000] as const;
+const LEVERAGE_PRESETS = [2, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000] as const;
 /** Slider steps; above 100x max leverage the slider is logarithmic so 1x-10x keeps its resolution. */
 const SLIDER_STEPS = 1000;
 const levToSlider = (lev: number, max: number) =>
@@ -177,7 +181,7 @@ export const OrderTicket = forwardRef<
   const { config: cfg, chain } = useApp();
   const { params, error: paramsError } = useMarketData();
   const wallet = useWallet();
-  const { connect, connectors, isPending: connecting } = useConnect();
+  const { signIn, connecting, error: signInError } = useSignIn();
   const { switchChain, isPending: switching } = useSwitchChain();
   const tx = useTx({ autoDismissMs: 12000 });
   const actionContext = useTradeContext();
@@ -219,8 +223,12 @@ export const OrderTicket = forwardRef<
   const sizeInputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  // The market's maximum, or the trader's own lower cap from Settings.
-  const maxLeverage = preferences.maxLeverage !== null ? Math.max(1, Math.min(instrument.maxLeverage, preferences.maxLeverage)) : instrument.maxLeverage;
+  // The market's maximum for new trades right now (the guardian may cap it for a while), or the trader's own lower
+  // cap from Settings; in Live, 1000x until leverage above it is earned (an eligibility, not a reward).
+  const eligibility = useEligibility();
+  const [eligibilityOpen, setEligibilityOpen] = useState(false);
+  const ownMaxLeverage = preferences.maxLeverage !== null ? Math.max(1, Math.min(instrument.maxLeverageNow, preferences.maxLeverage)) : instrument.maxLeverageNow;
+  const maxLeverage = leverageCeiling({ live: eligibility.applies, marketMax: instrument.maxLeverageNow, personalCap: preferences.maxLeverage, eligible: eligibility.eligible });
   const sideWord = isLong ? "long" : "short";
   const expired = isExpired(instrument, chainNow);
   const settled = isSettled(instrument);
@@ -440,7 +448,14 @@ export const OrderTicket = forwardRef<
   const feeCeiling = upside ? 0n : params && size !== null && margin !== null ? maxOpenFee(size, params.baseFeeBps, params.maxSkewFeeBps, margin) : null;
   const feeBase = upside ? 0n : params && size !== null && margin !== null ? baseFee(size, params.baseFeeBps, margin) : null;
   const openFee = size !== null && size > 0n ? (upside ? 0n : (feeQuote.data ?? legacyFeeQuote.data ?? null)) : null;
-  const profitShareBps = upside ? (params?.profitShareBps ?? 2_000n) : 0n;
+  // v3.3: the terms of the leverage band the order puts the position in (the merged position's when it adds to one,
+  // keeping the stricter of each): the liquidation threshold, the house's share of a win, the minimum hold.
+  const addsTo = position && position.position.isLong === isLong ? position : undefined;
+  const terms = positionTerms(instrument.bands, (size ?? 0n) + (addsTo?.position.size ?? 0n), (margin ?? 0n) + (addsTo?.position.margin ?? 0n), {
+    held: addsTo ? { liquidationThresholdBps: Number(addsTo.liquidationThresholdBps), profitShareBps: Number(addsTo.profitShareBps), minHold: addsTo.position.minHold } : null,
+    defaultShareBps: Number(params?.profitShareBps ?? 2_000n),
+  });
+  const profitShareBps = upside ? BigInt(terms.profitShareBps) : 0n;
   const skewFee = openFee !== null && feeBase !== null && openFee > feeBase ? openFee - feeBase : 0n;
   // A ladder escrows every order's fees; fills after the first move the brackets and refund theirs.
   const executionCount = twapPlan ? twapPlan.slices : (brackets + (keeperOrder ? 1 : 0)) * (scalePlan ? scalePlan.length : 1);
@@ -457,7 +472,7 @@ export const OrderTicket = forwardRef<
         : null;
   const expectedCost = margin !== null && openFee !== null && executionFees !== null ? margin + openFee + executionFees : null;
 
-  const liq = entry && margin !== null && size !== null && size > 0n ? liquidationPrice(entry, margin, size, isLong) : null;
+  const liq = entry && margin !== null && size !== null && size > 0n ? liquidationPrice(entry, margin, size, isLong, 0n, terms.liquidationThresholdBps) : null;
   const capPrice = entry && margin !== null && size !== null && size > 0n && params ? profitCapPrice(entry, margin, size, isLong, params.maxProfitMultiple) : null;
   const maxProfit = margin !== null && params ? margin * params.maxProfitMultiple : null;
   /** In an Upside market, what a win at the cap pays after the house's share. */
@@ -497,9 +512,13 @@ export const OrderTicket = forwardRef<
     levX10 < 10
       ? "Leverage starts at 1x"
       : levX10 > maxLeverage * 10
-        ? maxLeverage < instrument.maxLeverage
-          ? `Your own cap is ${maxLeverage}x (Settings)`
-          : `${instrument.symbol} allows up to ${maxLeverage}x`
+        ? maxLeverage < ownMaxLeverage
+          ? `Above ${maxLeverage}x needs eligibility in Live`
+          : maxLeverage < instrument.maxLeverageNow
+            ? `Your own cap is ${maxLeverage}x (Settings)`
+            : instrument.maxLeverageNow < instrument.maxLeverage
+              ? `${instrument.symbol} is capped at ${instrument.maxLeverageNow}x for now (up to ${instrument.maxLeverage}x otherwise)`
+              : `${instrument.symbol} allows up to ${maxLeverage}x`
         : null;
   const limitError = kind === "market" || limitText.trim() === "" ? null : !limitPrice ? "Enter a price greater than zero" : null;
   // Order expiry needs a v3.2 engine (which also has the Upside profit share).
@@ -580,7 +599,7 @@ export const OrderTicket = forwardRef<
   );
   const merged =
     sameSide && position && entry && size !== null && margin !== null && size > 0n ? mergedPosition(position.position, size, margin, entry) : null;
-  const mergedLiq = merged ? liquidationPrice(merged.entryPrice, merged.margin, merged.size, isLong, position?.fundingOwed ?? 0n) : null;
+  const mergedLiq = merged ? liquidationPrice(merged.entryPrice, merged.margin, merged.size, isLong, position?.fundingOwed ?? 0n, terms.liquidationThresholdBps) : null;
   const mergedLiqDistance = merged && mergedLiq !== null && mergedLiq > 0n && price.mark ? ratio(absDiff(price.mark, mergedLiq), price.mark) : null;
 
   const blocking: string | null = (() => {
@@ -867,11 +886,17 @@ export const OrderTicket = forwardRef<
       </button>
     );
   } else if (!view.instant && !wallet.connected) {
-    const connector = connectors[0];
     button = (
-      <button type="button" className="btn btn-primary btn-lg" disabled={connecting || !connector} onClick={() => connector && connect({ connector, chainId: chain.id })}>
-        {connecting ? "Connecting" : "Connect wallet to trade"}
-      </button>
+      <>
+        <button type="button" className="btn btn-primary btn-lg" disabled={connecting} onClick={signIn} data-testid="ticket-sign-in">
+          {connecting ? "Connecting" : "Connect wallet to trade"}
+        </button>
+        {signInError ? (
+          <p role="alert" className="mt-1.5 text-xs text-short">
+            {humanizeError(signInError)}
+          </p>
+        ) : null}
+      </>
     );
   } else if (!view.instant && wallet.wrongNetwork) {
     button = (
@@ -1331,9 +1356,25 @@ export const OrderTicket = forwardRef<
             ))}
           </div>
           {levError ? <p className="mt-1 text-xs text-short">{levError}</p> : null}
+          {maxLeverage < ownMaxLeverage ? (
+            <p className="mt-1 text-xs text-muted" data-testid="ticket-eligibility">
+              Above {maxLeverage}x is an eligibility in Live: a short knowledge check, then it opens 24 hours later.{" "}
+              {eligibility.state.state === "pending" ? null : (
+                <button type="button" className="link" onClick={() => setEligibilityOpen(true)}>
+                  Take the check
+                </button>
+              )}
+            </p>
+          ) : null}
+          {eligibilityOpen ? <EligibilitySheet onClose={() => setEligibilityOpen(false)} /> : null}
+          {!levError && leverage > 1000 && liqDistance !== null && liqDistance > 0 ? (
+            <p className="mt-1.5 text-xs font-medium text-warn" data-testid="band-terms">
+              {bandTermsLine(leverage, liqDistance, upside ? Number(profitShareBps) : null, terms.minHold)}
+            </p>
+          ) : null}
           {!levError && leverage > DIRECT_MAX_LEVERAGE ? (
             <p className="mt-1.5 text-xs text-warn" data-testid="high-leverage-note">
-              {leverage.toFixed(0)}x: a {liqDistance !== null ? fmtPercent(liqDistance, 2) : `${(90 / leverage).toFixed(2)}%`} move against you liquidates the position. Above{" "}
+              {leverage.toFixed(0)}x: a {liqDistance !== null ? fmtPercent(liqDistance, 2) : `${(terms.liquidationThresholdBps / 100 / leverage).toFixed(2)}%`} move against you liquidates the position. Above{" "}
               {DIRECT_MAX_LEVERAGE}x, opens and closes go through the keeper at the next price, and each side&rsquo;s fee is capped at 10% of margin.
             </p>
           ) : null}
@@ -1409,7 +1450,10 @@ export const OrderTicket = forwardRef<
 
         <div className="risk-card" data-tone={level?.tone ?? "none"} data-testid="risk-summary">
           <div className="flex items-center justify-between gap-2">
-            <span className="risk-card-title">Risk</span>
+            <span className="flex items-center gap-2">
+              <span className="risk-card-title">Risk</span>
+              <PracticeMark />
+            </span>
             <span className="flex items-center gap-2">
               <span className="risk-meter" aria-hidden="true">
                 {[1, 2, 3, 4].map((i) => (
@@ -1458,7 +1502,7 @@ export const OrderTicket = forwardRef<
           />
           <Row
             label="Liquidation price"
-            hint="The oracle mid price at which losses plus funding reach 90% of margin. Past it, anyone can liquidate the position and the margin is lost."
+            hint={`The oracle mid price at which losses plus funding reach ${terms.liquidationThresholdBps / 100}% of margin. Past it, anyone can liquidate the position and the margin is lost.`}
             value={liq === null ? "—" : liq === 0n ? "None" : fmtPrice(liq, dp)}
           />
           {upside ? (

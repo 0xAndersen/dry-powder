@@ -1,5 +1,6 @@
-// Simple mode end to end, from a clean wallet: choose Simple on the first visit, sign in, get practice money,
-// go up on Bitcoin with 50 at 10x, see the trade with its fuse, cash out, then switch to Advanced.
+// Simple mode end to end, from a clean wallet: land in Simple on the first visit (no chooser), sign in, get practice
+// money, go up on Bitcoin with 50 at 10x (the first trade starts at 2x; this one picks 10x), see the trade with its
+// fuse, cash out, then switch to Advanced.
 import { walletScript } from "../browser.mjs";
 import { account } from "../lib.mjs";
 
@@ -10,14 +11,12 @@ export default async function run({ step, browser, read, addresses, WEB_URL, sle
   const traders = Number(process.env.TRADERS ?? 12);
   const who = account(Math.max(10, traders + 5) - 1).address;
 
-  await step("simple mode: first-visit choice, practice money, up on Bitcoin, the fuse, cash out, switch to Advanced", async () => {
+  await step("simple mode: first visit lands in Simple, practice money, up on Bitcoin, the fuse, cash out, switch to Advanced", async () => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
     await context.addInitScript(walletScript(who));
     const p = await context.newPage();
     try {
       await p.goto(`${WEB_URL}/simple/`);
-      await p.getByTestId("mode-chooser").waitFor({ timeout: 20_000 });
-      await p.getByTestId("choose-simple").click();
       await p.getByTestId("simple-tiles").waitFor({ timeout: 20_000 });
       const theme = await p.evaluate(() => document.documentElement.dataset.ui);
       if (theme !== "simple") throw new Error(`the simple palette is not applied (data-ui=${theme})`);
@@ -30,6 +29,7 @@ export default async function run({ step, browser, read, addresses, WEB_URL, sle
         await p.getByTestId("simple-get-practice").click();
         await p.getByTestId("simple-place").waitFor({ timeout: 30_000 });
       }
+      await p.getByTestId("simple-lev-10").click();
       const fuse = await p.getByTestId("simple-fuse-text").innerText();
       if (!/falls 9\.\d%/.test(fuse)) throw new Error(`unexpected fuse text at 10x: ${fuse}`);
       await p.getByTestId("simple-place").click();

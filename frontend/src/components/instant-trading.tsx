@@ -2,17 +2,19 @@
 
 import { useState } from "react";
 import { useConfig } from "wagmi";
+import { signMessage } from "wagmi/actions";
 import { formatEther } from "viem";
 import { useApp } from "@/components/providers";
 import { TxStatus } from "@/components/tx-status";
 import { Sheet } from "@/components/ui/sheet";
 import { useLocalStore } from "@/hooks/use-local-store";
+import { useSetupRelay } from "@/hooks/use-setup-relay";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTx } from "@/hooks/use-tx";
 import { useWallet } from "@/hooks/use-wallet";
 import { UserFacingError } from "@/lib/errors";
 import { fmtDuration, fmtUsdc, parseAmount, shortAddress, USDC_DECIMALS } from "@/lib/format";
-import { SESSION_DURATIONS, SESSION_GAS_TOP_UP, setTradeFrom, tradeFrom } from "@/lib/session";
+import { SESSION_DURATIONS, SESSION_GAS_TOP_UP, setTradeFrom, tradeFrom, tradeFromFor, type Session } from "@/lib/session";
 import {
   depositToAccount,
   enableInstantTrading,
@@ -23,6 +25,7 @@ import {
   withdrawFromAccount,
   type SessionFlowContext,
 } from "@/lib/session-flows";
+import { enableBySignature } from "@/lib/sign-to-trade";
 
 const LEVERAGE_CHOICES = [20, 100, 250, 1000] as const;
 
@@ -84,6 +87,16 @@ export function InstantTradingSheet({ onClose }: { onClose: () => void }) {
   const owner = wallet.ready ? wallet.address : undefined;
   const isOwner = owner !== undefined && session !== null && session.owner.toLowerCase() === owner.toLowerCase();
   const canSetUp = owner !== undefined && cfg.agentFactory !== null;
+  // With a healthy set-up relay, approving the key is one signature: no gas, no network switch (docs/sign-to-trade.md).
+  const relay = useSetupRelay(cfg.agentFactory !== null).relay;
+  const signer = wallet.connected ? wallet.address : undefined;
+  const bySignature = (previous: Session | null, done: string) =>
+    void tx.run(async (api) => {
+      if (!signer || !relay) throw new UserFacingError("Connect the wallet that owns the trading account first.");
+      const policy = { durationSeconds: duration, maxLeverage, maxMargin: maxMargin ?? 0n };
+      await enableBySignature({ cfg, chain, rpcUrls, api, owner: signer, relay, sign: (message) => signMessage(wagmi, { account: signer, message }) }, policy, previous);
+      return done;
+    });
 
   const flow = (job: (ctx: SessionFlowContext) => Promise<string>) =>
     void tx.run(async (api) => {
@@ -149,7 +162,9 @@ export function InstantTradingSheet({ onClose }: { onClose: () => void }) {
         </ul>
         {policyFields}
         <p className="text-xs text-faint">
-          One confirmation in your wallet: it approves the key and sends it {formatEther(SESSION_GAS_TOP_UP)} USDC of gas (about a hundred orders; unused gas comes back when you revoke).
+          {relay
+            ? `One signature in your wallet, no gas: the venue's relay sends the approval and gives the key ${relay.health.agentGas} USDC of gas.`
+            : `One confirmation in your wallet: it approves the key and sends it ${formatEther(SESSION_GAS_TOP_UP)} USDC of gas (about a hundred orders; unused gas comes back when you revoke).`}
           {cfg.collateralIsTest ? ` Test ${sym} is then added to the account for you.` : ""}
         </p>
       </div>
@@ -158,9 +173,9 @@ export function InstantTradingSheet({ onClose }: { onClose: () => void }) {
       <button
         type="button"
         className="btn btn-primary btn-lg"
-        disabled={!canSetUp || tx.busy || maxMargin === null || maxMargin === 0n}
+        disabled={!(relay ? signer && cfg.agentFactory : canSetUp) || tx.busy || maxMargin === null || maxMargin === 0n}
         onClick={() =>
-          flow(async (ctx) => {
+          relay ? bySignature(session, "Instant trading is on. Orders now go out without a wallet pop-up.") : flow(async (ctx) => {
             await enableInstantTrading(ctx, { durationSeconds: duration, maxLeverage, maxMargin: maxMargin ?? 0n }, SESSION_GAS_TOP_UP, session);
             return "Instant trading is on. Orders now go out without a wallet pop-up.";
           })
@@ -168,11 +183,11 @@ export function InstantTradingSheet({ onClose }: { onClose: () => void }) {
         data-testid="instant-enable"
       >
         {tx.busy ? <span className="spinner" aria-hidden="true" /> : null}
-        {!owner ? "Connect your wallet first" : "Enable instant trading"}
+        {!(relay ? signer : owner) ? "Connect your wallet first" : relay ? "Sign once to enable instant trading" : "Enable instant trading"}
       </button>
     );
   } else {
-    const fromAccount = modes[session.owner.toLowerCase()] !== "wallet";
+    const fromAccount = tradeFromFor(modes, cfg.chainId, session.owner, cfg.network === "practice") !== "wallet";
     body = (
       <div className="grid gap-4">
         <dl className="grid gap-1.5">
@@ -209,10 +224,10 @@ export function InstantTradingSheet({ onClose }: { onClose: () => void }) {
         <div>
           <span className="field-label">Trade from</span>
           <div className="segmented" role="group" aria-label="Trade from">
-            <button type="button" aria-pressed={fromAccount} onClick={() => setTradeFrom(session.owner, "account")} disabled={!trading.approved}>
+            <button type="button" aria-pressed={fromAccount} onClick={() => setTradeFrom(session.owner, "account", cfg.chainId)} disabled={!trading.approved}>
               Trading account
             </button>
-            <button type="button" aria-pressed={!fromAccount} onClick={() => setTradeFrom(session.owner, "wallet")}>
+            <button type="button" aria-pressed={!fromAccount} onClick={() => setTradeFrom(session.owner, "wallet", cfg.chainId)}>
               Wallet
             </button>
           </div>
@@ -282,9 +297,9 @@ export function InstantTradingSheet({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               className="btn"
-              disabled={!isOwner || tx.busy || maxMargin === null || maxMargin === 0n}
+              disabled={!(isOwner || (relay && signer?.toLowerCase() === session.owner.toLowerCase())) || tx.busy || maxMargin === null || maxMargin === 0n}
               onClick={() =>
-                flow(async (ctx) => {
+                relay && signer ? bySignature(session, "Instant trading renewed.") : flow(async (ctx) => {
                   await renewInstantTrading(ctx, session, { durationSeconds: duration, maxLeverage, maxMargin: maxMargin ?? 0n });
                   return "Instant trading renewed.";
                 })
