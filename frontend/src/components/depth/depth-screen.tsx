@@ -49,6 +49,8 @@ const UNDERLYINGS: readonly UnderlyingInfo[] = [
 ];
 
 const LEVERAGES = [100, 500, 1000, 2000, 5000] as const;
+/** One-second samples of the median needed before the view estimates how fast the market moves. */
+const MIN_SAMPLES = 60;
 
 const VENUE_LABEL: Record<Venue, string> = { coinbase: "Coinbase", kraken: "Kraken", bitstamp: "Bitstamp" };
 const VENUE_COLOR: Record<Venue, string> = { coinbase: "var(--venue-coinbase)", kraken: "var(--venue-kraken)", bitstamp: "var(--venue-bitstamp)" };
@@ -77,6 +79,8 @@ const fmtUsd = (x: number | null | undefined, sign = false) => {
   if (a >= 1e3) return `${s}$${(a / 1e3).toFixed(1)}k`;
   return `${s}$${a.toFixed(0)}`;
 };
+/** Odds as a percentage, never a flat 0% or 100%: a minute of calm does not make a move impossible. */
+const fmtOdds = (p: number | null | undefined) => (p === null || p === undefined || !Number.isFinite(p) ? "—" : p < 0.01 ? "under 1%" : p > 0.99 ? "over 99%" : `${Math.round(p * 100)}%`);
 const fmtPct = (x: number | null | undefined, dp = 0, sign = false) => (x === null || x === undefined || !Number.isFinite(x) ? "—" : `${sign && x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x * 100).toFixed(dp)}%`);
 const fmtSize = (x: number) => (x >= 100 ? x.toFixed(0) : x >= 1 ? x.toFixed(2) : x >= 0.01 ? x.toFixed(3) : x > 0 ? x.toFixed(4) : "");
 const tone = (x: number | null | undefined) => (x === null || x === undefined || x === 0 ? "" : x > 0 ? "text-long" : "text-short");
@@ -376,7 +380,7 @@ function YourPositions({
                 <span className={oddsTone(odds)}>{h.liqRoomBp !== null ? `${fmtBp(Math.max(0, h.liqRoomBp), 1)} of room` : "—"}</span>
                 {minutes !== null ? <span className="text-faint">, {minutes < 10 ? minutes.toFixed(1) : Math.round(minutes)}x a typical minute</span> : null}
               </dd>
-              {odds !== null ? <dd className={`num ${oddsTone(odds) || "text-faint"}`}>{fmtPct(odds, 0)} odds the market gets there within a minute</dd> : null}
+              {odds !== null ? <dd className={`num ${oddsTone(odds) || "text-faint"}`}>{fmtOdds(odds)} odds the market gets there within a minute</dd> : null}
             </dl>
             <dl className="min-w-0 text-xs">
               <dt className="text-muted">Stop-loss</dt>
@@ -515,7 +519,8 @@ export function DepthScreen() {
   }, [wanted, instruments, positions, allHeld]);
 
   const mid = feed.median;
-  const sigma = sigma1sBp(feed.mids.slice(-300));
+  // A minute of samples before any reading: a few quiet seconds would put the odds of a move at zero.
+  const sigma = feed.mids.length >= MIN_SAMPLES ? sigma1sBp(feed.mids.slice(-300)) : null;
   const minuteMoveBp = sigma !== null ? sigma * Math.sqrt(60) : null;
   const threshold = thresholdAt(turbo ?? ours[0], leverage);
   const liqBp = liquidationDistanceBp(leverage, threshold);
@@ -618,7 +623,7 @@ export function DepthScreen() {
       <dl className="panel grid grid-cols-2 divide-line sm:grid-cols-4 xl:grid-cols-8 [&>*]:border-line [&>*:not(:last-child)]:border-r-0 xl:[&>*:not(:last-child)]:border-r" data-testid="depth-stats">
         <Stat label="Median of the venues" value={fmtNum(mid, info.dp)} sub={change1m !== null ? <span className={tone(change1m)}>{fmtBp(change1m, 1, true)} in a minute</span> : "the price the oracle signs"} testId="depth-median" />
         <Stat label="Tightest spread" value={spreads.length ? fmtBp(Math.min(...spreads), 2) : "—"} sub={spreads.length > 1 ? `widest ${fmtBp(Math.max(...spreads), 2)}` : undefined} />
-        <Stat label="A typical minute" value={fmtBp(minuteMoveBp, 1)} sub={sigma !== null ? `${sigma.toFixed(2)} bp a second` : "measuring…"} />
+        <Stat label="A typical minute" value={fmtBp(minuteMoveBp, 1)} sub={sigma !== null ? `${sigma.toFixed(2)} bp a second` : "measuring for a minute…"} />
         <Stat
           label={`Liquidation at ${leverage}x ${isLong ? "long" : "short"}`}
           value={fmtBp(liqBp, 1)}
@@ -626,7 +631,12 @@ export function DepthScreen() {
           sub={liqPrice !== null ? `at ${fmtNum(liqPrice, info.dp)}` : "a move this size against you"}
           testId="depth-liq"
         />
-        <Stat label="Reached within a minute" value={fmtPct(touch1m, 0)} valueTone={oddsTone(touch1m)} sub="odds, at the last 5 min's pace" />
+        <Stat
+          label="Reached within a minute"
+          value={fmtOdds(touch1m)}
+          valueTone={oddsTone(touch1m)}
+          sub={sigma === null ? "measuring for a minute…" : feed.mids.length < 300 ? "odds, at the pace since you opened this" : "odds, at the last 5 min's pace"}
+        />
         <Stat
           label="Book tilt within 10 bp"
           value={depth10?.imbalance !== null && depth10?.imbalance !== undefined ? `${depth10.imbalance > 0 ? "+" : ""}${(depth10.imbalance * 100).toFixed(0)}%` : "—"}
