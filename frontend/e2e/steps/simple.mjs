@@ -32,13 +32,21 @@ export default async function run({ step, browser, read, addresses, WEB_URL, sle
       await p.getByTestId("simple-lev-10").click();
       const fuse = await p.getByTestId("simple-fuse-text").innerText();
       if (!/falls 9\.\d%/.test(fuse)) throw new Error(`unexpected fuse text at 10x: ${fuse}`);
+      // Exits: the stop-loss is on by default, the take-profit off until switched on; both go with the order.
+      if (!(await p.getByTestId("simple-protect").isChecked())) throw new Error("the stop-loss is not on by default");
+      if (await p.getByTestId("simple-take").isChecked()) throw new Error("the take-profit is on by default");
+      if ((await p.getByTestId("simple-take-50").count()) > 0) throw new Error("take-profit levels shown while it is off");
+      await p.getByTestId("simple-take").check();
+      await p.getByTestId("simple-take-50").click();
+      await p.getByTestId("simple-exits").getByText(/up about 50% on what you put in/).waitFor({ timeout: 5_000 });
       await p.getByTestId("simple-place").click();
       const card = p.getByTestId("simple-position-BTC-USD");
       await card.waitFor({ timeout: 45_000 });
       const btc = addresses.markets.find((m) => m.symbol === "BTC-USD").marketId;
       const pos = await read(addresses.engine, "PerpEngine", "getPosition", [who, btc]);
       if (pos.margin !== 50_000_000n || pos.size !== 500_000_000n) throw new Error(`position is ${pos.margin}/${pos.size}, expected 50 margin and 500 size`);
-      if (pos.slOrderId === 0n) throw new Error("the stop at half was not attached");
+      if (pos.slOrderId === 0n) throw new Error("the stop-loss was not attached");
+      if (pos.tpOrderId === 0n) throw new Error("the take-profit was not attached");
       await card.getByTestId("fuse").waitFor({ timeout: 5_000 });
       await card.getByTestId("simple-cash-out").click();
       await card.waitFor({ state: "detached", timeout: 45_000 });
@@ -52,7 +60,7 @@ export default async function run({ step, browser, read, addresses, WEB_URL, sle
       await p.waitForURL(/\/trade\/?/, { timeout: 15_000 });
       const mode = await p.evaluate(() => localStorage.getItem("dp:ui-mode:v1"));
       if (mode !== '"advanced"') throw new Error(`mode not remembered: ${mode}`);
-      return `account ${who}: 50 at 10x up on BTC with a stop at half, cashed out; Advanced remembered`;
+      return `account ${who}: 50 at 10x up on BTC with a stop at −50% and a take-profit at +50%, cashed out; Advanced remembered`;
     } finally {
       await context.close();
     }

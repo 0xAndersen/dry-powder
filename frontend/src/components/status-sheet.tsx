@@ -106,7 +106,7 @@ export function StatusSheet({ onClose }: { onClose: () => void }) {
                     <td>
                       <span className="flex items-center gap-2">
                         <span className="status-dot" data-tone={status === "live" || status === "settled" ? "ok" : status === "awaiting" ? "warn" : "bad"} aria-hidden="true" />
-                        {status === "live" ? "Live" : status === "settled" ? "Settled" : status === "awaiting" ? "Awaiting a fresh on-chain price" : "No price"}
+                        {status === "live" ? "Live" : status === "settled" ? "Settled" : status === "awaiting" ? "Waiting for the next price" : "No price"}
                       </span>
                     </td>
                     <td className="r num">{p?.age !== null && p?.age !== undefined ? fmtAge(p.age) : "—"}</td>

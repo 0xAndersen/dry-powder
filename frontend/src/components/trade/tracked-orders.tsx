@@ -24,7 +24,7 @@ export function TrackedOrders({ marketId, dp }: { marketId: string; dp: number }
               {o.status === "resting"
                 ? o.action === "limit"
                   ? "resting until the price is reached"
-                  : `resting, waiting for a keeper (${waited}s)`
+                  : `waiting for the next price (${waited}s)`
                 : o.status === "filled"
                   ? `filled${o.fillPrice ? ` at ${fmtPrice(o.fillPrice, dp)}` : ""} after ${waited}s`
                   : o.status === "cancelled"

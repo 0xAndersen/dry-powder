@@ -148,8 +148,8 @@ export type WeekTrade = {
  * What a stop did, or would have done, on the week's biggest loss:
  *   closed-by-stop      the stop closed it: the loss planned;
  *   stop-in-place       a stop was in place, but the trade closed before it was reached, or was liquidated first;
- *   half-margin         no stop: a stop at half the margin (Simple's "Stop at half") would have closed it at about
- *                       `withStop` (half the margin plus the trade's fees) instead of `actual`;
+ *   half-margin         no stop: a stop at half the margin (Simple's default stop-loss, at −50%) would have closed it
+ *                       at about `withStop` (half the margin plus the trade's fees) instead of `actual`;
  *   smaller-than-half   no stop, but the loss was already under half the margin: such a stop changes nothing;
  *   unknown             the open is outside the history read.
  */

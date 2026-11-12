@@ -78,12 +78,12 @@ export function Onboarding({ account, hasTraded }: { account: AccountData | unde
                     void tx.run(async (api) => {
                       const ctx = tradeContext(api);
                       if (!ctx) throw new UserFacingError("Connect your wallet first.");
-                      await submitTestMint(ctx, "Get test funds");
-                      return "Test funds added.";
+                      await submitTestMint(ctx, "Get practice tUSDC");
+                      return "Practice tUSDC added.";
                     })
                   }
                 >
-                  {tx.busy ? "Working" : "Get test funds"}
+                  {tx.busy ? "Working" : "Get practice tUSDC"}
                 </button>
               ) : null,
           },

@@ -52,7 +52,7 @@ function Status({ instrument, price, chainNow }: { instrument: Instrument; price
   if (isExpired(instrument, chainNow)) return <span className="tag" data-tone="warn">Expired</span>;
   if (!instrument.enabled) return <span className="tag" data-tone="warn">Closed</span>;
   if (instrument.expiry !== 0) return <span className="tag" data-tone="accent">{fmtDuration(instrument.expiry - chainNow)}</span>;
-  if (price?.status === "awaiting") return <span className="tag" data-tone="warn">Awaiting price</span>;
+  if (price?.status === "awaiting") return <span className="tag" data-tone="warn">Waiting for price</span>;
   return null;
 }
 

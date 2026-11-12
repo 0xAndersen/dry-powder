@@ -219,6 +219,15 @@ Shipped in v3.3:
   notification budget, each rewarding process rather than P&L.
 - **An independent review**: its findings fixed, priced or listed in `SECURITY.md`.
 
+Added after v3.3, the tools for trading at extreme leverage: the risk comes from the market, so the screen shows the
+market and puts the exits in reach.
+
+- **Exits behind one switch**: take-profit and stop-loss in the order ticket with one-click presets, and both exits
+  in Simple's trade sheet (the stop on by default).
+- **Market depth**: the three exchanges' live books and trades merged into one ladder, with your entry, stop,
+  take-profit and liquidation on it, the room left in basis points and in typical minutes, the odds the market
+  covers it within a minute, and Close, Close half and Stop to entry beside them.
+
 Next: the twenty improvements in the analysis that accompanies v3.2, led by breadth (200+ markets with market
 hours, weekend markets, baskets), capacity (hedging the vault, LP tranches) and trust (a multi-publisher oracle,
 audits and an insurance fund; the public solvency page shipped in v3.3).

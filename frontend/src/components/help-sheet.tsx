@@ -25,7 +25,7 @@ function faqs(sym: string, test: boolean): Faq[] {
       a: (
         <>
           Connect a wallet on Arc Testnet. Gas is native USDC from <a className="link" href="https://faucet.circle.com" target="_blank" rel="noreferrer">faucet.circle.com</a>.
-          {test ? ` Then press Get test funds for 10,000 test ${sym}: it is paper trading with real mechanics.` : ""} Turn on Instant trading to stop
+          {test ? ` Then press Get practice ${sym} for 10,000 of it: paper trading with real mechanics.` : ""} Turn on Instant trading to stop
           confirming every order in your wallet.
         </>
       ),

@@ -595,10 +595,10 @@ function OrdersTable({
               ? hasPosition && held && held.position.isLong !== o.isLong
                 ? { text: "Blocked: the other side is open in this market", tone: "text-warn" }
                 : marketable
-                  ? { text: "Marketable: waiting for a keeper", tone: "text-accent" }
+                  ? { text: "Marketable: fills at the next price", tone: "text-accent" }
                   : { text: now !== null ? `Resting, ${fmtPercent(Math.abs(ratio(o.triggerPrice - now, now)), 2)} from price` : "Resting", tone: "text-muted" }
               : o.orderType === 3
-                ? { text: "Closing: waiting for a keeper", tone: "text-accent" }
+                ? { text: "Closing at the next price", tone: "text-accent" }
                 : { text: "Armed", tone: "text-muted" };
             return (
               <tr key={row.id.toString()} data-testid={`order-${row.id}`}>
@@ -1008,7 +1008,7 @@ export const AccountTables = forwardRef<
       if (ctx.session && cfg.oracleMode === "publisher") {
         const calls = closeCalls();
         await submitBatch(ctx, `Close ${calls.length} position${calls.length === 1 ? "" : "s"}`, calls);
-        return `Sent ${calls.length} close${calls.length === 1 ? "" : "s"} in one transaction. Keeper orders fill at the next price.`;
+        return `Sent ${calls.length} close${calls.length === 1 ? "" : "s"} in one transaction. Each fills at the next price.`;
       }
       let done = 0;
       for (const p of positions) {
@@ -1025,7 +1025,7 @@ export const AccountTables = forwardRef<
         });
         done += 1;
       }
-      return `Sent ${done} close${done === 1 ? "" : "s"}. Keeper orders fill at the next price.`;
+      return `Sent ${done} close${done === 1 ? "" : "s"}. Each fills at the next price.`;
     });
   };
 

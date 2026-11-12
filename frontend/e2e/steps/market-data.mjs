@@ -1,8 +1,8 @@
-// Market data: funding and open-interest history on the Markets page, and the chart wall (/charts/).
+// Market data: funding and open-interest history on the Markets page, the chart wall (/charts/) and the depth view (/depth/).
 // The local stack publishes no stats.json, so the history runs on live samples only; that path is what is checked.
 export const section = "market-data";
 
-export default async function marketData({ step, page, t, shot, newPage, browser, WEB_URL }) {
+export default async function marketData({ step, page, t, shot, newPage, browser, WEB_URL, KRAKEN_URL, read, addresses, UI_TRADER, ensureWallet, submitTicket, waitFilled, waitPosition, sleep }) {
   await step("markets: a market's funding and open-interest history unfolds, live samples without an indexer", async () => {
     await page.goto(`${WEB_URL}/markets/`);
     await t("market-row-BTC-USD").waitFor({ timeout: 20_000 });
@@ -85,6 +85,95 @@ export default async function marketData({ step, page, t, shot, newPage, browser
     await t("wall-layout-1").click();
     await t("wall-cell-1").waitFor({ state: "detached", timeout: 5_000 });
     return `${markets.join(", ")}; chart 2 kept ETH-USD at 1h after a reload`;
+  });
+
+  await step("depth: the terminal links to it; a position's levels, room and controls show (watch mode on a phone, stop to entry and close on a desktop); leverage choices follow our markets", async () => {
+    // The exchanges' sockets are out of reach here, so this checks what needs no live book: the position panel runs on
+    // the chain and the oracle, the planning figures on the markets' bands.
+    const btc = addresses.markets.find((m) => m.symbol === "BTC-USD").marketId;
+    const position = () => read(addresses.engine, "PerpEngine", "getPosition", [UI_TRADER.address, btc]);
+    await page.goto(`${WEB_URL}/trade/?market=BTC-USD`);
+    await page.getByRole("heading", { name: "Trade BTC-USD" }).waitFor({ state: "attached", timeout: 20_000 });
+    await ensureWallet();
+    if ((await position()).size === 0n) {
+      await page.getByRole("group", { name: "Quantity entered as" }).getByRole("button", { name: "Margin", exact: true }).click();
+      await t("ticket-qty").fill("50");
+      await page.getByRole("button", { name: "10x", exact: true }).click();
+      await submitTicket();
+      await waitFilled();
+    }
+    await waitPosition("BTC-USD");
+    await t("open-depth").click();
+    await page.waitForURL(/\/depth\/?\?(.*&)?market=BTC-USD/, { timeout: 15_000 });
+    const card = t("depth-positions").getByTestId("depth-position-BTC-USD");
+    await card.waitFor({ timeout: 20_000 });
+    if ((await page.getByRole("group", { name: "Market" }).getByRole("button", { name: "Bitcoin", exact: true }).getAttribute("aria-pressed")) !== "true") {
+      throw new Error("the link from BTC-USD did not open Bitcoin's books");
+    }
+    await card.getByText(/Long 10x/).waitFor({ timeout: 5_000 });
+    await card.getByText(/bp of room/).waitFor({ timeout: 20_000 });
+    const before = (await card.innerText()).replace(/\s+/g, " ");
+
+    // Watching the account on a phone: the same levels, read-only, and nothing wider than the screen.
+    const { page: phone, context } = await newPage(browser, { viewport: { width: 390, height: 844 }, wallet: false });
+    try {
+      await phone.goto(`${WEB_URL}/depth/?market=BTC-USD&account=${UI_TRADER.address}`);
+      const watched = phone.getByTestId("depth-position-BTC-USD");
+      await watched.waitFor({ timeout: 20_000 });
+      await phone.getByTestId("depth-positions").getByText(/watching/).waitFor({ timeout: 5_000 });
+      if ((await watched.getByTestId("depth-close").count()) > 0) throw new Error("close offered while watching another account");
+      await phone.getByTestId("depth-stats").waitFor({ timeout: 5_000 });
+      const [scroll, inner] = await phone.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+      if (scroll > inner + 1) throw new Error(`horizontal overflow on a phone: ${scroll} > ${inner}`);
+      await phone.screenshot({ path: shotPath("m-depth"), fullPage: true });
+    } finally {
+      await context.close();
+    }
+
+    // The market moves the long's way: the stop goes to the entry in one click, then the position closes from here.
+    const opened = await position();
+    await fetch(`${KRAKEN_URL}/control/move?feed=BTC&pct=0.4`);
+    const stopToEntry = card.getByTestId("depth-stop-entry");
+    for (let i = 0; !(await stopToEntry.isEnabled()); i += 1) {
+      if (i > 60) throw new Error("Stop to entry stayed off after the price moved the long's way");
+      await sleep(500);
+    }
+    await stopToEntry.click();
+    let stopped = opened;
+    for (let i = 0; stopped.slOrderId === 0n; i += 1) {
+      if (i > 60) throw new Error("no stop-loss after Stop to entry");
+      await sleep(500);
+      stopped = await position();
+    }
+    const stopOrder = await read(addresses.engine, "PerpEngine", "getOrder", [stopped.slOrderId]);
+    if (stopOrder.triggerPrice !== stopped.entryPrice) throw new Error(`the stop is at ${stopOrder.triggerPrice}, the entry at ${stopped.entryPrice}`);
+    await card.getByText(/Stop-loss/).waitFor({ timeout: 5_000 });
+    await shot(page, "31-depth");
+    await card.getByTestId("depth-close").click();
+    for (let i = 0; (await position()).size !== 0n; i += 1) {
+      if (i > 90) throw new Error("the close from the depth view did not close the position");
+      await sleep(500);
+    }
+    await card.waitFor({ state: "detached", timeout: 20_000 });
+
+    // Planning: the leverage choices follow our markets' current caps, and the liquidation distance reads off them.
+    const leverage = page.getByRole("group", { name: "Leverage to plan for" });
+    await leverage.getByRole("button", { name: "1000x", exact: true }).waitFor({ timeout: 20_000 });
+    await leverage.getByRole("button", { name: "1000x", exact: true }).click();
+    // 1000x long: the 90% band loses it all on a 9 bp move.
+    await t("depth-liq").getByText("9.0 bp").waitFor({ timeout: 5_000 });
+    await page.getByRole("group", { name: "Side" }).getByRole("button", { name: "Short", exact: true }).click();
+    await t("depth-liq").getByText(/short/).waitFor({ timeout: 5_000 });
+    const choices = await leverage.getByRole("button").allInnerTexts();
+    // BTC Turbo opens at 2000x at launch: nothing above it is offered.
+    if (choices.includes("5000x") || !choices.includes("2000x")) throw new Error(`leverage choices on Bitcoin: ${choices.join(", ")}`);
+    await page.getByRole("group", { name: "Market" }).getByRole("button", { name: "Euro", exact: true }).click();
+    await page.getByText(/Coinbase lists no EUR\/USD book/).waitFor({ timeout: 5_000 });
+    const euro = await leverage.getByRole("button").allInnerTexts();
+    // Euro Turbo goes to 5000x.
+    if (!euro.includes("5000x")) throw new Error(`leverage choices on the euro: ${euro.join(", ")}`);
+    await t("depth-ours").getByText("EUR-USD-TURBO").waitFor({ timeout: 10_000 });
+    return `${before.slice(0, 140)}; stop moved to the entry and closed from the depth view; Bitcoin ${choices.join("/")}, euro up to ${euro[euro.length - 1]}`;
   });
 
   await step("chart wall on a phone: charts stack one under another", async () => {

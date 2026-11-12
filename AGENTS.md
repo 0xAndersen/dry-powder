@@ -123,7 +123,9 @@ It streams Kraken, Coinbase and Bitstamp over WebSockets (REST as the fallback p
 crossed liquidation price or trigger is sent at once with the signed price inside, at worst at the turn of the next
 whole second (the oracle takes one price per feed per second). Exits inside a position's minimum hold wait until it
 ends; liquidations never wait. `GET /health` on its `PORT` reports latency p50 and p95 from crossing to execution
-over the last hour (`latency.liquidation`, `latency.fill`; `slow` once the p95 passes `SLOW_P95_MS`, 2 s), the
+over the last hour (`latency.liquidation`, `latency.fill`; `slow` once the p95 passes `SLOW_P95_MS`, 2 s), how long
+a new order waited before the keeper's book had it (`latency.discovery`, whole seconds: the part of a trader's wait
+before any crossing is seen), the
 median's noise per feed (`noise.BTC`, …), the guard, and gas per key with the last hour's spend and days of runway.
 It warns once when the runway falls under 2 days (`RUNWAY_WARN_DAYS`) or a key cannot pay for its next push or
 liquidation. With `GUARD=1` (off by default) it caps BTC and ETH Turbo at 1000x through the guardian's

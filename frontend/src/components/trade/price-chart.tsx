@@ -683,7 +683,7 @@ export function PriceChart({
       <p className="border-t border-line px-3 py-1 text-2xs text-faint">
         {source === null
           ? "No exchange history is mapped to this feed: candles are built from oracle prices seen since you opened the page."
-          : `Candles and volume: Kraken ${source.base}${source.quote ? ` / ${source.quote}` : ""}${source.invert ? ", inverted" : ""}${instrument.feed?.note ? `. ${instrument.feed.note}` : ""}. Orders execute at the on-chain oracle price, not at these.`}
+          : `Candles and volume: Kraken ${source.base}${source.quote ? ` / ${source.quote}` : ""}${source.invert ? ", inverted" : ""}${instrument.feed?.note ? `. ${instrument.feed.note}` : ""}. Your orders fill at the oracle's price: the median of Coinbase, Kraken and Bitstamp.`}
       </p>
     </section>
   );

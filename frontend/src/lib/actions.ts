@@ -3,6 +3,7 @@ import { getAccount, getPublicClient, readContract, simulateContract, writeContr
 import { encodeFunctionData, maxUint256, parseEventLogs, type Address, type Hex, type TransactionReceipt } from "viem";
 import { agentAccountAbi, perpEngineAbi, testUSDCAbi } from "./abi";
 import { erc20Abi, pythAbi } from "./abis-extra";
+import { triggerInsideTarget } from "./brackets";
 import type { RuntimeConfig } from "./config";
 import { UserFacingError } from "./errors";
 import { feedIdsOf, type Instrument } from "./instruments";
@@ -181,6 +182,7 @@ export function marketableTrigger(reference: Quote, isLong: boolean, slippageBps
   return isLong ? withSlippageUp(reference.ask, bound) : withSlippageDown(reference.bid, bound);
 }
 
+
 /**
  * Opens a position. Publisher mode never sends a price update: a market order is a marketable limit order a
  * keeper fills against the next price. Pyth mode opens directly with a fresh Hermes update.
@@ -196,7 +198,8 @@ export async function submitOpen(ctx: ActionContext, req: OpenRequest, label: st
     let triggerPrice = req.limitPrice;
     if (req.type === "market") {
       if (!req.reference) throw new UserFacingError("No price is available to anchor the order to yet.");
-      triggerPrice = marketableTrigger(req.reference, isLong, req.slippageBps, instrument.upside);
+      // Pulled inside a take-profit closer than the slippage bound (lib/brackets.ts).
+      triggerPrice = triggerInsideTarget(marketableTrigger(req.reference, isLong, req.slippageBps, instrument.upside), isLong, takeProfit);
     }
     if (triggerPrice === 0n) throw new UserFacingError("Enter a price greater than zero.");
     const order = { priceId: instrument.id, isLong, margin, size, triggerPrice, takeProfit, stopLoss, stopEntry: req.type === "stop" };

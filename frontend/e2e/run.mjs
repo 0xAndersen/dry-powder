@@ -121,7 +121,7 @@ if (want("trade")) {
   await step("get test funds (TestUSDC.mint 10,000)", async () => {
     const before = await read(addresses.usdc, "TestUSDC", "balanceOf", [UI_TRADER.address]);
     await t("get-test-funds").click();
-    await page.getByText(/of test funds added/).waitFor({ timeout: 20_000 });
+    await page.getByText(/practice tUSDC added to your/).waitFor({ timeout: 20_000 });
     const after = await read(addresses.usdc, "TestUSDC", "balanceOf", [UI_TRADER.address]);
     if (after - before !== 10_000_000_000n) throw new Error(`balance moved by ${after - before}`);
     await t("account-bar").getByText("10,000.00").first().waitFor({ timeout: 10_000 });
@@ -219,6 +219,20 @@ if (want("trade")) {
     const value = Number(await t("ticket-sl").inputValue());
     if (Math.abs(value / (mark * 0.97) - 1) > 0.0001) throw new Error(`stop-loss field holds ${value}`);
     await t("ticket-sl").fill("");
+  });
+
+  await step("the take-profit / stop-loss switch hides and clears the fields, and a preset fills them", async () => {
+    const toggle = t("add-brackets");
+    if ((await toggle.getAttribute("aria-checked")) !== "true") throw new Error("the switch is not on after setting brackets");
+    await t("tp-preset-50").click();
+    if ((await t("ticket-tp").inputValue()) !== "50" || (await page.getByLabel("Take-profit entered as").inputValue()) !== "roe") throw new Error("the +50% preset did not fill the take-profit");
+    await toggle.click();
+    await t("ticket-tp").waitFor({ state: "detached", timeout: 5_000 });
+    if ((await toggle.getAttribute("aria-checked")) !== "false") throw new Error("the switch did not turn off");
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("arc-house:settings:v2") ?? "{}").brackets);
+    if (stored !== false) throw new Error(`the switch was not remembered: ${stored}`);
+    await toggle.click();
+    if ((await t("ticket-tp").inputValue()) !== "") throw new Error("turning the switch off left a take-profit behind");
   });
 
   await step("draw a horizontal line on the chart, then clear it", async () => {
@@ -501,9 +515,9 @@ if (want("instruments")) {
       // A closed market is recognised by its ticker not changing; give the publisher time to notice.
       await sleep(Number(process.env.FREEZE_SETTLE_MS ?? 8_000));
       await selectMarket("EUR-USD");
-      await t("market-quote").getByText(/Awaiting on-chain price/).waitFor({ timeout: 20_000 });
+      await t("market-quote").getByText(/Waiting for the next price/).waitFor({ timeout: 20_000 });
       await setQty("Size", 300);
-      await page.getByText(/Awaiting an on-chain price/).waitFor({ timeout: 5_000 });
+      await page.getByText(/Waiting for the next price from the exchanges/).waitFor({ timeout: 5_000 });
       await shot(page, "12-awaiting-price");
       await submitTicket();
       await page.locator('[data-testid="tracked-orders"] [data-status="resting"]').waitFor({ timeout: 30_000 });

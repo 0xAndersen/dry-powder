@@ -44,7 +44,7 @@ export function AccountBar({ view, account, loading }: { view: AccountView; acco
       if (!ctx) throw new UserFacingError("Connect your wallet first.");
       if (action === "mint") {
         await submitTestMint(ctx, label);
-        return `${fmtUsdc(TEST_MINT_AMOUNT, 0)} ${sym} of test funds added to your ${view.instant ? "trading account" : "wallet"}.`;
+        return `${fmtUsdc(TEST_MINT_AMOUNT, 0)} practice ${sym} added to your ${view.instant ? "trading account" : "wallet"}.`;
       }
       await submitClaim(ctx, label);
       return `Claimed ${fmtUsdc(account?.claimable ?? 0n)} ${sym}.`;
@@ -116,8 +116,8 @@ export function AccountBar({ view, account, loading }: { view: AccountView; acco
             </button>
           ) : null}
           {cfg.collateralIsTest && view.canTrade ? (
-            <button type="button" className="btn btn-sm" disabled={tx.busy} onClick={() => run("Get test funds", "mint")} data-testid="get-test-funds">
-              Get test funds
+            <button type="button" className="btn btn-sm" disabled={tx.busy} onClick={() => run(`Get practice ${sym}`, "mint")} data-testid="get-test-funds">
+              Get practice {sym}
             </button>
           ) : null}
         </div>

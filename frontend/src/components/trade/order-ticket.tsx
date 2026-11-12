@@ -20,7 +20,7 @@ import { useTwaps } from "@/hooks/use-twap";
 import { useTx } from "@/hooks/use-tx";
 import { useWallet, type AccountView } from "@/hooks/use-wallet";
 import { perpEngineAbi } from "@/lib/abi";
-import { marketableTrigger, type OpenRequest } from "@/lib/actions";
+import type { OpenRequest } from "@/lib/actions";
 import { UserFacingError, humanizeError } from "@/lib/errors";
 import { leverageCeiling } from "@/lib/first-trade";
 import { closeFlow, openFlow, waitFor } from "@/lib/flows";
@@ -216,7 +216,6 @@ export const OrderTicket = forwardRef<
   const [tpUnit, setTpUnit] = useState<TpUnit>("price");
   const [slText, setSlText] = useState("");
   const [slUnit, setSlUnit] = useState<SlUnit>("price");
-  const [bracketsOpen, setBracketsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [slippageText, setSlippageText] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<null | "open" | "close" | "reverse">(null);
@@ -290,9 +289,13 @@ export const OrderTicket = forwardRef<
 
   const entry: bigint | null =
     ladderEntry ?? (kind === "market" ? marketEntry : limitPrice && limitPrice > 0n ? (fillsNow && marketEntry ? marketEntry : limitPrice) : null);
-  /** Price the engine validates brackets against when the order is created. */
+  /**
+   * Price the engine validates brackets against when the order is created. For a keeper-filled market order that is
+   * its trigger, which the order pulls inside a take-profit closer than the slippage bound (triggerInsideTarget), so
+   * only the market price itself bounds the take-profit there.
+   */
   const bracketRef: bigint | null =
-    kind !== "market" ? (limitPrice && limitPrice > 0n ? limitPrice : null) : reference ? (publisher || upside ? marketableTrigger(reference, isLong, settings.slippageBps, upside) : marketEntry) : null;
+    kind !== "market" ? (limitPrice && limitPrice > 0n ? limitPrice : null) : reference ? (publisher || upside ? (upside ? reference.mid : isLong ? reference.ask : reference.bid) : marketEntry) : null;
 
   // ── Stop-loss (resolved first: risk sizing and R-multiples depend on it) ──
   const slRaw = slText.trim();
@@ -825,12 +828,12 @@ export const OrderTicket = forwardRef<
         setLimitText(text);
       } else if (target === "tp") {
         setTwapOn(false);
-        setBracketsOpen(true);
+        setSettings((prev) => ({ ...prev, brackets: true }));
         setTpUnit("price");
         setTpText(text);
       } else {
         setTwapOn(false);
-        setBracketsOpen(true);
+        setSettings((prev) => ({ ...prev, brackets: true }));
         setSlUnit("price");
         setSlText(text);
       }
@@ -929,7 +932,24 @@ export const OrderTicket = forwardRef<
     );
   }
 
-  const showBrackets = bracketsOpen || qtyMode === "risk" || tpRaw !== "" || slRaw !== "";
+  // The take-profit / stop-loss switch: the trader's choice, kept between visits. Risk sizing needs the stop, and a
+  // price picked on the chart shows the fields too. Turning it off clears both, so a hidden bracket is never sent.
+  const showBrackets = settings.brackets || qtyMode === "risk" || tpRaw !== "" || slRaw !== "";
+  const setBrackets = (on: boolean) => {
+    setSettings((prev) => ({ ...prev, brackets: on }));
+    if (!on) {
+      setTpText("");
+      setSlText("");
+    }
+  };
+  const presetTp = (roe: number) => {
+    setTpUnit("roe");
+    setTpText(String(roe));
+  };
+  const presetSl = (roe: number) => {
+    setSlUnit("roe");
+    setSlText(String(roe));
+  };
   const positionValue = position && params ? valuePosition(position, price.mark, params.maxProfitMultiple) : null;
   const slippagePct = (settings.slippageBps / 100).toFixed(2);
   const qtyUnit = qtyMode === "contracts" ? instrument.unitLabel : sym;
@@ -1070,8 +1090,8 @@ export const OrderTicket = forwardRef<
               ? "Market (keeper-filled, ~1-2 s): a keeper fills your order at the next oracle price."
               : "Market: opens in one transaction at the current Pyth price."
             : kind === "stop"
-              ? `Stop entry: a keeper fills it once the ${isLong ? "ask rises to" : "bid falls to"} your price (a breakout ${sideWord}).`
-              : `Limit: a keeper fills it when the ${isLong ? "ask falls to" : "bid rises to"} your price.`}
+              ? `Stop entry: fills once the ${isLong ? "ask rises to" : "bid falls to"} your price (a breakout ${sideWord}).`
+              : `Limit: fills when the ${isLong ? "ask falls to" : "bid rises to"} your price.`}
         </p>
 
         {kind === "market" && twapSupported ? (
@@ -1087,7 +1107,6 @@ export const OrderTicket = forwardRef<
                     // Slices carry no brackets: clear them rather than leave a target that will not be placed.
                     setTpText("");
                     setSlText("");
-                    setBracketsOpen(false);
                   }
                 }}
                 data-testid="twap-toggle"
@@ -1165,7 +1184,7 @@ export const OrderTicket = forwardRef<
             {limitError ? <p className="mt-1 text-xs text-short">{limitError}</p> : null}
             {fillsNow && !scaling ? (
               <p className="mt-1 text-xs text-warn">
-                The market is already {kind === "stop" ? (isLong ? "at or above" : "at or below") : isLong ? "at or below" : "at or above"} this price, so a keeper fills it right away at about{" "}
+                The market is already {kind === "stop" ? (isLong ? "at or above" : "at or below") : isLong ? "at or below" : "at or above"} this price, so it fills right away at about{" "}
                 {marketEntry ? fmtPrice(marketEntry, dp) : "market"}.
               </p>
             ) : null}
@@ -1382,12 +1401,28 @@ export const OrderTicket = forwardRef<
 
         {twapping ? (
           <p className="text-xs text-faint">TWAP slices carry no take-profit or stop-loss: set them on the position as it builds (a trailing stop works too).</p>
-        ) : !showBrackets ? (
-          <button type="button" className="link self-start text-[0.8125rem]" onClick={() => setBracketsOpen(true)} data-testid="add-brackets">
-            Add take-profit / stop-loss
-          </button>
         ) : (
         <div className="grid gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[0.8125rem] font-medium" id={`${ids}-brackets`}>
+              Take-profit / stop-loss
+              {qtyMode === "risk" ? <span className="ml-1 text-xs font-normal text-faint">(on for risk sizing)</span> : null}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showBrackets}
+              aria-labelledby={`${ids}-brackets`}
+              className="switch"
+              disabled={qtyMode === "risk"}
+              onClick={() => setBrackets(!showBrackets)}
+              data-testid="add-brackets"
+            >
+              <span className="switch-thumb" aria-hidden="true" />
+            </button>
+          </div>
+          {showBrackets ? (
+          <>
           <div>
             <div className="flex items-baseline justify-between">
               <label className="field-label" htmlFor={`${ids}-tp`}>
@@ -1405,6 +1440,16 @@ export const OrderTicket = forwardRef<
                 <option value="roe">% ROE</option>
                 <option value="r">R multiple</option>
               </select>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1" role="group" aria-label="Take-profit at a gain on margin">
+              <span className="mr-0.5 text-2xs text-faint" aria-hidden="true">
+                of margin
+              </span>
+              {[25, 50, 100, 200].map((roe) => (
+                <button key={roe} type="button" className="chip num" aria-pressed={tpUnit === "roe" && tpRaw === String(roe)} onClick={() => presetTp(roe)} data-testid={`tp-preset-${roe}`}>
+                  +{roe}%
+                </button>
+              ))}
             </div>
             {tpError ? (
               <p className="mt-1 text-xs text-short">{tpError}</p>
@@ -1433,6 +1478,18 @@ export const OrderTicket = forwardRef<
                 {qtyMode !== "risk" ? <option value="roe">% ROE</option> : null}
               </select>
             </div>
+            {qtyMode !== "risk" ? (
+              <div className="mt-1 flex flex-wrap items-center gap-1" role="group" aria-label="Stop-loss at a loss of margin">
+                <span className="mr-0.5 text-2xs text-faint" aria-hidden="true">
+                  of margin
+                </span>
+                {[10, 25, 50, 75].map((roe) => (
+                  <button key={roe} type="button" className="chip num" aria-pressed={effectiveSlUnit === "roe" && slRaw === String(roe)} onClick={() => presetSl(roe)} data-testid={`sl-preset-${roe}`}>
+                    −{roe}%
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {slError ? (
               <p className="mt-1 text-xs text-short">{slError}</p>
             ) : stopLoss && slPnl !== null && margin ? (
@@ -1443,6 +1500,8 @@ export const OrderTicket = forwardRef<
             ) : null}
             {slBeyondLiq ? <p className="mt-1 text-xs text-warn">This stop is past the liquidation price, so the position would be liquidated first. Lower the leverage or tighten the stop.</p> : null}
           </div>
+          </>
+          ) : null}
         </div>
         )}
 
@@ -1573,7 +1632,7 @@ export const OrderTicket = forwardRef<
 
         {awaiting && kind === "market" ? (
           <p className="notice" data-tone="warn">
-            Awaiting an on-chain price{price.age !== null ? ` (last one is ${fmtAge(price.age)} old)` : ""}. You can still place the order: a keeper fills it once prices resume, within your slippage of the tape price shown.
+            Waiting for the next price from the exchanges{price.age !== null ? ` (the last is ${fmtAge(price.age)} old)` : ""}. You can still place the order: it fills once prices resume, within your slippage of the price shown.
           </p>
         ) : null}
         {merged ? (

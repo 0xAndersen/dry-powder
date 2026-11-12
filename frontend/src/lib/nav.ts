@@ -1,7 +1,7 @@
 import { IS_STATIC_BUILD, STICKY_QUERY_KEYS } from "./config";
 
 // "embed" is the trade widget other sites frame (public/widget.js); it has no place in the menus.
-export const ROUTES = ["trade", "markets", "portfolio", "activity", "leaderboard", "trader", "house", "agents", "simple", "charts", "solvency", "embed", "review"] as const;
+export const ROUTES = ["trade", "markets", "portfolio", "activity", "leaderboard", "trader", "house", "agents", "simple", "charts", "solvency", "embed", "review", "depth"] as const;
 export type Route = (typeof ROUTES)[number];
 
 /** The route the browser is on, whatever sub-path the app is served from. */

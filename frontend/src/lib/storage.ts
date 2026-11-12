@@ -67,11 +67,13 @@ export type TradeSettings = {
   notify: boolean;
   /** Keep the ticket's fee, funding and profit-cap breakdown open. */
   ticketDetails: boolean;
+  /** Show the take-profit and stop-loss fields in the order ticket (the trader's switch, kept between visits). */
+  brackets: boolean;
 };
 
 export const tradeSettings = createLocalStore<TradeSettings>(
   "arc-house:settings:v2",
-  { slippageBps: DEFAULT_SLIPPAGE_BPS, oneClick: false, approveUnlimited: true, notify: false, ticketDetails: false },
+  { slippageBps: DEFAULT_SLIPPAGE_BPS, oneClick: false, approveUnlimited: true, notify: false, ticketDetails: false, brackets: false },
   (stored) => {
     if (!stored || typeof stored !== "object") return null;
     const s = stored as Partial<TradeSettings>;
@@ -82,6 +84,7 @@ export const tradeSettings = createLocalStore<TradeSettings>(
       approveUnlimited: s.approveUnlimited !== false,
       notify: s.notify === true,
       ticketDetails: s.ticketDetails === true,
+      brackets: s.brackets === true,
     };
   },
 );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AppLink } from "@/components/app-link";
 import { ArcGauge } from "@/components/arc-gauge";
 import { Tip } from "@/components/tip";
 import { TxStatus } from "@/components/tx-status";
@@ -10,6 +11,8 @@ import { useMarketData, type MarketPrice } from "@/hooks/use-market-data";
 import { useTx } from "@/hooks/use-tx";
 import { useAccountView, useWallet } from "@/hooks/use-wallet";
 import { submitSettleMarket } from "@/lib/actions";
+import { depthBaseOf } from "@/lib/depth";
+import { feedMeta } from "@/lib/feeds";
 import { UserFacingError } from "@/lib/errors";
 import { USDC_DECIMALS, fmtAge, fmtCompact, fmtDuration, fmtNum, fmtPercent, fmtPrice, fmtUtc } from "@/lib/format";
 import { groupInstruments, isExpired, isSettled, kindInfo, type Instrument } from "@/lib/instruments";
@@ -22,7 +25,7 @@ function StatusChip({ instrument, price, chainNow }: { instrument: Instrument; p
   if (isExpired(instrument, chainNow)) return <span className="tag" data-tone="warn">Expired</span>;
   if (!instrument.enabled) return <span className="tag" data-tone="warn">Closed</span>;
   if (instrument.expiry !== 0) return <span className="tag" data-tone="accent">{fmtDuration(instrument.expiry - chainNow)}</span>;
-  if (price.status === "awaiting") return <span className="tag" data-tone="warn">Awaiting price</span>;
+  if (price.status === "awaiting") return <span className="tag" data-tone="warn">Waiting for price</span>;
   return null;
 }
 
@@ -272,7 +275,7 @@ export function MarketHeader({
               </>
             ) : price.status === "awaiting" ? (
               <span className="text-warn">
-                Awaiting on-chain price{age !== null ? `: last ${fmtAge(age)} ago` : ""}
+                Waiting for the next price{age !== null ? `: last ${fmtAge(age)} ago` : ""}
               </span>
             ) : (
               "No price yet"
@@ -307,6 +310,18 @@ export function MarketHeader({
             </Stat>
           ) : null}
         </dl>
+
+        {depthBaseOf(feedMeta(instrument.feedId)?.base, instrument.quoteFeedId !== null) && !settled ? (
+          <AppLink
+            route="depth"
+            params={{ market: instrument.symbol }}
+            className="btn btn-ghost btn-sm"
+            title="The live order books and trades on the exchanges that price this market, with your levels on them"
+            data-testid="open-depth"
+          >
+            Order books
+          </AppLink>
+        ) : null}
 
         <div className="flex items-center gap-3 sm:ml-auto">
           <ArcGauge

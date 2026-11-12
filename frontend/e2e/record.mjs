@@ -44,7 +44,7 @@ await attempt("connect", async () => {
 await attempt("test funds", async () => {
   await sleep(1_200);
   await t("get-test-funds").click();
-  await page.getByText(/of test funds added/).waitFor({ timeout: 15_000 });
+  await page.getByText(/practice tUSDC added to your/).waitFor({ timeout: 15_000 });
 });
 await attempt("market long with brackets", async () => {
   await page.getByRole("group", { name: "Quantity entered as" }).getByRole("button", { name: "Size", exact: true }).click();

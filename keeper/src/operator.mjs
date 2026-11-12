@@ -276,6 +276,12 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
   const count = (bucket, k) => (bucket[k] = (bucket[k] ?? 0) + 1);
   const settledSeen = new Map();
   const latency = makeLatency({ windowMs: o.latencyWindowMs });
+  // How long each new order (an entry, or a take-profit or stop-loss) waited before the keeper's book had it: the
+  // part of a trader's wait that the crossing-to-execution latency above does not see (1 s resolution: the chain
+  // stamps orders in whole seconds). Kept apart so the guard's latency check is unchanged.
+  const discovery = makeLatency({ windowMs: o.latencyWindowMs });
+  const seenOrders = new Set();
+  const startedAtS = Math.floor(Date.now() / 1000);
   const tickRate = makeRate();
   const publishRate = makeRate();
   const localChain = chainId === 31337;
@@ -467,6 +473,17 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
     }
     if (feeds) for (const [k, v] of feeds) notePublished(k, v.publishTime, v.mid);
     book = { at: Date.now(), ...view, byId, posByMarket, ordByMarket, posBy, feedMarkets, maxTs };
+    const nowS = clock().chainNow;
+    const current = new Set();
+    for (const x of view.orders) {
+      const id = String(x.id);
+      current.add(id);
+      if (seenOrders.has(id)) continue;
+      seenOrders.add(id);
+      const created = Number(x.createdAt);
+      if (created >= startedAtS) discovery.record("order", Math.max(0, nowS - created) * 1000);
+    }
+    for (const id of seenOrders) if (!current.has(id)) seenOrders.delete(id);
     // Forget crossings of positions and orders that are gone.
     const live = new Set([...view.positions.map((v) => `liq:${v.key.toLowerCase()}`), ...view.orders.map((x) => `o:${x.id}`)]);
     for (const id of crossing.keys()) if (!live.has(id) && !inflight.has(id)) crossing.delete(id);
@@ -1501,7 +1518,7 @@ export function makeOperator({ pub, publisher, keeper, funder, guardian = null, 
       }
     }
     return {
-      latency: { windowS: Math.round(o.latencyWindowMs / 1000), liquidation: latency.summary("liquidation"), fill: latency.summary("fill"), all },
+      latency: { windowS: Math.round(o.latencyWindowMs / 1000), liquidation: latency.summary("liquidation"), fill: latency.summary("fill"), all, discovery: discovery.summary("order") },
       slow: all.n > 0 && all.p95Ms > o.slowP95Ms,
       slowThresholdMs: o.slowP95Ms,
       rates: { ticksPerMin: tickRate.count(), publishesPerMin: publishRate.count() },

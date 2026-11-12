@@ -83,7 +83,7 @@ export function dollars(value: bigint, sign = true): string {
 }
 
 const HOW: Record<CloseHow, string> = {
-  stop: "Your stop at half closed it, as planned.",
+  stop: "Your stop-loss closed it, as planned.",
   "take-profit": "Your take-profit closed it.",
   "cashed-out": "You cashed out.",
   liquidated: "It closed on its own: the price reached the fuse, and what you put in is gone.",

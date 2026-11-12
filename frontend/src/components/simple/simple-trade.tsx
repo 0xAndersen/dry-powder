@@ -44,6 +44,13 @@ export type SimpleTradeStart = { dir?: "up" | "down" | null; amount?: number | n
 
 const isPreset = (amount: number) => (AMOUNT_STEPS as readonly number[]).includes(amount);
 
+/** Stop-loss levels: the share of what was put in that the stop gives up (all inside the 80-90% fuse). */
+const STOP_PCTS = [25, 50, 75] as const;
+type StopPct = (typeof STOP_PCTS)[number];
+/** Take-profit levels: the gain on what was put in (all well inside the 10x profit cap). */
+const TAKE_PCTS = [50, 100, 200] as const;
+type TakePct = (typeof TAKE_PCTS)[number];
+
 /** The wallet said no (EIP-1193 code 4001), anywhere in the error's cause chain. */
 function rejectedInWallet(error: unknown): boolean {
   let current = error as { code?: unknown; name?: unknown; cause?: unknown } | null | undefined;
@@ -88,13 +95,17 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
   const maxLev = leverageCeiling({ live: eligibility.applies, marketMax, personalCap: preferences.maxLeverage, eligible: eligibility.eligible });
   const aboveLocked = maxLev < ownMax;
   const steps = useMemo(() => leverageSteps(maxLev), [maxLev]);
-  // The first trade on this network starts at the lowest preset, with the stop at half on.
+  // The first trade on this network starts at the lowest preset, with the stop-loss on at −50%.
   const firstTrade = !(view.address && firsts[memoryKey(cfg.chainId, view.address)] !== undefined) && (account.data?.positions.length ?? 0) === 0;
   const [dir, setDir] = useState<"up" | "down" | null>(start?.dir ?? null);
   const [amountPick, setAmountPick] = useState<number | "other">(() => (start?.amount ? (isPreset(start.amount) ? start.amount : "other") : 50));
   const [otherText, setOtherText] = useState(() => (start?.amount && !isPreset(start.amount) ? String(start.amount) : ""));
   const [lev, setLev] = useState(() => defaultLeverage(steps, firstTrade));
   const [protect, setProtect] = useState(true);
+  // How much of what was put in the stop gives up, and the take-profit's gain on it (off until the trader turns it on).
+  const [stopPct, setStopPct] = useState<StopPct>(50);
+  const [takeOn, setTakeOn] = useState(false);
+  const [takePct, setTakePct] = useState<TakePct>(100);
 
   const isLong = dir !== "down";
   // Turbo (Upside fee mode): no fee to open or close, fills at the mid, keeper orders only, and the house keeps a
@@ -126,14 +137,23 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
   // Above 1000x the band's terms in one line: how far the price may move, what the house keeps, the hold.
   const bandLine = lev > 1000 && liqMove !== null ? bandTermsLine(lev, liqMove, upside ? terms.profitShareBps : null, terms.minHold) : null;
 
-  // "Stop at half": close once the trade has lost about half of what was put in. Offered up to 100x, where the
-  // stop has room to sit inside the fuse.
-  const protectable = lev <= DIRECT_MAX_LEVERAGE && !isSettled(instrument);
+  // The exits, at every leverage: a stop that closes the trade once it has lost `stopPct`% of what was put in (on by
+  // default, inside the fuse: the band liquidates at 80-90%), and a take-profit at +`takePct`% (off by default). Above
+  // 1000x both wait out the band's minimum hold; liquidation never does.
+  const protectable = !isSettled(instrument);
+  const priceMove = (pct: number): bigint => (size > 0n ? (margin * BPS * BigInt(pct)) / 100n / size : 0n); // basis points of price
   const stopLoss =
     protect && protectable && entry && size > 0n
       ? (() => {
-          const move = (margin * BPS) / 2n / size; // basis points of price
+          const move = priceMove(stopPct);
           return isLong ? (entry * (BPS - move)) / BPS : (entry * (BPS + move)) / BPS;
+        })()
+      : 0n;
+  const takeProfit =
+    takeOn && protectable && entry && size > 0n
+      ? (() => {
+          const move = priceMove(takePct);
+          return isLong ? (entry * (BPS + move)) / BPS : move >= BPS ? 0n : (entry * (BPS - move)) / BPS;
         })()
       : 0n;
 
@@ -146,7 +166,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
     query: { enabled: !upside && size > 0n && margin > 0n, refetchInterval: 5_000, placeholderData: keepPreviousData },
   });
   const keeperOrder = upside || cfg.oracleMode === "publisher" || (size > 0n && needsKeeperOrders(size, margin));
-  const executions = (keeperOrder ? 1 : 0) + (stopLoss ? 1 : 0);
+  const executions = (keeperOrder ? 1 : 0) + (stopLoss ? 1 : 0) + (takeProfit ? 1 : 0);
   const executionFees = params ? params.executionFee * BigInt(executions) : null;
   const openFee = upside ? 0n : (feeQuote.data ?? (params && size > 0n ? baseFee(size, params.baseFeeBps, margin) : null));
   const feeEscrow = upside || !params ? 0n : maxOpenFee(size, params.baseFeeBps, params.maxSkewFeeBps, margin);
@@ -156,7 +176,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
   const closeExecution = upside && params ? params.executionFee : 0n;
   // The worst case, first: what you put in plus the fees (Turbo: plus keeper fees), and roughly where the stop leaves it.
   const maxLoss = margin + (fees ?? 0n) + closeExecution;
-  const lossAtStop = stopLoss ? margin / 2n + (fees ?? 0n) + closeExecution : null;
+  const lossAtStop = stopLoss ? (margin * BigInt(stopPct)) / 100n + (fees ?? 0n) + closeExecution : null;
 
   // Who pays for the next transaction: the instant-trading key, or the wallet. Without gas the sheet says so in a line.
   const payer = view.watching ? undefined : view.instant ? trading.session?.agent : wallet.connected ? wallet.address : undefined;
@@ -236,7 +256,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
           limitPrice: 0n,
           reference,
           slippageBps: settings.slippageBps,
-          takeProfit: 0n,
+          takeProfit,
           stopLoss,
           required,
         });
@@ -249,7 +269,9 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
         firstTrades.set((map) => (map[key] !== undefined ? map : { ...map, [key]: Math.floor(Date.now() / 1000) }));
       }
       // The plan, acknowledged; nothing to celebrate yet.
-      onPlaced(`${dir === "up" ? "Up" : "Down"} on ${name}. ${stopLoss ? "Stop at half in place. " : ""}Most you can lose: ${fmtUsdc(maxLoss)} ${sym}.`);
+      onPlaced(
+        `${dir === "up" ? "Up" : "Down"} on ${name}. ${stopLoss ? `Stop-loss at −${stopPct}% in place. ` : ""}${takeProfit ? `Take-profit at +${takePct}% in place. ` : ""}Most you can lose: ${fmtUsdc(maxLoss)} ${sym}.`,
+      );
     })();
   };
 
@@ -261,6 +283,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
   return {
     instrument, cfg, sym, name, subject, params, price, day, view, wallet, trading, tx, connecting, signIn, signInError, getPractice, place,
     steps, dir, setDir, amountPick, setAmountPick, otherText, setOtherText, lev, setLev, protect, setProtect,
+    stopPct, setStopPct, takeOn, setTakeOn, takePct, setTakePct, takeProfit,
     isLong, upside, shareBps, margin, entry, liq, liqMove, perPercent, maxWin, capMove, protectable, stopLoss,
     fees, closeExecution, required, needsFunds, balance, blocking, levNote, terms, bandLine,
     firstTrade, maxLoss, lossAtStop, payer, gas, signOnce, aboveLocked, eligibility,
@@ -278,6 +301,7 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
   const [eligibilityOpen, setEligibilityOpen] = useState(false);
   const { instrument, sym, name, subject, params, price, day, view, cfg } = trade;
   const { dir, setDir, amountPick, setAmountPick, otherText, setOtherText, lev, setLev, steps, protect, setProtect } = trade;
+  const { stopPct, setStopPct, takeOn, setTakeOn, takePct, setTakePct, takeProfit } = trade;
   const { isLong, upside, shareBps, margin, entry, liq, liqMove, perPercent, maxWin, capMove, protectable, stopLoss, fees, closeExecution, balance, levNote, bandLine } = trade;
   const { firstTrade, maxLoss, lossAtStop, aboveLocked, eligibility } = trade;
   const change = day.change;
@@ -354,7 +378,7 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
         {compact ? null : <p className="mt-2 text-xs text-muted">{levNote}</p>}
         {firstTrade && lev === steps[0] ? (
           <p className="mt-1 text-xs text-muted" data-testid="simple-first-trade">
-            Your first trade here starts at {lev}x with the stop at half on, so you see what leverage does before choosing more.
+            Your first trade starts at {lev}x with a stop-loss at −50%, so you see what leverage does before you choose more.
           </p>
         ) : null}
         {aboveLocked ? (
@@ -387,7 +411,7 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
             {margin > 0n
               ? `The ${fmtUsdc(margin)} you put in, plus ${upside ? "" : "about "}${fmtUsdc(extra)} in ${upside ? "keeper fees" : "fees"}.`
               : "Choose an amount: this is what you put in, plus fees."}
-            {lossAtStop !== null ? ` With the stop at half, about ${fmtUsdc(lossAtStop)} if it is hit.` : ""}
+            {lossAtStop !== null ? ` With the stop at −${stopPct}%, about ${fmtUsdc(lossAtStop)} if it is hit.` : ""}
           </p>
           <PracticeMark className="mt-1.5" />
         </div>
@@ -437,20 +461,54 @@ export function SimpleTradeFields({ trade, compact = false }: { trade: SimpleTra
       </div>
 
       {protectable ? (
-        <label className="flex items-start gap-3 text-[0.8125rem]">
-          <input type="checkbox" className="check mt-0.5" checked={protect} onChange={(event) => setProtect(event.target.checked)} data-testid="simple-protect" />
-          <span>
-            <span className="font-medium">Stop at half</span>
-            <span className="block text-xs text-muted">
-              {stopLoss && entry
-                ? `Close it if ${subject} ${isLong ? "falls" : "rises"} to ${fmtPrice(stopLoss, instrument.priceDecimals)}, keeping about half of what you put in.`
-                : "Close it once it has lost about half of what you put in."}
-            </span>
-          </span>
-        </label>
-      ) : (
-        <p className="text-xs text-muted">Above {DIRECT_MAX_LEVERAGE}x the fuse is too short for a stop: the trade closes on its own first. A keeper fills it at the next price.</p>
-      )}
+        <div className="grid gap-2.5" data-testid="simple-exits">
+          <div className="grid gap-1.5">
+            <label className="flex items-start gap-3 text-[0.8125rem]">
+              <input type="checkbox" className="check mt-0.5" checked={protect} onChange={(event) => setProtect(event.target.checked)} data-testid="simple-protect" />
+              <span>
+                <span className="font-medium">Stop-loss</span>
+                <span className="block text-xs text-muted">
+                  {stopLoss && entry
+                    ? `Close it if ${subject} ${isLong ? "falls" : "rises"} to ${fmtPrice(stopLoss, instrument.priceDecimals)}, after losing about ${stopPct}% of what you put in.`
+                    : "Close it once it has lost part of what you put in, before the fuse runs out."}
+                </span>
+              </span>
+            </label>
+            {protect ? (
+              <div className="ml-7 flex gap-1" role="group" aria-label="Stop-loss: the share of what you put in that it gives up">
+                {STOP_PCTS.map((p) => (
+                  <button key={p} type="button" className="chip s-num" aria-pressed={stopPct === p} onClick={() => setStopPct(p)} data-testid={`simple-stop-${p}`}>
+                    −{p}%
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <div className="grid gap-1.5">
+            <label className="flex items-start gap-3 text-[0.8125rem]">
+              <input type="checkbox" className="check mt-0.5" checked={takeOn} onChange={(event) => setTakeOn(event.target.checked)} data-testid="simple-take" />
+              <span>
+                <span className="font-medium">Take-profit</span>
+                <span className="block text-xs text-muted">
+                  {takeProfit && entry
+                    ? `Close it if ${subject} ${isLong ? "rises" : "falls"} to ${fmtPrice(takeProfit, instrument.priceDecimals)}, up about ${takePct}% on what you put in${upside ? ", before the house's share" : ""}.`
+                    : "Close it once it is up a set share of what you put in."}
+                </span>
+              </span>
+            </label>
+            {takeOn ? (
+              <div className="ml-7 flex gap-1" role="group" aria-label="Take-profit: the gain on what you put in">
+                {TAKE_PCTS.map((p) => (
+                  <button key={p} type="button" className="chip s-num" aria-pressed={takePct === p} onClick={() => setTakePct(p)} data-testid={`simple-take-${p}`}>
+                    +{p}%
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          {lev > DIRECT_MAX_LEVERAGE ? <p className="text-xs text-faint">A keeper closes it at the next price once the level is crossed; liquidation still comes first if the price runs past the fuse.</p> : null}
+        </div>
+      ) : null}
 
       {balance !== undefined && view.canTrade ? (
         <p className="text-xs text-muted">

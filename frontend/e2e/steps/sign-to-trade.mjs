@@ -136,7 +136,7 @@ export default async function signToTrade({ step, read, addresses, browser, pub,
       const sheet = p.getByTestId("simple-trade");
       await sheet.waitFor({ timeout: 5_000 });
       if ((await p.getByTestId("simple-up").getAttribute("aria-pressed")) !== "true") throw new Error("Up is not chosen");
-      // A first trade starts at the lowest preset (2x), with the stop at half on.
+      // A first trade starts at the lowest preset (2x), with the stop-loss on at −50%.
       if ((await p.getByTestId("simple-lev-2").getAttribute("aria-pressed")) !== "true") throw new Error("2x is not preset for a first trade");
       if (!(await p.getByTestId("simple-protect").isChecked())) throw new Error("the stop is not on by default");
       const worst = (await p.getByTestId("simple-max-loss").innerText()).trim();

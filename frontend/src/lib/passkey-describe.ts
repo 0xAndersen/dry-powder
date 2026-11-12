@@ -47,7 +47,7 @@ const ABIS: readonly Abi[] = [
 const ACTIONS: Record<string, string> = {
   approve: "Allow spending",
   transfer: "Transfer",
-  mint: "Get test funds",
+  mint: "Get practice tUSDC",
   createAccount: "Create your trading account",
   createAccountWithAgent: "Create your trading account and approve this browser's trading key",
   setAgent: "Approve a trading key (or helper contract) on your trading account",

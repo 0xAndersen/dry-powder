@@ -130,7 +130,7 @@ const errorItems = [
 export const allErrorsAbi: Abi = errorItems;
 
 function messageForName(name: string): string {
-  return MESSAGES[name] ?? `The contract rejected the transaction (${name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()}).`;
+  return MESSAGES[name] ?? `This didn't go through: the venue's rules refused it (${name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()}).`;
 }
 
 function decodeRaw(data: Hex | undefined): string | null {
@@ -166,9 +166,9 @@ export function humanizeError(error: unknown): string {
       if (name && name !== "Error" && name !== "Panic") return messageForName(name);
       const fromRaw = decodeRaw(reverted.raw);
       if (fromRaw) return messageForName(fromRaw);
-      if (name === "Error" && reverted.reason) return `The contract rejected the transaction: ${reverted.reason}.`;
+      if (name === "Error" && reverted.reason) return `This didn't go through: ${reverted.reason}.`;
       if (name === "Panic") return "The contract hit an arithmetic error. Check the amounts and try again.";
-      return "The contract rejected the transaction, and gave no reason this app recognises.";
+      return "This didn't go through, and the reason is not one this app recognises. Try again, or check the venue's status.";
     }
 
     const text = `${error.name} ${error.shortMessage ?? ""} ${error.details ?? ""}`.toLowerCase();

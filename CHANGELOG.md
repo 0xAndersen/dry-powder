@@ -11,6 +11,21 @@
   through Arc's endpoint, then failed to estimate gas ("rate limit exceeded", shown as a contract rejection).
 - A rate-limited RPC now reads "The network is limiting requests from this connection. Wait a few seconds and try
   again." instead of "The contract rejected the transaction".
+- Take-profit and stop-loss in the order ticket sit behind one switch: off, the ticket is size, leverage and the
+  trade; on, both fields show with one-click presets (take-profit at +25% / +50% / +100% / +200% of margin, stop at
+  −10% / −25% / −50% / −75%). The switch is remembered, risk-based sizing keeps it on (it sizes from the stop), and a
+  price picked on the chart turns it on. A take-profit inside a market order's slippage bound no longer reverts
+  `InvalidTrigger` at high leverage: the order's limit is pulled just inside the target.
+- Simple mode's trade sheet has both exits: the stop-loss stays on by default (at −25% / −50% / −75% of what you put
+  in), and a take-profit can be switched on at +50% / +100% / +200%. Both go out with the order.
+- Market depth (`/depth/`, "Order books" in the terminal's market header): the live order books and trades of
+  Coinbase, Kraken and Bitstamp, the exchanges the oracle takes its median from, merged into one ladder with each
+  venue's share; spread, a typical minute's move, book tilt, taker flow, Hyperliquid's funding and premium; and, for
+  the trade being planned, the liquidation distance at a chosen leverage and the odds the market covers it within a
+  minute. With a position open on the market it shows the position's entry, stop, take-profit and liquidation on the
+  ladder and the chart, the room left in basis points and in typical minutes, and Close, Close half and Stop to
+  entry. Watching another account shows the same levels read-only. Straight from the exchanges' public feeds in the
+  browser; nothing on the venue's side.
 
 ## v3.3 (deployed to Arc Testnet on 12 November 2026)
 
