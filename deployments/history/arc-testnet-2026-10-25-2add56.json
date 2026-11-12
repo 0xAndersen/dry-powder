@@ -1,0 +1,77 @@
+{
+  "network": "arc-testnet",
+  "chainId": 5042002,
+  "rpcUrl": "https://rpc.testnet.arc.io",
+  "explorerUrl": "https://explorer.testnet.arc.io",
+  "appUrl": "https://0xandersen.github.io/dry-powder/",
+  "deployedAt": "2026-10-25T08:42:37.736Z",
+  "version": "v3.2",
+  "collateral": "test",
+  "engine": "0x2ADD56DdbeF7929b15ea5a31D7F69e71B95A0Ab6",
+  "engineExt": "0x5A4EA8dCa02Ff1aa1fB545C281b34b2F354B07f6",
+  "lens": "0xfeB544232679eF3DcDA339027E9AA1d4944b1257",
+  "vault": "0x7E7B03979D79863f90D61a46F1952d6F18F9A2Ba",
+  "token": "0x5aCD72b3C7590EC8777692d3Ac8341b91ab2221D",
+  "usdc": "0x0C037766dd2960126aeeBD9612aA141F2DA6B890",
+  "pub": "0x412989B4Ab6a19AD98F3777074EE1cD350c776C4",
+  "oracle": "0x33371Dea22557CDe7cA94326c7bFEFD97aF84426",
+  "agentFactory": "0xE3FD0868b0A6cb2c81F092a6f4EB5f4E6bebe886",
+  "trailingStops": "0xbf6E982521A0C58aaff9Ca0e390AAa3B05dd349d",
+  "twapOrders": "0x592772a8cBcA14FE9225C4E51cD737113eA6E6D0",
+  "strategies": "0x667c8d1d998cf2f0e155627B70CDdDA2a2B8Dc31",
+  "agentRegistry": "0x35aAe04F9db47a7E938680434a0B0A6a771048d1",
+  "prizeDistributor": "0xE3e33a8911fec979d70056Cdc878Ee8a304b84c2",
+  "publisher": "0xa2744b5Dfd87377900682Ff29bD24BDE9e841Cd2",
+  "keeper": "0x15B96DDdC4Af8269bdc28868Df9bF5c742986897",
+  "deployer": "0x732E77DBA1623FD77471BDFF9dFEB686Db67C8d7",
+  "markets": [
+    {
+      "symbol": "BTC-USD",
+      "id": "0xe62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43"
+    },
+    {
+      "symbol": "ETH-USD",
+      "id": "0xff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace"
+    },
+    {
+      "symbol": "SOL-USD",
+      "id": "0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d"
+    },
+    {
+      "symbol": "EUR-USD",
+      "id": "0xa995d00bb36a63cef7fd2c287dc105fc8f3d93779f062f09551b0af3e81ec30b"
+    },
+    {
+      "symbol": "JPY-USD",
+      "id": "0xef2c98c804ba503c6a707e38be4dfbb16683775f195b091252bf24693042fd52"
+    },
+    {
+      "symbol": "XAU-USD",
+      "id": "0x765d2ba906dbc32ca17cc11f5310a89e9ee1f6420508c63861f2f8ba4ee34bb2"
+    },
+    {
+      "symbol": "ETH-BTC",
+      "id": "0xf5464e72d206a044762e3837bb6c37fd1f1f7484e2d7fa45348b6ea240be558d"
+    },
+    {
+      "symbol": "BTC-USD-261030",
+      "id": "0x9b712cdee36997f801a0fc8f0426e3bec2d511e3b377bdb19a1ac5c0777765c0"
+    },
+    {
+      "symbol": "BTC-USD-TURBO",
+      "id": "0xc5d6cb709ab7a16dbf8f3107e3753605f088c214874b61425c1ef66eb60ac2d2"
+    },
+    {
+      "symbol": "ETH-USD-TURBO",
+      "id": "0xc915542d9b780363402785ea7c544511a6d0eb362ba3d26b6f82462813db93f5"
+    },
+    {
+      "symbol": "EUR-USD-TURBO",
+      "id": "0x3cc01ff58edb1f487f30004d496c175d31a4db6e20adc4bb888dc08eb1957ad4"
+    },
+    {
+      "symbol": "XAU-USD-TURBO",
+      "id": "0xec280dea6c00f152d5469788d458a3a6024c43a9533bdbc126a103e7e593d146"
+    }
+  ]
+}
