@@ -210,7 +210,8 @@ loses even on the volatile day.
   above the cap wait for it to lapse. The owner can do the same and can always clear it. The keeper's volatility
   guard (`GUARD=1`, off by default) uses it to cap BTC and ETH Turbo at 1000x while the median's 1 s volatility runs
   above twice the normal day's or a single 1 s move passes 6 sigma, and while the keeper's own p95 is over 1 s, its
-  loop stalls or a feed goes quiet; it re-arms before the hour lapses and clears after a 60 s cool-down.
+  loop stalls or a feed goes quiet (`GUARD_STALL_MS`: 5 s in the code, 15 s on the testnet keeper, whose public RPC
+  stalls the loop 5 to 6 s every few minutes); it re-arms before the hour lapses and clears after a 60 s cool-down.
   `contracts/test/GuardianCalls.t.sol` encodes the calls as the keeper does.
 - **The gate.** The 3000x and 5000x bands of BTC and ETH Turbo are listed but closed: the markets' maximum is 2000x,
   and an open above it reverts `LeverageOutOfRange`. They open together, one owner call per market

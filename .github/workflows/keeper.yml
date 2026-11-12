@@ -80,6 +80,11 @@ jobs:
           # by the deploy) while volatility spikes or the keeper lags. Its arming and clearing on testnet is one of the
           # conditions for opening the 5000x band.
           GUARD: ${{ vars.KEEPER_GUARD || '1' }}
+          # How long the fast loop may go without a completed pass before the guard counts a stall. Arc's public RPC
+          # answers some reads slowly under load: the first v3.3 run stalled 5 to 6 s every couple of minutes, and at the
+          # code's 5 s default the guard armed and cleared about 30 times an hour (four transactions each). 15 s still
+          # catches an outage; the latency and volatility reasons are unchanged.
+          GUARD_STALL_MS: ${{ vars.KEEPER_GUARD_STALL_MS || '15000' }}
           PORT: "8080"
           # The set-up relay (POST /setup on PORT) through a Cloudflare quick tunnel, published as relayUrl in
           # keeper.json: a testnet convenience (keeper-tunnel.sh); 'false' turns it off. The port is reachable
