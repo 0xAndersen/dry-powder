@@ -60,11 +60,12 @@ export function Providers({ config, children }: { config: RuntimeConfig; childre
       // Screens sign in through useSignIn(): the browser wallet directly when it is the trader's way in, otherwise
       // the sign-in sheet (passkey, browser wallet, practice on this device).
       connectors: [injected({ shimDisconnect: true }), passkeyConnector({ describe: passkeyDescriber(config) })],
-      // Reads issued in the same tick travel in one JSON-RPC batch; no Multicall deployment is assumed.
-      // In readRpcs order: the next provider takes over when one fails or rate-limits.
+      // Reads issued in the same tick travel in JSON-RPC batches of at most 10 (dRPC's free plan refuses larger ones
+      // with HTTP 400); no Multicall deployment is assumed. In readRpcs order: the next provider takes over when one
+      // fails or rate-limits.
       transports: {
         [chain.id]: fallback(
-          rpcUrls.map((u) => http(u, { batch: { wait: 12 }, retryCount: 1 })),
+          rpcUrls.map((u) => http(u, { batch: { batchSize: 10, wait: 12 }, retryCount: 1 })),
           { rank: false },
         ),
       },
