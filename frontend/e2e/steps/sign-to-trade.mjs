@@ -215,6 +215,45 @@ export default async function signToTrade({ step, read, addresses, browser, pub,
     }
   });
 
+  await step("sign to trade: a wallet that signed in straight from the trade sheet, with no gas, gets practice money with one signature and trades", async () => {
+    if (!relayHealth) throw new Error(`no set-up relay at ${relayUrl}`);
+    const owner = fresh("direct");
+    const context = await contextFor(relayUrl);
+    const calls = await wallet(context, owner, { chainId: "0x7a69" });
+    const p = await context.newPage();
+    try {
+      await p.goto(`${WEB_URL}/simple/?m=BTC-USD`);
+      await p.getByTestId("simple-trade").waitFor({ timeout: 20_000 });
+      await p.getByTestId("simple-up").click();
+      // "Sign in to trade" connects the browser wallet directly, without the sign-in sheet.
+      await p.getByTestId("simple-sign-in").click();
+      const get = p.getByTestId("simple-get-practice");
+      await p.waitForFunction(() => /Sign once for 10,000 practice tUSDC/.test(document.querySelector('[data-testid="simple-get-practice"]')?.textContent ?? ""), null, { timeout: 15_000 });
+      if ((await p.getByTestId("simple-wait-gas").count()) > 0) throw new Error("an empty wallet is told to wait for gas although one signature does");
+      if ((await p.getByTestId("simple-trade").getByRole("link", { name: /faucet/i }).count()) > 0) throw new Error("faucet guidance shown on the gas-free path");
+      await get.click();
+      const account = await until("the trading account", async () => {
+        const a = await accountOf(owner.address);
+        return /^0x0{40}$/i.test(a) ? null : a;
+      });
+      await until("10,000 practice tUSDC in the account", async () => (await usdc(account)) >= 10_000_000_000n);
+      await enabled(p, "simple-place", 45_000);
+      await p.getByTestId("simple-place").click();
+      const pos = await until("the position to fill on chain", async () => {
+        const x = await position(account, btc);
+        return x.size > 0n ? x : null;
+      });
+      if (count(calls, "personal_sign") !== 1) throw new Error(`personal_sign ${count(calls, "personal_sign")} times: ${calls.join(", ")}`);
+      if (calls.includes("eth_sendTransaction")) throw new Error("the wallet was asked to send a transaction");
+      if ((await pub.getBalance({ address: owner.address })) !== 0n || (await pub.getTransactionCount({ address: owner.address })) !== 0) {
+        throw new Error("the wallet paid gas or sent a transaction");
+      }
+      return `direct sign-in, then one signature: account ${account.slice(0, 10)}… with 10,000 tUSDC; BTC up ${Number(pos.margin) / 1e6} filled; prompts ${prompts(calls).join(" + ")}`;
+    } finally {
+      await context.close();
+    }
+  });
+
   await step("sign to trade: with the relay down, the one-transaction set-up with the faucet guidance, and no signature", async () => {
     const down = `http://127.0.0.1:${await freePort()}`;
     const owner = fresh("fallback");

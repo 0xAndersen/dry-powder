@@ -10,6 +10,7 @@ import { useApp } from "@/components/providers";
 import { TxStatus } from "@/components/tx-status";
 import { Sheet } from "@/components/ui/sheet";
 import { useLocalStore } from "@/hooks/use-local-store";
+import { usePracticeSignOnce } from "@/hooks/use-practice-sign-once";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTx } from "@/hooks/use-tx";
 import { useWallet } from "@/hooks/use-wallet";
@@ -257,6 +258,14 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
     return { wagmi, cfg, chain, rpcUrls, api, owner: wallet.address };
   };
 
+  const signOnce = usePracticeSignOnce();
+  const getBySignature = () =>
+    void tx.run(async (api) => {
+      if (!signOnce) throw new UserFacingError("The free set-up is not available right now. Get test money to your wallet instead.");
+      await signOnce.run(api);
+      return `Your trading account is open with ${signOnce.dollars} test ${sym} in it. Trades go out without pop-ups.`;
+    });
+
   const mintTest = () =>
     void tx.run(async (api) => {
       if (trading.active && session) {
@@ -309,12 +318,29 @@ export function FundsSheet({ onClose, initialTab = "add" }: { onClose: () => voi
             {cfg.collateralIsTest ? (
               <section className="grid gap-2">
                 <p className="field-label">Practice money</p>
-                <p className="text-[0.8125rem] text-muted">
-                  Trading here uses test {sym}: free, unlimited, worth nothing. {trading.active ? "It goes straight into your trading account." : "It goes to your wallet."}
-                </p>
-                <button type="button" className="btn btn-primary" disabled={tx.busy || (!trading.active && !wallet.ready)} onClick={mintTest} data-testid="funds-mint">
-                  Get {usd(TEST_MINT_AMOUNT)} test {sym}
-                </button>
+                {signOnce ? (
+                  <>
+                    <p className="text-[0.8125rem] text-muted">
+                      Trading here uses test {sym}: free and worth nothing. Sign once and a trading account opens with {signOnce.dollars} {sym} in it. No gas, no faucet,
+                      and no pop-up for each trade after that.
+                    </p>
+                    <button type="button" className="btn btn-primary" disabled={tx.busy} onClick={getBySignature} data-testid="funds-sign-once">
+                      Sign once for {signOnce.dollars} test {sym}
+                    </button>
+                    <button type="button" className="btn btn-sm btn-ghost justify-self-start" disabled={tx.busy || !wallet.ready} onClick={mintTest} data-testid="funds-mint">
+                      Or mint {usd(TEST_MINT_AMOUNT)} test {sym} to your wallet (needs gas)
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[0.8125rem] text-muted">
+                      Trading here uses test {sym}: free, unlimited, worth nothing. {trading.active ? "It goes straight into your trading account." : "It goes to your wallet."}
+                    </p>
+                    <button type="button" className="btn btn-primary" disabled={tx.busy || (!trading.active && !wallet.ready)} onClick={mintTest} data-testid="funds-mint">
+                      Get {usd(TEST_MINT_AMOUNT)} test {sym}
+                    </button>
+                  </>
+                )}
                 {trading.active && (walletCollateral.data ?? 0n) > 0n ? (
                   <button type="button" className="btn" disabled={tx.busy || !isOwner} onClick={moveIn} data-testid="funds-move-in">
                     Move {usd(walletCollateral.data ?? 0n)} {sym} from your wallet into the trading account

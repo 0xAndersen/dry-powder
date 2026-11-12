@@ -32,6 +32,12 @@ Other ways in:
   key, its limits and expiry (one approval, no gas either).
 - **The Instant trading sheet** (Advanced, or "Trade without a wallet pop-up" in Simple) uses the signature too,
   with the limits chosen there; renewing a key is another signature for the same key.
+- **A wallet that signed in another way** (the header's Connect, or "Sign in to trade" on a market) and has no
+  trading account yet. Wherever the app offers practice money (the trade sheet, Simple's opening section, the Funds
+  sheet), it offers "Sign once for 10,000 practice tUSDC" instead of minting to the wallet: the same signature and
+  relay, so an empty wallet needs neither gas nor the faucet, and nothing goes through the wallet's RPC. Minting to
+  the wallet stays in the Funds sheet as the smaller option ("needs gas"). The e2e step checks it from a wallet with
+  no gas that signs in from a market's sheet.
 - **No healthy relay.** The app keeps the one-transaction set-up: the sign-in sheet asks for gas, links Circle's
   faucet and watches for it to arrive, then "Turn on instant trading" is one wallet confirmation (on Arc).
 

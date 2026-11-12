@@ -1,6 +1,7 @@
 import { BaseError, ContractFunctionRevertedError, decodeErrorResult, type Abi, type Hex } from "viem";
 import { agentAccountAbi, engineLensAbi, houseVaultAbi, perpEngineAbi, publisherOracleAbi, rewardTokenAbi, testUSDCAbi, trailingStopsAbi, twapOrdersAbi } from "./abi";
 import { erc20Abi, pythErrorsAbi } from "./abis-extra";
+import { isRateLimited } from "./rpcs";
 
 /** Thrown by our own pre-flight checks; the message is already fit for display. */
 export class UserFacingError extends Error {}
@@ -156,6 +157,7 @@ export function humanizeError(error: unknown): string {
   if (error instanceof UserFacingError) return error.message;
 
   if (hasCode(error, 4001)) return "You rejected the request in your wallet.";
+  if (isRateLimited(error)) return "The network is limiting requests from this connection. Wait a few seconds and try again.";
 
   if (error instanceof BaseError) {
     const reverted = error.walk((e) => e instanceof ContractFunctionRevertedError);

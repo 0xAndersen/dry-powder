@@ -10,6 +10,7 @@ import { KrakenStore } from "@/lib/kraken";
 import { passkeyDescriber } from "@/lib/passkey-describe";
 import { passkeyConnector } from "@/lib/passkey-wallet";
 import { HermesStore } from "@/lib/pyth";
+import { readRpcs } from "@/lib/rpcs";
 import { PasskeyApprovals } from "@/components/onboarding/passkey-approvals";
 import { MarketDataProvider } from "@/hooks/use-market-data";
 
@@ -24,11 +25,6 @@ type AppContextValue = {
   rpcUrls: readonly string[];
 };
 
-/** Public Arc RPCs (docs.arc.io) used when the configured one fails, by chain: Arc Testnet, then Arc mainnet. */
-const ARC_FALLBACK_RPCS: Record<number, readonly string[]> = {
-  5042002: ["https://rpc.testnet.arc.io", "https://rpc.quicknode.testnet.arc.io", "https://rpc.drpc.testnet.arc.io", "https://rpc.blockdaemon.testnet.arc.io"],
-  5042: ["https://rpc.mainnet.arc.io"],
-};
 
 const AppContext = createContext<AppContextValue | null>(null);
 
@@ -56,7 +52,7 @@ export function isChainRead(query: Query): boolean {
  */
 export function Providers({ config, children }: { config: RuntimeConfig; children: ReactNode }) {
   const chain = useMemo(() => buildChain(config), [config]);
-  const rpcUrls = useMemo(() => [config.rpcUrl, ...(ARC_FALLBACK_RPCS[chain.id] ?? [])].filter((u, i, all) => all.indexOf(u) === i), [config.rpcUrl, chain.id]);
+  const rpcUrls = useMemo(() => readRpcs(config.rpcUrl, chain.id), [config.rpcUrl, chain.id]);
 
   const [wagmiConfig] = useState(() =>
     createConfig({
@@ -65,7 +61,7 @@ export function Providers({ config, children }: { config: RuntimeConfig; childre
       // the sign-in sheet (passkey, browser wallet, practice on this device).
       connectors: [injected({ shimDisconnect: true }), passkeyConnector({ describe: passkeyDescriber(config) })],
       // Reads issued in the same tick travel in one JSON-RPC batch; no Multicall deployment is assumed.
-      // The configured RPC first; on Arc the other public providers take over if it fails.
+      // In readRpcs order: the next provider takes over when one fails or rate-limits.
       transports: {
         [chain.id]: fallback(
           rpcUrls.map((u) => http(u, { batch: { wait: 12 }, retryCount: 1 })),

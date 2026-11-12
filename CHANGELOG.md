@@ -1,6 +1,18 @@
 # Changelog
 
-## v3.3 (unreleased)
+## App, 12 November 2026
+
+- Practice money is one signature for any signed-in wallet without a trading account: the trade sheet, Simple's
+  opening section and the Funds sheet offer "Sign once for 10,000 practice tUSDC" (the sign-to-trade relay opens the
+  account with the money in it) instead of a wallet mint that needed gas. Minting to the wallet stays in the Funds
+  sheet as the smaller option.
+- The app reads Arc Testnet through dRPC and Blockdaemon first and Arc's own endpoint last. Arc's endpoint and
+  QuickNode's rate-limit by address, the app's polling used up a browser's allowance, and MetaMask, which sends
+  through Arc's endpoint, then failed to estimate gas ("rate limit exceeded", shown as a contract rejection).
+- A rate-limited RPC now reads "The network is limiting requests from this connection. Wait a few seconds and try
+  again." instead of "The contract rejected the transaction".
+
+## v3.3 (deployed to Arc Testnet on 12 November 2026)
 
 **Turbo leverage priced by band: BTC and ETH Turbo open at 2000x, listed to 5000x.** (Contracts; a new deployment.)
 - Leverage bands per market (`setLeverageBands`, up to six). A position takes the liquidation threshold, house share

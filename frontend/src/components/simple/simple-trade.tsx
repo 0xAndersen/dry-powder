@@ -17,6 +17,7 @@ import { useTradeContext } from "@/hooks/use-action-context";
 import { useDayStats } from "@/hooks/use-day-stats";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { useChainNow, useMarketData, useMarketPrice } from "@/hooks/use-market-data";
+import { usePracticeSignOnce } from "@/hooks/use-practice-sign-once";
 import { useSignIn } from "@/hooks/use-sign-in";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTx } from "@/hooks/use-tx";
@@ -160,6 +161,8 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
   // Who pays for the next transaction: the instant-trading key, or the wallet. Without gas the sheet says so in a line.
   const payer = view.watching ? undefined : view.instant ? trading.session?.agent : wallet.connected ? wallet.address : undefined;
   const gas = useGasForNextStep(payer);
+  // Practice with a healthy set-up relay and no trading account yet: one signature instead of gas and a wallet mint.
+  const signOnce = usePracticeSignOnce();
 
   const expired = isExpired(instrument, chainNow);
   const settled = isSettled(instrument);
@@ -191,6 +194,10 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
 
   const getPractice = () => {
     void tx.run(async (api) => {
+      if (signOnce) {
+        await signOnce.run(api);
+        return `Your trading account is open with ${signOnce.dollars} practice ${sym}. Trades go out without pop-ups.`;
+      }
       const ctx = actionContext(api);
       if (!ctx) throw new UserFacingError("Sign in first.");
       await submitTestMint(ctx, `Get ${fmtUsdc(TEST_MINT_AMOUNT, 0)} practice ${sym}`);
@@ -256,7 +263,7 @@ export function useSimpleTrade(instrument: Instrument, { lossLimit, start }: { l
     steps, dir, setDir, amountPick, setAmountPick, otherText, setOtherText, lev, setLev, protect, setProtect,
     isLong, upside, shareBps, margin, entry, liq, liqMove, perPercent, maxWin, capMove, protectable, stopLoss,
     fees, closeExecution, required, needsFunds, balance, blocking, levNote, terms, bandLine,
-    firstTrade, maxLoss, lossAtStop, payer, gas, aboveLocked, eligibility,
+    firstTrade, maxLoss, lossAtStop, payer, gas, signOnce, aboveLocked, eligibility,
   };
 }
 
@@ -476,7 +483,7 @@ export function SimpleTradeAction({
    *  `openHref` is the trade in the full app, for browsers that cannot judge visibility. */
   guarded?: { openHref: string };
 }) {
-  const { view, wallet, trading, tx, connecting, signIn, signInError, getPractice, place, cfg, sym, blocking, needsFunds, required, dir, margin, lev, payer, gas } = trade;
+  const { view, wallet, trading, tx, connecting, signIn, signInError, getPractice, place, cfg, sym, blocking, needsFunds, required, dir, margin, lev, payer, gas, signOnce } = trade;
   // No wallet window follows the click with instant trading, nor with the passkey wallet (its approval is in-page).
   const { connector } = useAccount();
   const silent = view.instant || connector?.id === PASSKEY_CONNECTOR_ID;
@@ -496,6 +503,14 @@ export function SimpleTradeAction({
           </p>
         ) : null}
       </>
+    );
+  } else if (signOnce && cfg.collateralIsTest && (gas.short || (needsFunds && !blocking))) {
+    // Practice with a healthy set-up relay: one signature opens a trading account with the practice money in it, so
+    // an empty wallet needs neither the faucet nor a transaction.
+    action = (
+      <button type="button" className="s-go" onClick={getPractice} disabled={tx.busy} data-testid="simple-get-practice">
+        {tx.busy ? "Opening your account…" : `Sign once for ${signOnce.dollars} practice ${sym}`}
+      </button>
     );
   } else if (gas.short && payer && !tx.busy) {
     // Every step from here is a transaction: say what is missing, and carry on by itself once the gas lands.

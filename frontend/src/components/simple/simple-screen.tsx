@@ -28,6 +28,7 @@ import { useDayStatsMany } from "@/hooks/use-day-stats";
 import { useLocalStore } from "@/hooks/use-local-store";
 import { useLogFeed } from "@/hooks/use-log-feed";
 import { useChainNow, useMarketData } from "@/hooks/use-market-data";
+import { usePracticeSignOnce } from "@/hooks/use-practice-sign-once";
 import { useRiskLimits } from "@/hooks/use-risk-limits";
 import { useTradingAccount } from "@/hooks/use-trading-account";
 import { useTx } from "@/hooks/use-tx";
@@ -95,6 +96,8 @@ export function SimpleScreen() {
   // Who pays for the hero's "Get practice money": without gas it shows the gas line instead of failing.
   const payer = view.watching ? undefined : view.instant ? trading.session?.agent : wallet.connected ? wallet.address : undefined;
   const gas = useGasForNextStep(payer);
+  // Practice with a healthy set-up relay and no trading account yet: one signature instead of gas and a wallet mint.
+  const signOnce = usePracticeSignOnce();
 
   // ?m=BTC-USD opens that market's sheet (links from elsewhere, the share card), once: closed, or closed by a trade,
   // it stays closed when the market list refreshes (it used to open again over the new trade's card).
@@ -141,6 +144,10 @@ export function SimpleScreen() {
 
   const getPractice = () => {
     void tx.run(async (api) => {
+      if (signOnce) {
+        await signOnce.run(api);
+        return `Your trading account is open with ${signOnce.dollars} practice ${sym}. Trades go out without pop-ups.`;
+      }
       const ctx = actionContext(api);
       if (!ctx) throw new UserFacingError("Sign in first.");
       await submitTestMint(ctx, `Get ${fmtUsdc(TEST_MINT_AMOUNT, 0)} practice ${sym}`);
@@ -188,14 +195,19 @@ export function SimpleScreen() {
             </div>
           ) : null}
           {view.canTrade && balance === 0n && positions.length === 0 && cfg.collateralIsTest ? (
-            gas.short && payer ? (
+            gas.short && payer && !signOnce ? (
               <div className="mt-4 max-w-[36rem]">
                 <GasLine address={payer} payer={view.instant ? "key" : "wallet"} onTopUpKey={() => setPanel("instant")} testId="simple-hero-gas" />
               </div>
             ) : (
-              <button type="button" className="mt-4 h-11 rounded-full bg-text px-5 text-sm font-semibold text-panel" onClick={getPractice} disabled={tx.busy} data-testid="simple-hero-practice">
-                Get {fmtUsdc(TEST_MINT_AMOUNT, 0)} practice {sym}
-              </button>
+              <div className="mt-4 grid max-w-[36rem] gap-2">
+                <button type="button" className="h-11 justify-self-start rounded-full bg-text px-5 text-sm font-semibold text-panel" onClick={getPractice} disabled={tx.busy} data-testid="simple-hero-practice">
+                  {signOnce ? `Sign once for ${signOnce.dollars} practice ${sym}` : `Get ${fmtUsdc(TEST_MINT_AMOUNT, 0)} practice ${sym}`}
+                </button>
+                {signOnce ? (
+                  <p className="text-xs text-faint">No gas and no faucet: a trading account opens with the practice money in it, and trades go out without pop-ups.</p>
+                ) : null}
+              </div>
             )
           ) : null}
           {tx.state.phase !== "idle" ? <TxStatus state={tx.state} onDismiss={tx.reset} className="mt-4" /> : null}
