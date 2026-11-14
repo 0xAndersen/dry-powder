@@ -96,6 +96,56 @@ async function waitPosition(symbol, present = true, timeout = 30_000) {
   await t(`position-${symbol}`).waitFor({ state: present ? "visible" : "detached", timeout });
 }
 
+/**
+ * Where the toast lane is against what it must never cover: the ticket (the desktop rail or the phone's sheet), the
+ * positions table, the depth view's order book and positions, the phone's Long / Short bar, Simple's trade sheet.
+ * Boxes are viewport rectangles of what is shown (hidden elements count as absent).
+ */
+async function laneGeometry(p) {
+  return p.evaluate(() => {
+    const box = (el) => {
+      if (!el) return null;
+      const s = getComputedStyle(el);
+      if (s.display === "none" || s.visibility === "hidden") return null;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right } : null;
+    };
+    const q = (sel) => document.querySelector(sel);
+    const lane = box(q('[data-testid="toast-lane"]'));
+    const card = box(q('[data-testid="toast-lane"] .toast'));
+    const header = box(q("header"));
+    const targets = {
+      ticket: box(q('section[aria-label^="Order ticket for"]')),
+      "ticket sheet": box(q('[data-testid="ticket-dock"][data-open="true"]')),
+      "positions table": box(q('[data-testid="positions-table"]')),
+      "order book": box(q('[data-testid="depth-book"]')),
+      "depth positions": box(q('[data-testid="depth-positions"]')),
+      "action bar": box(q('[data-testid="trade-actionbar"]')),
+      "simple trade sheet": box(q('[data-testid="simple-trade"]')),
+    };
+    // With no toast showing, the middle of the lane is the header's: the page never shows through there.
+    const hit = lane && !card ? document.elementFromPoint((lane.left + lane.right) / 2, (lane.top + lane.bottom) / 2) : null;
+    return { lane, card, header, targets, laneIsHeader: hit ? Boolean(hit.closest("header")) : null, scrollY: window.scrollY };
+  });
+}
+
+const overlapArea = (a, b) => (a && b ? Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) : 0);
+
+/** Throws unless the lane lies inside the header band and clear of everything the toasts must not cover. */
+async function assertLaneClear(p, label) {
+  const g = await laneGeometry(p);
+  if (!g.lane || !g.header) throw new Error(`${label}: no toast lane (${JSON.stringify(g.lane)}) or header`);
+  if (g.lane.top < g.header.top - 0.5 || g.lane.bottom > g.header.bottom + 0.5) throw new Error(`${label}: the lane (${Math.round(g.lane.top)}-${Math.round(g.lane.bottom)}) leaves the header (${Math.round(g.header.top)}-${Math.round(g.header.bottom)})`);
+  if (g.card && (g.card.top < g.lane.top - 0.5 || g.card.bottom > g.lane.bottom + 0.5)) throw new Error(`${label}: the toast (${Math.round(g.card.top)}-${Math.round(g.card.bottom)}) is outside its lane`);
+  if (g.laneIsHeader === false) throw new Error(`${label}: the page shows through the toast lane`);
+  for (const [name, b] of Object.entries(g.targets)) {
+    // Scrolled content passes under the header, which hides it: only the part below the header counts.
+    const shown = b && { ...b, top: Math.max(b.top, g.header.bottom) };
+    if (shown && shown.bottom > shown.top && (overlapArea(g.lane, shown) > 0 || overlapArea(g.card, shown) > 0)) throw new Error(`${label}: the toast lane covers the ${name}`);
+  }
+  return g;
+}
+
 // ─────────────────────────────── trade ───────────────────────────────
 if (want("trade")) {
   await step(`app loads from ${WEB_URL} into Simple, the switch opens Advanced, and the terminal lists markets from the chain`, async () => {
@@ -1022,6 +1072,9 @@ if (want("phone")) {
       await phone.getByRole("group", { name: "Quantity entered as" }).getByRole("button", { name: "Margin", exact: true }).click();
       await phone.getByTestId("ticket-qty").fill("150");
       await phone.waitForTimeout(500);
+      // The open ticket sheet and the toast lane (over the header) never meet.
+      const open = await assertLaneClear(phone, "phone, ticket sheet open");
+      if (!open.targets["ticket sheet"]) throw new Error("the ticket sheet is not open");
       await phone.screenshot({ path: join(SHOTS, "m-ticket-sheet.png") });
       await phone.getByTestId("ticket-submit").click();
       await phone.getByTestId("confirm-yes").click();
@@ -1202,6 +1255,73 @@ if (want("responsive")) {
       }
       await context.close();
       if (notes.length > 0) throw new Error(notes.join("; "));
+    });
+  }
+
+  // Toasts have a lane kept for them over the header bar at every width (phone, tablet, desktop terminal, Simple): never
+  // over the ticket, the positions, an order book or the phone's Long / Short bar, wherever the page is scrolled; a
+  // second toast waits under the first and takes its place when it goes; nothing else moves.
+  const alertsFor = () =>
+    ["BTC-USD", "ETH-USD"].map((symbol, i) => ({
+      id: `e2e-lane-${i}`,
+      marketId: addresses.markets.find((m) => m.symbol === symbol).marketId.toLowerCase(),
+      symbol,
+      price: 1,
+      direction: "above",
+      createdAt: 0,
+      firedAt: null,
+    }));
+  for (const width of [390, 768, 1440]) {
+    await step(`toasts at ${width}px stay in their lane over the header on /trade, /depth and /simple, stack, and move nothing`, async () => {
+      const { page: p, context } = await newPage(browser, { viewport: { width, height: width < 700 ? 844 : 900 } });
+      // Two alerts already crossed on every page load: the app's alert watcher raises two toasts at once.
+      await context.addInitScript((alerts) => localStorage.setItem("arc-house:alerts:v1", JSON.stringify(alerts)), alertsFor());
+      const notes = [];
+      try {
+        for (const path of ["/trade/?market=BTC-USD", "/depth/?market=BTC-USD", "/simple/"]) {
+          await p.goto(`${WEB_URL}${path}`);
+          if (!path.startsWith("/simple")) {
+            await p.getByRole("button", { name: "Connect wallet", exact: true }).first().click({ timeout: 10_000 }).catch(() => {});
+          }
+          const card = p.locator('[data-testid="toast-lane"] .toast');
+          await card.waitFor({ timeout: 20_000 });
+          await p.getByTestId("toast-more").getByText("+1").waitFor({ timeout: 10_000 });
+          await p.waitForTimeout(1_000);
+          const first = await assertLaneClear(p, `${width}px ${path}`);
+          // Scrolled to what matters on the page: the positions table, the order book, Simple's open positions.
+          const below = path.startsWith("/trade") ? '[data-testid="positions-table"], [data-testid="tab-positions"]' : path.startsWith("/depth") ? '[data-testid="depth-book"]' : '[data-testid^="simple-position-"], [data-testid="simple-tiles"]';
+          await p.locator(below).first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+          await p.waitForTimeout(400);
+          const scrolled = await assertLaneClear(p, `${width}px ${path}, scrolled`);
+          if (Math.abs(scrolled.lane.top - first.lane.top) > 0.5 || Math.abs(scrolled.lane.left - first.lane.left) > 0.5) throw new Error(`${path}: the lane moved with the page`);
+          // Dismissing the toast shown brings the waiting one into the same place; the page does not move.
+          const title = await card.locator(".toast-title").innerText();
+          await card.getByRole("button", { name: "Dismiss notification" }).click();
+          await p.locator('[data-testid="toast-lane"] .toast .toast-title').filter({ hasNotText: title }).waitFor({ timeout: 5_000 });
+          const second = await laneGeometry(p);
+          if (Math.abs(second.card.top - scrolled.card.top) > 0.5 || Math.abs(second.card.left - scrolled.card.left) > 0.5) throw new Error(`${path}: the second toast is not where the first was`);
+          await p.locator('[data-testid="toast-lane"] .toast').getByRole("button", { name: "Dismiss notification" }).click();
+          await card.waitFor({ state: "detached", timeout: 5_000 });
+          const after = await assertLaneClear(p, `${width}px ${path}, no toast`);
+          for (const [name, b] of Object.entries(scrolled.targets)) {
+            const a = after.targets[name];
+            if (b && a && (Math.abs(a.top - b.top) > 0.5 || Math.abs(a.left - b.left) > 0.5 || Math.abs(a.bottom - b.bottom) > 0.5)) throw new Error(`${path}: the ${name} moved when the toasts went`);
+          }
+          if (Math.abs(after.lane.top - first.lane.top) > 0.5 || Math.abs(after.lane.bottom - first.lane.bottom) > 0.5) throw new Error(`${path}: the lane changed size without a toast`);
+          await p.evaluate(() => window.scrollTo(0, 0));
+          notes.push(`${path.split("?")[0]} lane ${Math.round(first.lane.left)}-${Math.round(first.lane.right)} x ${Math.round(first.lane.top)}-${Math.round(first.lane.bottom)}`);
+        }
+        if (width < 1024) {
+          // The phone's and tablet's ticket sheet: open, and clear of the lane.
+          await p.goto(`${WEB_URL}/trade/?market=BTC-USD`);
+          await p.getByTestId("actionbar-long").click();
+          await p.locator('[data-testid="ticket-dock"][data-open="true"]').waitFor({ timeout: 10_000 });
+          await assertLaneClear(p, `${width}px ticket sheet`);
+        }
+      } finally {
+        await context.close();
+      }
+      return notes.join("; ");
     });
   }
 

@@ -17,6 +17,99 @@ export function depthBaseOf(base: string | undefined, isCross: boolean): DepthBa
   return (DEPTH_BASES as readonly string[]).includes(base) ? (base as DepthBase) : null;
 }
 
+/** Each exchange's symbol for an underlying; a venue that does not list it is left out (Coinbase has no EUR/USD). */
+export const VENUE_SYMBOLS: Record<DepthBase, Partial<Record<Venue, string>>> = {
+  BTC: { coinbase: "BTC-USD", kraken: "BTC/USD", bitstamp: "btcusd" },
+  ETH: { coinbase: "ETH-USD", kraken: "ETH/USD", bitstamp: "ethusd" },
+  SOL: { coinbase: "SOL-USD", kraken: "SOL/USD", bitstamp: "solusd" },
+  XAU: { coinbase: "PAXG-USD", kraken: "PAXG/USD", bitstamp: "paxgusd" },
+  EUR: { kraken: "EUR/USD", bitstamp: "eurusd" },
+};
+
+/**
+ * The venues the oracle's median takes for each underlying: the keeper's defaults (keeper/src/sources.mjs, Coinbase's
+ * `products` and Bitstamp's `pairs`; Kraken lists every feed). Gold is Kraken and Coinbase only: the depth view shows
+ * Bitstamp's PAXG book, but the keeper does not price from it.
+ */
+export const ORACLE_VENUES: Record<DepthBase, readonly Venue[]> = {
+  BTC: ["coinbase", "kraken", "bitstamp"],
+  ETH: ["coinbase", "kraken", "bitstamp"],
+  SOL: ["coinbase", "kraken", "bitstamp"],
+  XAU: ["coinbase", "kraken"],
+  EUR: ["kraken", "bitstamp"],
+};
+
+export const VENUE_NAMES: Record<Venue, string> = { coinbase: "Coinbase", kraken: "Kraken", bitstamp: "Bitstamp" };
+
+/** "Coinbase, Kraken and Bitstamp". */
+export function venueList(venues: readonly Venue[]): string {
+  const names = venues.map((v) => VENUE_NAMES[v]);
+  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** Venues further apart than this from their median do not count (the keeper's MAX_SOURCE_DEVIATION_BPS). */
+export const MAX_DEVIATION_BP = 50;
+/** A lone venue counts only this close to the last price two venues agreed on (LONE_SOURCE_DRIFT_BPS). */
+export const LONE_DRIFT_BP = 25;
+
+/**
+ * The oracle's median from the venues' current prices, by the keeper's rules (keeper/src/sources.mjs,
+ * makeMedianSource): two or more venues give the median of those within 50 bp of the median of all (two must be within
+ * 50 bp of each other), and fewer than two agreeing give nothing; one venue counts alone only for a feed it is the sole
+ * venue of, or one of two whose other is quiet, and then only within 25 bp of the last price two agreed on. `agreed`
+ * is true when two or more venues set it: the caller keeps that price as `lastAgreed`. Null where the oracle would
+ * publish nothing.
+ */
+export function oracleMedian(prices: readonly number[], listed: number, lastAgreed: number | null): { value: number; agreed: boolean } | null {
+  const ps = prices.filter((p) => Number.isFinite(p) && p > 0);
+  if (ps.length === 0) return null;
+  if (ps.length === 1) {
+    if (listed <= 1) return { value: ps[0]!, agreed: false };
+    if (listed >= 3 || lastAgreed === null || !(lastAgreed > 0)) return null;
+    return Math.abs(ps[0]! / lastAgreed - 1) * 1e4 <= LONE_DRIFT_BP ? { value: ps[0]!, agreed: false } : null;
+  }
+  const m = median(ps)!;
+  const limit = MAX_DEVIATION_BP / 1e4;
+  const agree = ps.length === 2 ? (Math.abs(ps[0]! - ps[1]!) / m <= limit ? ps : []) : ps.filter((p) => Math.abs(p - m) / m <= limit);
+  if (agree.length < 2) return null;
+  return { value: median(agree)!, agreed: true };
+}
+
+/** One value a minute (unix seconds of the minute's start), oldest first: the last one-second median in each minute. */
+export type MinuteClose = { time: number; value: number };
+
+/** Folds a one-second median at unix second `t` into the minute closes; keeps at most `keep` minutes. */
+export function recordMinute(closes: MinuteClose[], t: number, value: number, keep = 1_440): void {
+  const minute = Math.floor(t / 60) * 60;
+  const last = closes[closes.length - 1];
+  if (last && last.time === minute) last.value = value;
+  else if (!last || last.time < minute) closes.push({ time: minute, value });
+  else return;
+  if (closes.length > keep) closes.splice(0, closes.length - keep);
+}
+
+/**
+ * The minute closes as a chart line at `bucketSeconds` (a multiple of 60): the last close in each bucket, at the
+ * bucket's start, so the line shares the candles' times (a point between them would add a slot to the time scale).
+ * A bucket with no sample (the page was in the background) is left blank, not drawn across. `invert` gives 1/x.
+ */
+export function medianLine(closes: readonly MinuteClose[], bucketSeconds: number, invert = false): ({ time: number; value: number } | { time: number })[] {
+  const out: ({ time: number; value: number } | { time: number })[] = [];
+  let lastBucket: number | null = null;
+  for (const c of closes) {
+    const bucket = Math.floor(c.time / bucketSeconds) * bucketSeconds;
+    const value = invert ? 1 / c.value : c.value;
+    if (lastBucket === bucket) {
+      out[out.length - 1] = { time: bucket, value };
+      continue;
+    }
+    if (lastBucket !== null && bucket > lastBucket + bucketSeconds) out.push({ time: lastBucket + bucketSeconds });
+    out.push({ time: bucket, value });
+    lastBucket = bucket;
+  }
+  return out;
+}
+
 /** A price level drawn on the ladder: the trader's entry, stop, take-profit or liquidation. */
 export type LadderMark = { price: number; label: string; tone: "short" | "long" | "warn" | "muted" };
 

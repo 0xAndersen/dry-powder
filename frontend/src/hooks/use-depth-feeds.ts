@@ -8,6 +8,7 @@ import {
   quoteOf,
   replaceSide,
   truncateSide,
+  VENUE_SYMBOLS,
   VENUES,
   type Book,
   type Trade,
@@ -15,18 +16,12 @@ import {
   type DepthBase,
   type VenueQuote,
 } from "@/lib/depth";
+import { reconnecting, VENUE_WS } from "@/lib/venue-socket";
 
 /** The underlyings the depth view follows (DEPTH_BASES). */
 export type Underlying = DepthBase;
 
-/** Each exchange's symbol for an underlying; a venue that does not list it is left out (Coinbase has no EUR/USD). */
-export const VENUE_SYMBOLS: Record<Underlying, Partial<Record<Venue, string>>> = {
-  BTC: { coinbase: "BTC-USD", kraken: "BTC/USD", bitstamp: "btcusd" },
-  ETH: { coinbase: "ETH-USD", kraken: "ETH/USD", bitstamp: "ethusd" },
-  SOL: { coinbase: "SOL-USD", kraken: "SOL/USD", bitstamp: "solusd" },
-  XAU: { coinbase: "PAXG-USD", kraken: "PAXG/USD", bitstamp: "paxgusd" },
-  EUR: { kraken: "EUR/USD", bitstamp: "eurusd" },
-};
+export { VENUE_SYMBOLS };
 
 const KRAKEN_DEPTH = 25;
 /** A venue whose book has not moved for this long is left out of the median. */
@@ -60,58 +55,6 @@ export type DepthSnapshot = {
   tapeSeconds: number;
   version: number;
 };
-
-type Handlers = { open: (ws: WebSocket) => void; message: (data: unknown) => void };
-
-/** A socket that reconnects with backoff until closed. Returns its closer. */
-function reconnecting(url: string, handlers: Handlers, onState: (connected: boolean) => void): () => void {
-  let ws: WebSocket | null = null;
-  let closed = false;
-  let attempt = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const open = () => {
-    if (closed) return;
-    try {
-      ws = new WebSocket(url);
-    } catch {
-      timer = setTimeout(open, Math.min(30_000, 1_000 * 2 ** attempt++));
-      return;
-    }
-    ws.onopen = () => {
-      attempt = 0;
-      onState(true);
-      handlers.open(ws!);
-    };
-    ws.onmessage = (event) => {
-      try {
-        handlers.message(JSON.parse(String(event.data)));
-      } catch {
-        // A frame we do not read (heartbeats, binary): skipped.
-      }
-    };
-    ws.onclose = () => {
-      onState(false);
-      if (!closed) timer = setTimeout(open, Math.min(30_000, 1_000 * 2 ** attempt++));
-    };
-    ws.onerror = () => {
-      try {
-        ws?.close();
-      } catch {
-        // Already closing.
-      }
-    };
-  };
-  open();
-  return () => {
-    closed = true;
-    if (timer) clearTimeout(timer);
-    try {
-      ws?.close();
-    } catch {
-      // Already closed.
-    }
-  };
-}
 
 const num = (x: unknown) => Number(x);
 const pairs = (levels: unknown): [number, number][] =>
@@ -186,7 +129,7 @@ export function useDepthFeeds(underlying: Underlying, enabled = true): DepthSnap
       if (venue === "kraken") {
         closers.push(
           reconnecting(
-            "wss://ws.kraken.com/v2",
+            VENUE_WS.kraken,
             {
               open: (ws) => {
                 ws.send(JSON.stringify({ method: "subscribe", params: { channel: "book", symbol: [symbol], depth: KRAKEN_DEPTH } }));
@@ -221,7 +164,7 @@ export function useDepthFeeds(underlying: Underlying, enabled = true): DepthSnap
       } else if (venue === "coinbase") {
         closers.push(
           reconnecting(
-            "wss://ws-feed.exchange.coinbase.com",
+            VENUE_WS.coinbase,
             {
               open: (ws) => ws.send(JSON.stringify({ type: "subscribe", product_ids: [symbol], channels: ["level2_batch", "matches"] })),
               message: (raw) => {
@@ -251,7 +194,7 @@ export function useDepthFeeds(underlying: Underlying, enabled = true): DepthSnap
       } else {
         closers.push(
           reconnecting(
-            "wss://ws.bitstamp.net",
+            VENUE_WS.bitstamp,
             {
               open: (ws) => {
                 ws.send(JSON.stringify({ event: "bts:subscribe", data: { channel: `order_book_${symbol}` } }));

@@ -1,5 +1,8 @@
 // Market data: funding and open-interest history on the Markets page, the chart wall (/charts/) and the depth view (/depth/).
 // The local stack publishes no stats.json, so the history runs on live samples only; that path is what is checked.
+// The exchanges' sockets are out of reach here; the steps that need them get frames from e2e/venue-mock.mjs.
+import { routeVenues } from "../venue-mock.mjs";
+
 export const section = "market-data";
 
 export default async function marketData({ step, page, t, shot, newPage, browser, WEB_URL, KRAKEN_URL, read, addresses, UI_TRADER, ensureWallet, submitTicket, waitFilled, waitPosition, sleep }) {
@@ -190,6 +193,113 @@ export default async function marketData({ step, page, t, shot, newPage, browser
     if (!euro.includes("5000x")) throw new Error(`leverage choices on the euro: ${euro.join(", ")}`);
     await t("depth-ours").getByText("EUR-USD-TURBO").waitFor({ timeout: 10_000 });
     return `${before.slice(0, 140)}; stop moved to the entry and closed from the depth view; Bitcoin ${choices.join("/")}, euro up to ${euro[euro.length - 1]}`;
+  });
+
+  await step("depth on a phone: the venues and our markets read as two-line cards with no sideways scroll; tables again from 640 px", async () => {
+    const notes = [];
+    for (const width of [390, 768]) {
+      const { page: p, context } = await newPage(browser, { viewport: { width, height: 900 }, wallet: false });
+      const venues = await routeVenues(context);
+      try {
+        await p.goto(`${WEB_URL}/depth/?market=BTC-USD`);
+        await p.getByTestId("depth-ours-BTC-USD").waitFor({ timeout: 20_000 });
+        // The venues' quotes arrive (from the mock), so the rows hold real figures, not dashes.
+        await p.getByTestId("depth-venue-kraken").getByText(/\d{2,3},\d{3}\.\d/).first().waitFor({ timeout: 15_000 });
+        const tables = await p.evaluate(() =>
+          ["depth-venues", "depth-ours"].map((id) => {
+            const table = document.querySelector(`[data-testid="${id}"] table`);
+            const scroller = table.parentElement;
+            // Lines in a row: the cells' tops, closer than half a line counted as one.
+            const lines = [...table.querySelectorAll("tbody tr")].map((tr) => {
+              const tops = [...tr.children].map((td) => td.getBoundingClientRect()).filter((r) => r.height > 0).map((r) => r.top).sort((a, b) => a - b);
+              let n = 0;
+              let last = -Infinity;
+              for (const top of tops) {
+                if (top - last > 8) n += 1;
+                if (top - last > 8) last = top;
+              }
+              return n;
+            });
+            const labelled = table.querySelector("tbody td[data-label]");
+            return { id, lines, head: getComputedStyle(table.querySelector("thead")).display, sideways: scroller.scrollWidth - scroller.clientWidth, label: getComputedStyle(labelled, "::before").content };
+          }),
+        );
+        const [scroll, inner] = await p.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+        if (scroll > inner + 1) throw new Error(`${width}px: the page scrolls sideways (${scroll} > ${inner})`);
+        for (const t of tables) {
+          if (t.lines.length === 0) throw new Error(`${width}px ${t.id}: no rows`);
+          if (width < 640) {
+            if (t.head !== "none") throw new Error(`${width}px ${t.id}: the column heads still show`);
+            if (t.lines.some((n) => n !== 2)) throw new Error(`${width}px ${t.id}: rows of ${t.lines.join(", ")} lines, not two`);
+            if (t.sideways > 1) throw new Error(`${width}px ${t.id}: scrolls sideways by ${t.sideways}px`);
+            if (!/[A-Za-z]/.test(t.label)) throw new Error(`${width}px ${t.id}: the second line's figures carry no labels (${t.label})`);
+          } else if (t.head === "none" || t.lines.some((n) => n !== 1)) throw new Error(`${width}px ${t.id}: not a table (head ${t.head}, lines ${t.lines.join(", ")})`);
+        }
+        await p.screenshot({ path: shotPath(`m-depth-cards-${width}`), fullPage: true });
+        notes.push(`${width}px: ${tables.map((t) => `${t.id} ${t.lines.length} rows x ${t.lines[0]} line${t.lines[0] === 1 ? "" : "s"}`).join(", ")}`);
+      } finally {
+        venues.stop();
+        await context.close();
+      }
+    }
+    return notes.join("; ");
+  });
+
+  await step("chart: with the exchanges out of reach the oracle's median line and its caption stay hidden", async () => {
+    // The rest of the run cannot reach the exchanges either: this is the state every other step sees.
+    await page.goto(`${WEB_URL}/trade/?market=BTC-USD`);
+    await t("chart-canvas").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(8_000);
+    const caption = t("chart-caption");
+    if ((await caption.getAttribute("data-median")) !== "off") throw new Error("the median line shows with no exchange feed");
+    if ((await t("chart-median-caption").count()) !== 0) throw new Error("the median line's caption shows with no exchange feed");
+    const text = (await caption.innerText()).replace(/\s+/g, " ");
+    if (!/fill at the oracle's price: the median of Coinbase, Kraken and Bitstamp\./.test(text)) throw new Error(`caption: ${text}`);
+    return text;
+  });
+
+  await step("chart: with the venues' tickers the oracle's median is a line over the candles, named in the caption, gone when they go", async () => {
+    const { page: p, context } = await newPage(browser, { viewport: { width: 1440, height: 900 }, wallet: false });
+    const venues = await routeVenues(context);
+    try {
+      await p.goto(`${WEB_URL}/trade/?market=BTC-USD`);
+      const caption = p.getByTestId("chart-median-caption");
+      await caption.waitFor({ timeout: 20_000 });
+      const said = (await caption.innerText()).replace(/\s+/g, " ");
+      if (!/median of Coinbase, Kraken and Bitstamp from their live tickers, once a second since you opened this page/.test(said)) throw new Error(`caption: ${said}`);
+      const price = Number((await p.getByTestId("market-price").innerText()).replace(/[^0-9.]/g, ""));
+      // The line has a point on the candles: hovering the latest candle puts its median in the legend.
+      const box = await p.getByTestId("chart-canvas").boundingBox();
+      let median = null;
+      for (let f = 0.97; f > 0.6 && median === null; f -= 0.005) {
+        await p.mouse.move(box.x + box.width * f, box.y + box.height * 0.5);
+        await p.waitForTimeout(40);
+        const legend = await p.locator('[data-testid="chart-canvas"]').locator("xpath=../..").innerText().catch(() => "");
+        const m = legend.match(/Median\s+([\d,]+\.\d+)/);
+        if (m) median = Number(m[1].replace(/,/g, ""));
+      }
+      if (median === null) throw new Error("no median in the legend over the latest candle");
+      if (Math.abs(median / price - 1) > 0.002) throw new Error(`median ${median} is far from the price ${price}`);
+      await p.mouse.move(box.x - 40, box.y - 40);
+      // A one-minute chart keeps the line (the same closes, one per minute).
+      await p.getByRole("group", { name: "Candle interval" }).getByRole("button", { name: "1m", exact: true }).click();
+      await p.waitForTimeout(1_500);
+      if ((await p.getByTestId("chart-caption").getAttribute("data-median")) !== "live") throw new Error("the line went with the interval change");
+      // The euro: Kraken and Bitstamp, as the oracle prices it.
+      await p.goto(`${WEB_URL}/trade/?market=EUR-USD`);
+      await p.getByTestId("chart-median-caption").getByText(/median of Kraken and Bitstamp from/).waitFor({ timeout: 20_000 });
+      await p.screenshot({ path: shotPath("33-median-line") });
+      // The exchanges go away: the line and its caption go within a few seconds, and the plain caption is back.
+      venues.stop();
+      await p.getByTestId("chart-median-caption").waitFor({ state: "detached", timeout: 15_000 });
+      if ((await p.getByTestId("chart-caption").getAttribute("data-median")) !== "off") throw new Error("the line stayed after the feeds went");
+      await p.getByTestId("chart-caption").getByText(/the median of Kraken and Bitstamp\./).waitFor({ timeout: 5_000 });
+      const frames = venues.frames();
+      return `BTC median ${median} vs price ${price}; frames ${JSON.stringify(frames)}`;
+    } finally {
+      venues.stop();
+      await context.close();
+    }
   });
 
   await step("chart wall on a phone: charts stack one under another", async () => {

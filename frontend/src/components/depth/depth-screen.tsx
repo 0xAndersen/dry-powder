@@ -686,8 +686,9 @@ export function DepthScreen() {
 
         <div className="grid min-w-0 content-start gap-3 lg:col-span-4">
           <Panel title="Venues" aside="vs the median" testId="depth-venues">
+            {/* Under 640 px each row is a two-line card (row-cards): the venue and how far it is off the median, then its quote. */}
             <div className="overflow-x-auto">
-              <table className="data-table num text-[0.75rem]">
+              <table className="data-table row-cards num text-[0.75rem]">
                 <thead>
                   <tr>
                     <th>Venue</th>
@@ -702,16 +703,24 @@ export function DepthScreen() {
                     const off = q && mid ? ((q.mid - mid) / mid) * 1e4 : null;
                     const stale = !st?.connected || (st.lastMs > 0 && Date.now() - st.lastMs > 10_000);
                     return (
-                      <tr key={venue}>
-                        <td>
+                      <tr key={venue} data-testid={`depth-venue-${venue}`}>
+                        <td data-cell="title">
                           <span className={`inline-block h-2 w-2 rounded-full align-middle ${stale ? "bg-faint" : VENUE_BG[venue]}`} aria-hidden="true" />{" "}
                           <span className={stale ? "text-faint" : ""}>{VENUE_LABEL[venue]}</span>
                           {stale ? <span className="ml-1 text-2xs text-warn">{st?.connected ? "quiet" : "connecting"}</span> : null}
                         </td>
-                        <td className="r text-long">{fmtNum(q?.bid, info.dp)}</td>
-                        <td className="r text-short">{fmtNum(q?.ask, info.dp)}</td>
-                        <td className="r">{fmtBp(q?.spreadBp, 2)}</td>
-                        <td className={`r ${off !== null && Math.abs(off) >= 1 ? (off > 0 ? "text-long" : "text-short") : "text-muted"}`}>{fmtBp(off, 2, true)}</td>
+                        <td className="r text-long" data-label="Bid">
+                          {fmtNum(q?.bid, info.dp)}
+                        </td>
+                        <td className="r text-short" data-label="Ask">
+                          {fmtNum(q?.ask, info.dp)}
+                        </td>
+                        <td className="r" data-label="Spread">
+                          {fmtBp(q?.spreadBp, 2)}
+                        </td>
+                        <td className={`r ${off !== null && Math.abs(off) >= 1 ? (off > 0 ? "text-long" : "text-short") : "text-muted"}`} data-cell="lead" data-label="Off median">
+                          {fmtBp(off, 2, true)}
+                        </td>
                       </tr>
                     );
                   })}
@@ -728,8 +737,9 @@ export function DepthScreen() {
           </Panel>
 
           <Panel title={`Our markets on ${info.label}`} aside="on chain" testId="depth-ours">
+            {/* Under 640 px: the market and its leverage now, then open interest and funding (row-cards). */}
             <div className="overflow-x-auto">
-              <table className="data-table num text-[0.75rem]">
+              <table className="data-table row-cards num text-[0.75rem]">
                 <thead>
                   <tr>
                     <th>Market</th>
@@ -746,8 +756,8 @@ export function DepthScreen() {
                     const guard = keeperDetail?.guard?.markets?.[m.symbol];
                     const fundingHourlyPct = (Number(m.fundingRate) / 1e18) * 3600 * 100;
                     return (
-                      <tr key={m.id}>
-                        <td>
+                      <tr key={m.id} data-testid={`depth-ours-${m.symbol}`}>
+                        <td data-cell="title">
                           {m.symbol}
                           {guard?.tripped ? (
                             <span
@@ -759,16 +769,24 @@ export function DepthScreen() {
                             </span>
                           ) : null}
                         </td>
-                        <td className={`r ${m.maxLeverageNow < m.maxLeverage ? "text-warn" : ""}`}>{m.maxLeverageNow}x</td>
-                        <td className="r">{fmtUsd(long)}</td>
-                        <td className="r">{fmtUsd(short)}</td>
-                        <td className={`r ${tone(-fundingHourlyPct)}`}>{fundingHourlyPct.toFixed(4)}%/h</td>
+                        <td className={`r ${m.maxLeverageNow < m.maxLeverage ? "text-warn" : ""}`} data-cell="lead" data-label="Max now">
+                          {m.maxLeverageNow}x
+                        </td>
+                        <td className="r" data-label="Longs">
+                          {fmtUsd(long)}
+                        </td>
+                        <td className="r" data-label="Shorts">
+                          {fmtUsd(short)}
+                        </td>
+                        <td className={`r ${tone(-fundingHourlyPct)}`} data-label="Funding">
+                          {fundingHourlyPct.toFixed(4)}%/h
+                        </td>
                       </tr>
                     );
                   })}
                   {ours.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="text-faint">
+                      <td colSpan={5} className="text-faint" data-cell="title">
                         Loading markets…
                       </td>
                     </tr>

@@ -1,5 +1,24 @@
 # Changelog
 
+## App, 14 November 2026: the design review's open items
+
+- Chart: the oracle's median as a blue line over the Kraken candles, on the markets the depth view has books for
+  (BTC, ETH, SOL, gold, the euro, Turbo and dated included, until a dated market settles). The browser takes it once
+  a second from the public tickers of the venues the keeper prices each from (gold: Coinbase and Kraken; the euro:
+  Kraken and Bitstamp; the rest all three), by the keeper's rules (two of three within 50 bp; a lone venue of two only
+  within 25 bp of the last price two agreed on), and draws one point per candle since the page opened, so the
+  candles keep their spacing. Bitstamp counts at its last trade: its socket has no bid and ask without the book. The
+  caption says what the line is and how orders fill against it; with the exchanges out of reach the line and that
+  sentence do not show. Light on phones: ticker channels only, no render per second, sockets closed while the page
+  is in the background. The caption also names each market's own venues rather than always three.
+- Depth view on phones (under 640 px): the venues and our-markets tables are two-line rows, the name and its key
+  figure, then the other figures labelled; nothing scrolls sideways but the perps table.
+- Toasts: a lane kept for them over the header bar at every width (the whole bar on phones, its left end on tablets
+  and the desktop terminal, over Simple's own header), so a toast never covers the ticket, the positions table or an
+  order book, wherever the page is scrolled. One shows at a time, the most serious first; the rest wait under it
+  (+N) and take its place when it goes, so nothing moves. Focusing one or opening it to read in full pauses it.
+  Before, they sat bottom left, over the positions table at every width and the depth view's order book.
+
 ## App and keeper, 12 November 2026: the design review applied
 
 - Keeper: with several RPC endpoints, reads race (`keeper/src/rpc.mjs`): the endpoint that answered first last time
