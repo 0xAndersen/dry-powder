@@ -7,8 +7,9 @@
 //
 // Environment: TRADERS, RATE, EXPIRY_SECONDS (dated future, default 240), SETTLE_DELAY (default 20),
 // EPOCH_SECONDS (60), LOCK_SECONDS (20), STREAM_SECONDS (60), VOLATILITY (1), ANVIL_PORT, KRAKEN_PORT, WEB_PORT,
-// ANVIL (path to the anvil binary).
-import { spawn } from "node:child_process";
+// ANVIL (path to the anvil binary), CLOCK_CHECK (warn: report a chain clock that runs ahead instead of stopping),
+// CLOCK_TOLERANCE_S (5).
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +29,32 @@ function findAnvil() {
   const local = join(homedir(), ".foundry", "bin", "anvil");
   return existsSync(local) ? local : "anvil";
 }
+
+// Block time against the wall clock. The engine counts price ages (3 s on this deployment), the dated future's expiry,
+// minimum holds, epochs and signature deadlines in block time, and the suite, the keeper and the app all take block
+// time to follow the clock, as it does on Arc (a block about every 0.5 s, timestamps in whole seconds, so blocks in
+// the same second share it). Anvil up to 1.8 does the same. Anvil 1.9 gives every block a second of its own, and this
+// stack mines each transaction in its own block, several a second, so its chain clock runs at the block rate: every
+// window above shrinks in wall time and the steps that depend on one fail. The deploy's burst of blocks shows which
+// kind of anvil this is before anything runs; the 30 s report follows the clock for the rest of the run.
+const CLOCK_TOLERANCE_S = env("CLOCK_TOLERANCE_S", 5);
+const clockCheck = process.env.CLOCK_CHECK === "fail" ? "fail" : "warn";
+const anvilVersion = (() => {
+  try {
+    return execFileSync(findAnvil(), ["--version"], { encoding: "utf8" }).split("\n")[0].trim().replace(/^anvil Version:\s*/i, "anvil ");
+  } catch {
+    return "anvil (version unknown)";
+  }
+})();
+const clock = { lead: null, max: -Infinity, warned: false };
+const signed = (s) => `${s > 0 ? "+" : ""}${s} s`;
+async function readClock() {
+  const block = await pub.getBlock();
+  clock.lead = Number(block.timestamp) - Math.floor(Date.now() / 1000);
+  clock.max = Math.max(clock.max, clock.lead);
+  return { lead: clock.lead, block: block.number };
+}
+const clockAdvice = `${anvilVersion} gives every block a second of its own (anvil 1.9 and later), so block time runs ahead of the wall clock under this stack's load. Use anvil 1.8 (foundryup --install v1.8.6; CI pins it), or CLOCK_CHECK=warn to run anyway`;
 
 mkdirSync(STATE_DIR, { recursive: true });
 rmSync(ADDRESSES_FILE, { force: true });
@@ -67,6 +94,19 @@ const addresses = await deploy({
   vaultDeposit: env("VAULT_DEPOSIT", 1_000_000),
 });
 
+{
+  const { lead, block } = await readClock();
+  log("stack", `${anvilVersion}: chain clock ${signed(lead)} against the wall clock after the deploy's ${block} blocks`);
+  if (lead > CLOCK_TOLERANCE_S) {
+    clock.warned = true;
+    log("stack", `${clockCheck === "fail" ? "ERROR" : "WARNING"} chain clock ${signed(lead)} ahead of the wall clock: ${clockAdvice}`);
+    if (clockCheck === "fail") {
+      anvil.kill();
+      process.exit(1);
+    }
+  }
+}
+
 const model = new PriceModel({ volatility: env("VOLATILITY", 1) });
 model.start();
 const kraken = startKrakenMock(model);
@@ -82,12 +122,18 @@ let traders = null;
 if (traderCount > 0) traders = await startTraders({ addresses, count: traderCount, actionsPerSecond: env("RATE", 3) });
 
 log("stack", `ready: ${WEB_URL}/trade/`);
-const report = setInterval(() => {
-  log("stack", `oracle updates ${bot.stats.published}, orders executed ${bot.stats.executed}, liquidated ${bot.stats.liquidated}, settled ${bot.stats.settled}` + (traders ? `, trader actions ${traders.stats.actions} (${traders.stats.rejected} rejected)` : ""));
+const report = setInterval(async () => {
+  const { lead } = await readClock().catch(() => ({ lead: null }));
+  log("stack", `oracle updates ${bot.stats.published}, orders executed ${bot.stats.executed}, liquidated ${bot.stats.liquidated}, settled ${bot.stats.settled}` + (traders ? `, trader actions ${traders.stats.actions} (${traders.stats.rejected} rejected)` : "") + (lead === null ? "" : `, chain clock ${signed(lead)} (largest ${signed(clock.max)})`));
+  if (lead !== null && lead > CLOCK_TOLERANCE_S && !clock.warned) {
+    clock.warned = true;
+    log("stack", `WARNING chain clock ${signed(lead)} ahead of the wall clock: ${clockAdvice}`);
+  }
 }, 30_000);
 
 const shutdown = () => {
   clearInterval(report);
+  if (clock.lead !== null) log("stack", `chain clock: largest lead over the wall clock ${signed(clock.max)} (${anvilVersion})`);
   traders?.stop();
   bot.stop();
   model.stop();

@@ -25,8 +25,8 @@ STACK=$!
 cleanup() { kill "$KEEPER" "$STACK" 2>/dev/null || true; wait 2>/dev/null || true; }
 KEEPER=0
 trap cleanup EXIT
-for _ in $(seq 1 60); do grep -q "ready:" "$LOGS/stack.log" && break; sleep 2; done
-grep -q "ready:" "$LOGS/stack.log" || { cat "$LOGS/stack.log"; exit 1; }
+for _ in $(seq 1 60); do grep -q "ready:" "$LOGS/stack.log" && break; kill -0 "$STACK" 2>/dev/null || break; sleep 2; done
+grep -q "ready:" "$LOGS/stack.log" || { cat "$LOGS/stack.log"; [ -n "${GITHUB_ACTIONS:-}" ] && grep -E "ERROR" "$LOGS/stack.log" | cut -c1-900 | sed 's/^/::error::/'; exit 1; }
 
 KEEPER_WS_URL=""
 if [ "${KEEPER_WS:-0}" = "1" ]; then KEEPER_WS_URL="ws://127.0.0.1:${KRAKEN_PORT:-8647}/v2"; fi
@@ -41,7 +41,12 @@ KEEPER=$!
 sleep 30
 status=0
 SETUP_RELAY_URL=http://127.0.0.1:$RELAY_PORT node e2e/run.mjs ${E2E_ONLY:-} 2>&1 | tee "$LOGS/run.log" || status=$?
+# Block time against the wall clock (stack.mjs): after the deploy, any warning, and the last reading of the run. A
+# chain clock that runs ahead shrinks every window the suite measures in block time.
+grep -E "chain clock" "$LOGS/stack.log" | grep -E "after the deploy|WARNING|ERROR" | cut -c1-600 || true
+grep -E "chain clock" "$LOGS/stack.log" | tail -1 | cut -c1-600 || true
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  grep -E "WARNING chain clock" "$LOGS/stack.log" | head -1 | cut -c1-900 | sed 's/^/::warning::/' || true
   # Surface failures as annotations (readable from the API without the log archive).
   grep -E "FAIL|steps passed" "$LOGS/run.log" | cut -c1-900 | sed 's/^/::error::/' || true
   grep -E "\[error\]|failed" "$LOGS/keeper.log" | tail -5 | cut -c1-400 | sed 's/^/::warning::keeper /' || true
