@@ -23,9 +23,11 @@ import {
 import { useAppConfig } from "@/components/providers";
 import { useLocalStore } from "@/hooks/use-local-store";
 import type { MarketPrice } from "@/hooks/use-market-data";
+import { useOracleMedian } from "@/hooks/use-oracle-median";
+import { depthBaseOf, medianLine, venueList } from "@/lib/depth";
 import { fmtNum, fmtPercent, safeLocale } from "@/lib/format";
 import { bollinger, ema, macd, rsi, sma, vwap, type IndicatorSettings, type Series } from "@/lib/indicators";
-import { krakenSource, type Instrument } from "@/lib/instruments";
+import { isSettled, krakenSource, type Instrument } from "@/lib/instruments";
 import { RESOLUTIONS, fetchInstrumentCandles, resolutionInfo, type Candle, type Resolution } from "@/lib/kraken";
 import { indicatorSettings } from "@/lib/storage";
 
@@ -68,7 +70,7 @@ const LINE_STYLE: Record<ChartLineTone, { color: string; style: LineStyle }> = {
   drawn: { color: COLORS.text, style: LineStyle.Dashed },
 };
 
-type Legend = { open: number; high: number; low: number; close: number; volume: number; time: number } | null;
+type Legend = { open: number; high: number; low: number; close: number; volume: number; time: number; median?: number } | null;
 
 function lineData(candles: readonly Candle[], values: Series) {
   const out: { time: UTCTimestamp; value: number }[] = [];
@@ -233,6 +235,7 @@ export function PriceChart({
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const medianRef = useRef<ISeriesApi<"Line"> | null>(null);
   const indicatorRefs = useRef<ISeriesApi<SeriesType>[]>([]);
   const lastCandleRef = useRef<Candle | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
@@ -244,6 +247,11 @@ export function PriceChart({
   const source = useMemo(() => krakenSource(instrument), [instrument.feedId, instrument.quoteFeedId, instrument.invert]); // eslint-disable-line react-hooks/exhaustive-deps
   const info = resolutionInfo(resolution);
   const dp = instrument.priceDecimals;
+  // The oracle's median over the candles, for markets the depth view has books for (one feed, not a cross), until a
+  // dated market settles (it then closes at its settlement price, not the median).
+  const medianBase = source !== null && !isSettled(instrument) ? depthBaseOf(instrument.feed?.base, instrument.quoteFeedId !== null) : null;
+  const median = useOracleMedian(medianBase);
+  const medianShown = median.live && medianBase !== null;
 
   const history = useQuery({
     queryKey: ["candles", cfg.krakenUrl, instrument.id, resolution],
@@ -306,6 +314,8 @@ export function PriceChart({
     });
     const volume = chart.addSeries(HistogramSeries, { priceScaleId: "volume", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
     chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+    // The oracle's median: empty and hidden until its feed is live (a hidden series still holds its times).
+    const medianSeries = chart.addSeries(LineSeries, { color: COLORS.accent, lineWidth: 2, title: "Median", priceLineVisible: false, lastValueVisible: true, visible: false });
 
     chart.subscribeCrosshairMove((param) => {
       const bar = param.seriesData.get(series) as { open: number; high: number; low: number; close: number } | undefined;
@@ -314,7 +324,8 @@ export function PriceChart({
         return;
       }
       const vol = param.seriesData.get(volume) as { value?: number } | undefined;
-      setLegend({ open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: vol?.value ?? 0, time: Number(param.time) });
+      const med = param.seriesData.get(medianSeries) as { value?: number } | undefined;
+      setLegend({ open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: vol?.value ?? 0, time: Number(param.time), median: med?.value });
     });
     chart.subscribeClick((param) => {
       const target = pickRef.current;
@@ -326,6 +337,7 @@ export function PriceChart({
     chartRef.current = chart;
     candleRef.current = series;
     volumeRef.current = volume;
+    medianRef.current = medianSeries;
     markersRef.current = createSeriesMarkers(series, []);
     return () => {
       markersRef.current = null;
@@ -334,14 +346,43 @@ export function PriceChart({
       lastCandleRef.current = null;
       candleRef.current = null;
       volumeRef.current = null;
+      medianRef.current = null;
       chartRef.current = null;
       chart.remove();
     };
   }, []);
 
   useEffect(() => {
-    candleRef.current?.applyOptions({ priceFormat: { type: "price", precision: dp, minMove: 1 / 10 ** dp } });
+    const format = { type: "price", precision: dp, minMove: 1 / 10 ** dp } as const;
+    candleRef.current?.applyOptions({ priceFormat: format });
+    medianRef.current?.applyOptions({ priceFormat: format });
   }, [dp]);
+
+  // The median line: the minute closes since the page opened, one point per candle (at the candle's time, so the time
+  // scale keeps its slots), then the current candle's point moved in place with each one-second median.
+  const invert = instrument.invert;
+  useEffect(() => {
+    const line = medianRef.current;
+    if (!line) return;
+    if (!medianShown) {
+      line.applyOptions({ visible: false });
+      line.setData([]);
+      return;
+    }
+    const seconds = info.minutes * 60;
+    const points = medianLine(median.closes(), seconds, invert);
+    line.setData(points.map((p) => ({ ...p, time: p.time as UTCTimestamp })));
+    line.applyOptions({ visible: true });
+    let lastTime: number | undefined = points[points.length - 1]?.time;
+    return median.subscribe((sample) => {
+      const time = Math.floor(sample.time / seconds) * seconds;
+      if (lastTime !== undefined && time < lastTime) return;
+      // A gap of a candle or more (the page was in the background) stays blank rather than drawn across.
+      if (lastTime !== undefined && time > lastTime + seconds) line.update({ time: (lastTime + seconds) as UTCTimestamp });
+      line.update({ time: time as UTCTimestamp, value: invert ? 1 / sample.value : sample.value });
+      lastTime = time;
+    });
+  }, [medianShown, median, info.minutes, invert]);
 
   useEffect(() => {
     chartRef.current?.applyOptions({ timeScale: { timeVisible: resolution !== "1440" } });
@@ -617,6 +658,11 @@ export function PriceChart({
                   Vol <span className="num text-text">{fmtNum(shown.volume, shown.volume < 100 ? 2 : 0)}</span>
                 </span>
               ) : null}
+              {medianShown && shown.median !== undefined ? (
+                <span>
+                  Median <span className="num text-accent">{fmtNum(shown.median, dp)}</span>
+                </span>
+              ) : null}
             </>
           ) : null}
         </div>
@@ -680,10 +726,26 @@ export function PriceChart({
           </div>
         ) : null}
       </div>
-      <p className="border-t border-line px-3 py-1 text-2xs text-faint">
+      <p className="border-t border-line px-3 py-1 text-2xs text-faint" data-testid="chart-caption" data-median={medianShown ? "live" : "off"}>
         {source === null
           ? "No exchange history is mapped to this feed: candles are built from oracle prices seen since you opened the page."
-          : `Candles and volume: Kraken ${source.base}${source.quote ? ` / ${source.quote}` : ""}${source.invert ? ", inverted" : ""}${instrument.feed?.note ? `. ${instrument.feed.note}` : ""}. Your orders fill at the oracle's price: the median of Coinbase, Kraken and Bitstamp.`}
+          : `Candles and volume: Kraken ${source.base}${source.quote ? ` / ${source.quote}` : ""}${source.invert ? ", inverted" : ""}${instrument.feed?.note ? `. ${instrument.feed.note}` : ""}. `}
+        {source === null ? null : medianShown ? (
+          <span
+            data-testid="chart-median-caption"
+            title={
+              median.venues.includes("bitstamp")
+                ? `${venueList(median.venues.filter((v) => v !== "bitstamp"))} ${median.venues.length > 2 ? "count at the middle of their" : "counts at the middle of its"} best bid and ask, Bitstamp at its last trade (its feed has no bid and ask without the whole book). The keeper signs the same median from each venue's best bid and ask.`
+                : "Each venue counts at the middle of its best bid and ask, as the keeper signs it."
+            }
+          >
+            <span aria-hidden="true" className="mr-1 inline-block h-0.5 w-3 rounded-full bg-accent align-middle" />
+            The blue line is the median of {venueList(median.venues)} from their live tickers, once a second since you opened this page.{" "}
+            {instrument.upside ? "Turbo orders fill at it." : "Orders fill at the oracle's ask (buys) or bid (sells) around it."}
+          </span>
+        ) : (
+          `Your orders fill at the oracle's price: the median of ${medianBase !== null ? venueList(median.venues) : "Coinbase, Kraken and Bitstamp"}.`
+        )}
       </p>
     </section>
   );
