@@ -36,9 +36,10 @@ function findAnvil() {
 // the same second share it). Anvil up to 1.8 does the same. Anvil 1.9 gives every block a second of its own, and this
 // stack mines each transaction in its own block, several a second, so its chain clock runs at the block rate: every
 // window above shrinks in wall time and the steps that depend on one fail. The deploy's burst of blocks shows which
-// kind of anvil this is before anything runs; the 30 s report follows the clock for the rest of the run.
+// kind of anvil this is before anything runs (the stack stops there unless CLOCK_CHECK=warn); the 30 s report
+// follows the clock for the rest of the run.
 const CLOCK_TOLERANCE_S = env("CLOCK_TOLERANCE_S", 5);
-const clockCheck = process.env.CLOCK_CHECK === "fail" ? "fail" : "warn";
+const clockCheck = process.env.CLOCK_CHECK === "warn" ? "warn" : "fail";
 const anvilVersion = (() => {
   try {
     return execFileSync(findAnvil(), ["--version"], { encoding: "utf8" }).split("\n")[0].trim().replace(/^anvil Version:\s*/i, "anvil ");

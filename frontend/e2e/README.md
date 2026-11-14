@@ -31,6 +31,18 @@ Open http://127.0.0.1:8648/arc/trade/ in a browser to poke at it by hand. There 
 browser has one pointed at `http://127.0.0.1:8645` (chain id 31337); use watch mode
 (`?account=0x70997970C51812dc3A010C7d01b50e0d17dc79C8`) to follow the account the tests trade with.
 
+### Anvil 1.8, not 1.9
+
+The engine counts price ages (3 s here), expiries, minimum holds, epochs and signature deadlines in block time, and
+the harness, the keeper and the app take block time to follow the clock, as on Arc, where blocks come about every
+0.5 s and share their second. Anvil 1.8 and earlier do the same. Anvil 1.9.0 gives every block a second of its own
+("block timestamps strictly increase, so bursts of blocks can run ahead of wall-clock time"), and this stack mines
+each transaction in its own block, several a second: its chain clock then runs at the block rate, 1.6 to more than 3
+times the wall clock in CI, and every window above shrinks with it. `stack.mjs` reads the clock after the deploy's
+burst of blocks and stops when it is more than `CLOCK_TOLERANCE_S` ahead (`CLOCK_CHECK=warn` runs anyway); its 30 s
+report and `with-keeper.sh` print the clock's lead for the rest of the run. CI pins Foundry (`FOUNDRY_VERSION` in
+`.github/workflows/ci.yml`); locally, `foundryup --install v1.8.6`.
+
 ### Stack options (environment variables)
 
 | Variable | Default | Meaning |
@@ -43,6 +55,7 @@ browser has one pointed at `http://127.0.0.1:8645` (chain id 31337); use watch m
 | `VOLATILITY` | `1` | multiplier on price movement; raise it for more liquidations |
 | `ANVIL_PORT` / `KRAKEN_PORT` / `WEB_PORT` | `8645` / `8647` / `8648` | ports |
 | `ANVIL` | `~/.foundry/bin/anvil` | anvil binary |
+| `CLOCK_CHECK` / `CLOCK_TOLERANCE_S` | stop / `5` | `warn` reports a chain clock that runs ahead of the wall clock instead of stopping; the lead allowed |
 
 `run.mjs` and `record.mjs` read `BASE` (default `http://127.0.0.1:8648/arc`) and `CHROMIUM` (path to a Chromium
 binary; by default the one under `PLAYWRIGHT_BROWSERS_PATH` or `/opt/pw-browsers`). Playwright itself is not a
