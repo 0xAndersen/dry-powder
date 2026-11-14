@@ -1,0 +1,12 @@
+{
+  "name": "eth-flash-crash",
+  "market": "ETH-USD-TURBO",
+  "frequencyPerYear": 2,
+  "source": "https://insights.deribit.com/exchange-updates/the-flash-crash-of-may-19-2021/ (ETH fell >46% in under 12 hours on 2021-05-19, a sharper move than BTC)",
+  "startSeconds": 1800,
+  "moves": [
+    { "movePct": -18, "durationSeconds": 180, "holdSeconds": 120 },
+    { "movePct": -16, "durationSeconds": 900, "holdSeconds": 300 },
+    { "movePct": 14, "durationSeconds": 1800, "holdSeconds": 0 }
+  ]
+}

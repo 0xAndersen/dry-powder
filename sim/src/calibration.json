@@ -1,0 +1,33 @@
+{
+  "_source": "status/keeper.json on the status branch of 0xAndersen/dry-powder, fetched 2026-11-14 via `gh api repos/0xAndersen/dry-powder/contents/status/keeper.json?ref=status`. A copy is in /home/claude/readiness/quant/calib/keeper.json. Noise is the median-of-three microstructure estimate the keeper publishes (keeper/src/metrics.mjs makeNoiseMeter). Latency is calibrated from the documented projection (CHANGELOG v3.3 'the keeper acts on each quote': ~0.35-0.75 s crossing-to-execution on Arc, worst case the turn of the next whole second) because the live snapshot has no fill/liquidation samples (positions:0, orders:0 in window).",
+  "noise": {
+    "_units": "basis points of the median at 1 s. sd1sBp: plain 1 s move. sigma1sBp: efficient 1 s vol. etaAcBp / etaSigBp: the median's microstructure noise (two estimators). The gate (SECURITY.md) needs max(etaAcBp,etaSigBp) <= 0.5 bp for BTC and ETH.",
+    "BTC": { "n": 3600, "sd1sBp": 1.215, "etaAcBp": 0.0, "etaSigBp": 0.0, "sigma1sBp": 1.429 },
+    "ETH": { "n": 3600, "sd1sBp": 1.606, "etaAcBp": 0.0, "etaSigBp": 0.0, "sigma1sBp": 1.62 },
+    "SOL": { "n": 3600, "sd1sBp": 1.86, "etaAcBp": 0.0, "etaSigBp": 0.0, "sigma1sBp": 1.974 },
+    "EUR": { "n": 3600, "sd1sBp": 0.053, "etaAcBp": 0.027, "etaSigBp": 0.034, "sigma1sBp": 0.022 },
+    "JPY": { "n": 1640, "sd1sBp": 0.491, "etaAcBp": 0.083, "etaSigBp": 0.0, "sigma1sBp": 0.627 },
+    "XAU": { "n": 3599, "sd1sBp": 0.145, "etaAcBp": 0.0, "etaSigBp": 0.0, "sigma1sBp": 0.202 }
+  },
+  "guardSignalLive": {
+    "_note": "The live snapshot had the guard tripped on BTC and ETH Turbo (reason 'vol'): vhat 2.563 (BTC), 2.495 (ETH) against theta 2, normalMoveBp 1.137 (BTC) / 1.356 (ETH). So the testnet hour ran ~2.5x its own normal-day baseline.",
+    "BTC": { "vhat": 2.563, "normalMoveBp": 1.137 },
+    "ETH": { "vhat": 2.495, "normalMoveBp": 1.356 }
+  },
+  "keeperLatencyMs": {
+    "_model": "Lognormal fit to the documented Arc projection, used as the crossing->execution (and marketable-fill) reaction delay. p50 ~= 350 ms, p95 ~= 750 ms, with a heavy tail for the testnet public-RPC stalls (CHANGELOG: the public RPC stalls the loop 5-6 s every few minutes; GUARD_STALL_MS is 15 s on the testnet keeper). The worst case is the turn of the next whole second (the oracle takes one price per feed per second).",
+    "local": { "p50": 60, "p95": 120 },
+    "arc": { "p50": 350, "p95": 750, "median": 350, "sigmaLog": 0.55 },
+    "stall": { "probPerReaction": 0.01, "ms": 5500 },
+    "oracleSecondMs": 1000
+  },
+  "discoverySeconds": {
+    "_note": "keeper.json latency.discovery (order placed -> keeper's book has it) had n=0 in the snapshot; documented resolution is whole seconds (the chain stamps orders in whole seconds). Modelled as the sub-second remainder to the keeper's next reaction, i.e. folded into keeperLatencyMs for marketable orders.",
+    "resolutionS": 1
+  },
+  "normalDayAnnualVol": {
+    "_note": "keeper/src/guard.mjs NORMAL_VOL: the study's normal-day annualised diffusive vol, used to anchor the synthetic models' baseline and to derive the 'volatile day' (2x) stress. Cross-checked against the live sigma1sBp: BTC 1.429 bp/s * sqrt(365.25*86400) = 84%, i.e. the live testnet hour was ~1.7x the 0.5 normal-day baseline, consistent with the tripped guard.",
+    "BTC": 0.5,
+    "ETH": 0.65
+  }
+}

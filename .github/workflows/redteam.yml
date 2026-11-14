@@ -1,0 +1,141 @@
+name: Red team (simulate, or testnet dry run)
+
+# The venue simulator and red team (sim/). The owner runs this by hand; it is NEVER triggered automatically and has
+# no schedule. Two modes, chosen on dispatch:
+#
+#   simulate     (default)  Offline. Runs the unit tests and the full red-team matrix + sensitivity sweep, and
+#                           uploads results.json and sensitivity.json. No keys, no network, nothing on chain.
+#   testnet      (opt-in)   Runs the red-team bots against Arc Testnet THROUGH THE OWNER'S OWN FUNDED KEYS, which
+#                           the owner sets as the secret REDTEAM_KEYS. This SPENDS the owner's testnet gas and
+#                           collateral: it is the owner's deliberate action, guarded by a typed confirmation, and is
+#                           why this workflow is workflow_dispatch-only. The default stays `dryRun: true`, which only
+#                           logs the orders it would place and sends nothing.
+#
+# This workflow does not run on push, PR or schedule. Do not add such triggers: trading is the owner's to initiate
+# (BRIEF.md). Automated agents must not dispatch it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "simulate (offline, safe) or testnet (uses the owner's funded keys)"
+        type: choice
+        options: [simulate, testnet]
+        default: simulate
+      hours:
+        description: "simulated market-hours per seed"
+        type: string
+        default: "48"
+      seeds:
+        description: "number of seeds"
+        type: string
+        default: "40"
+      vol:
+        description: "volatility multiplier (1 = ordinary day, 2 = volatile day)"
+        type: string
+        default: "1"
+      minutes:
+        description: "testnet mode: minutes to run the bots"
+        type: string
+        default: "20"
+      dryRun:
+        description: "testnet mode: true logs orders only and sends nothing"
+        type: boolean
+        default: true
+      confirm:
+        description: "testnet live only: type  spend my testnet funds  to send real testnet transactions"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redteam-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  simulate:
+    if: ${{ inputs.mode == 'simulate' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The sim imports the SDK's pure risk functions directly (Node strips the .ts types); no build or install.
+      - name: Unit tests
+        working-directory: sim
+        run: node --test test/*.test.mjs
+      - name: Red-team matrix
+        working-directory: sim
+        env:
+          HOURS: ${{ inputs.hours }}
+          SEEDS: ${{ inputs.seeds }}
+          VOL: ${{ inputs.vol }}
+          OUT: ${{ github.workspace }}/results.json
+        run: node src/run.mjs
+      - name: Sensitivity sweep
+        working-directory: sim
+        env:
+          HOURS: ${{ inputs.hours }}
+          SEEDS: ${{ inputs.seeds }}
+          VOL: "2"
+          OUT: ${{ github.workspace }}/sensitivity.json
+        run: node src/sensitivity.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: redteam-results
+          path: |
+            results.json
+            sensitivity.json
+
+  testnet:
+    if: ${{ inputs.mode == 'testnet' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: redteam-testnet # add a required reviewer here to gate every live run
+    env:
+      # The owner's funded red-team keys (comma-separated private keys), set by the owner as a repository secret.
+      # Never printed. If unset, the run can only dry-run.
+      REDTEAM_KEYS: ${{ secrets.REDTEAM_KEYS }}
+      RPC_URL: ${{ vars.ARC_TESTNET_RPC }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Guard — a live run needs the typed confirmation and the keys
+        id: guard
+        run: |
+          live=false
+          if [ "${{ inputs.dryRun }}" = "false" ]; then
+            if [ "${{ inputs.confirm }}" != "spend my testnet funds" ]; then
+              echo "::error::Live testnet run requires the exact confirmation phrase. Re-run with dryRun or the phrase."
+              exit 1
+            fi
+            if [ -z "$REDTEAM_KEYS" ]; then
+              echo "::error::No REDTEAM_KEYS secret set. A live run needs the owner's funded testnet keys."
+              exit 1
+            fi
+            live=true
+          fi
+          echo "live=$live" >> "$GITHUB_OUTPUT"
+      - name: Install frontend (viem + e2e helpers the harness reuses)
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: Build contract ABIs
+        run: |
+          curl -L https://foundry.paradigm.xyz | bash
+          ~/.foundry/bin/foundryup
+          (cd contracts && ~/.foundry/bin/forge build)
+      - name: Run the red team against Arc Testnet (the owner's keys)
+        working-directory: sim
+        env:
+          DRY_RUN: ${{ steps.guard.outputs.live == 'true' && '0' || '1' }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          echo "This step uses the owner's REDTEAM_KEYS against ${RPC_URL:-Arc Testnet}."
+          echo "dryRun resolves to DRY_RUN=$DRY_RUN (1 = log only, send nothing)."
+          node validate/testnet-redteam.mjs --minutes "$MINUTES" ${DRY_RUN:+--dry-run=$DRY_RUN}
