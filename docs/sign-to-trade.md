@@ -159,17 +159,10 @@ the publisher and keeper keys (`keeper/scripts/forge-deployment.mjs roles` print
 file records it as `relayer`), or `RELAYER_KEY`. The keeper tops it up from the deployer when it falls under
 `MIN_GAS_USDC`, the way it tops up its own keys.
 
-From GitHub Actions, `.github/scripts/keeper-tunnel.sh` gives it a public URL: it downloads cloudflared 2026.10.0,
-checks its pinned sha256, runs a Cloudflare quick tunnel (`cloudflared tunnel --no-autoupdate --url
-http://127.0.0.1:$PORT`, no account) and restarts it if it dies. The tunnel's `https://….trycloudflare.com` URL goes
-to `SETUP_RELAY_URL_FILE`, the keeper reports it as `relayUrl` in `/health`, and `keeper-status.sh` publishes that to
-`status/keeper.json` every 5 minutes. The repository variable `KEEPER_RELAY_TUNNEL=false` turns it off. The keeper
-runs with `TRUST_PROXY=1`: its port is reachable only through the tunnel, and the last `X-Forwarded-For` entry is the
-address that reached Cloudflare.
-
-This is a testnet convenience, not a service: GitHub's terms for Actions frown on using runners to host services,
-the URL changes with every keeper run (every 5 h 40 min), and after a handover the app sees the new URL only with the
-next status push (a minute or a few; until then it falls back to the one-transaction set-up).
+The relay is public only where the keeper runs on a host with a public address, behind TLS (with `TRUST_PROXY=1`
+when a proxy sits in front); the keeper reports that address as `relayUrl` in its `/health`. GitHub Actions no
+longer runs the keeper, and a runner never serves the public, so the Cloudflare quick tunnel that used to give the
+relay a URL from GitHub Actions is gone. Until a host serves the relay, the app uses the one-transaction set-up.
 
 **Production: a real host.** `ops/setup-relay` runs the same handler as a Cloudflare Worker (`worker.mjs`) or a Node
 server (`server.mjs`), with the relayer key as a host secret, behind TLS, named in the deployment file as

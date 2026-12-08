@@ -1,109 +1,72 @@
-name: Keeper (Arc Testnet)
+name: Keeper (Arc Testnet, manual test run)
 
-# Price publisher + keeper for the deployment in deployments/arc-testnet.json, around the clock.
-# Each run lasts about 5h40m and starts its own successor ten minutes before the end; the successor installs, then
-# cancels it and takes over, so the handover takes seconds. GitHub's schedule is unreliable (a cron set for every
-# 5 hours fired every 6 to 14 hours and left the venue without a keeper for hours), so the scheduled run is only a
-# watch: it starts a keeper when none is running and otherwise exits at once. See .github/scripts/keeper-takeover.sh.
+# NOT the venue's keeper. GitHub Actions is only for building, testing, deploying and publishing this project
+# (GitHub's terms for Actions), so the testnet keeper runs on a machine or host you control: docker-compose.yml at the
+# repository root, or `node src/main.mjs` in keeper/. Until December 2026 the keeper ran here around the clock, with
+# a schedule, a successor chain, a public tunnel and a status push every 5 minutes: what those terms rule out.
+#
+# This workflow exists only to test a keeper change against the testnet for a short, bounded time. It starts only by
+# hand, runs one keeper for at most 45 minutes, starts no other run, pushes nothing, serves nothing and opens no
+# tunnel. Two keepers on one key race for its nonces, so stop any other keeper on these keys first.
+# CI's policy job (.github/scripts/check-workflows.mjs) fails on a schedule, a run that starts another run, a tunnel,
+# a force push or a job without a short timeout.
 on:
-  schedule:
-    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
-      handoff:
-        description: Started by the running keeper to take over from it
-        type: boolean
-        default: false
-  workflow_call:
-    secrets:
-      DEPLOYER_KEY:
-        required: true
+      minutes:
+        description: Minutes to run (1 to 45)
+        default: "30"
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
+
+concurrency:
+  group: keeper-test-run
+  cancel-in-progress: false
 
 jobs:
   keeper:
     runs-on: ubuntu-latest
-    timeout-minutes: 358
-    env:
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
-      - name: Deployment present?
-        id: dep
+      - name: Check the input and the deployment
+        id: input
+        env:
+          MINUTES: ${{ inputs.minutes }}
         run: |
-          if test -f deployments/arc-testnet.json; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "No deployment yet."; fi
-      - name: Keeper already running?
-        id: watch
-        if: steps.dep.outputs.ok == 'true' && github.event_name == 'schedule'
-        run: |
-          if .github/scripts/keeper-takeover.sh watch; then echo "start=true" >> "$GITHUB_OUTPUT"; else echo "start=false" >> "$GITHUB_OUTPUT"; fi
+          case "$MINUTES" in ''|*[!0-9]*) echo "::error::minutes must be a whole number from 1 to 45"; exit 1;; esac
+          if [ "$MINUTES" -lt 1 ] || [ "$MINUTES" -gt 45 ]; then
+            echo "::error::minutes must be from 1 to 45"; exit 1
+          fi
+          test -f deployments/arc-testnet.json || { echo "::error::no deployments/arc-testnet.json yet"; exit 1; }
+          echo "seconds=$((MINUTES * 60))" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
-        if: steps.dep.outputs.ok == 'true' && steps.watch.outputs.start != 'false'
         with:
           node-version: 22
       - name: Install
-        if: steps.dep.outputs.ok == 'true' && steps.watch.outputs.start != 'false'
         working-directory: keeper
         run: npm ci --no-audit --no-fund
-      - name: Take over
-        id: take
-        if: steps.dep.outputs.ok == 'true' && steps.watch.outputs.start != 'false'
-        run: |
-          if .github/scripts/keeper-takeover.sh takeover; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
       - name: Run
-        if: steps.take.outputs.run == 'true'
         working-directory: keeper
         env:
           DEPLOYER_KEY: ${{ secrets.DEPLOYER_KEY }}
           DEPLOYMENT: ../deployments/arc-testnet.json
-          RUN_SECONDS: "20400"
-          HANDOFF_SECONDS: "19800"
-          # Reader pushes only, and only where someone needs them: fills and liquidations carry their own signed
-          # price, and the app quotes from the exchanges' tape. Markets with open interest or orders get a push on a
-          # MOVE_BPS move or every HEARTBEAT_SECONDS; idle markets every IDLE_HEARTBEAT_SECONDS. (Pushing every
-          # market on every 5 bp move drained the testnet publisher: about 70 USDC of gas a day.)
+          # The keeper stops itself cleanly after RUN_SECONDS; `timeout` below is the backstop.
+          RUN_SECONDS: ${{ steps.input.outputs.seconds }}
+          # No PORT: no /health server and no set-up relay. A runner must never serve the public.
           HEARTBEAT_SECONDS: ${{ vars.KEEPER_HEARTBEAT_SECONDS || '60' }}
           MOVE_BPS: ${{ vars.KEEPER_MOVE_BPS || '10' }}
           IDLE_HEARTBEAT_SECONDS: ${{ vars.KEEPER_IDLE_HEARTBEAT_SECONDS || '1800' }}
-          # Gas the deployer sends a role key that drops under 1 USDC: small, so a lightly funded deployer can keep
-          # every key going (a push needs about 0.01 USDC of headroom, a fill or liquidation about 0.03).
           TOP_UP_USDC: ${{ vars.KEEPER_TOP_UP_USDC || '1' }}
-          # Top a key up only once it is nearly empty: at 1 USDC the publisher (about 0.15 USDC a day) was refilled
-          # while it still had a week of gas, draining the deployer that the next deploy needs.
           MIN_GAS_USDC: ${{ vars.KEEPER_MIN_GAS_USDC || '0.25' }}
-          # The volatility guard (v3.3): caps BTC/ETH Turbo at 1000x through the engine's guardian (the keeper key, set
-          # by the deploy) while volatility spikes or the keeper lags. Its arming and clearing on testnet is one of the
-          # conditions for opening the 5000x band.
           GUARD: ${{ vars.KEEPER_GUARD || '1' }}
-          # How long the fast loop may go without a completed pass before the guard counts a stall. Arc's public RPC
-          # answers some reads slowly under load: the first v3.3 run stalled 5 to 6 s every couple of minutes, and at the
-          # code's 5 s default the guard armed and cleared about 30 times an hour (four transactions each). 15 s still
-          # catches an outage; the latency and volatility reasons are unchanged.
           GUARD_STALL_MS: ${{ vars.KEEPER_GUARD_STALL_MS || '15000' }}
-          # Reads race across the public RPCs (keeper/src/rpc.mjs): after this long without an answer the next endpoint
-          # is asked too. A slow endpoint used to stall order discovery for 8 to 21 s. 0 goes back to the ordered
-          # fallback, so the repository variable KEEPER_RPC_HEDGE_MS=0 undoes this without a code change.
           RPC_HEDGE_MS: ${{ vars.KEEPER_RPC_HEDGE_MS || '1000' }}
-          PORT: "8080"
-          # The set-up relay (POST /setup on PORT) through a Cloudflare quick tunnel, published as relayUrl in
-          # keeper.json: a testnet convenience (keeper-tunnel.sh); 'false' turns it off. The port is reachable
-          # only through the tunnel, so the relay counts the last X-Forwarded-For entry (the address that reached
-          # Cloudflare) as the client.
-          KEEPER_RELAY_TUNNEL: ${{ vars.KEEPER_RELAY_TUNNEL || 'true' }}
-          SETUP_RELAY_URL_FILE: ${{ runner.temp }}/setup-relay-url
-          TRUST_PROXY: "1"
         run: |
-          ../.github/scripts/keeper-status.sh &
-          if [ "$KEEPER_RELAY_TUNNEL" != "false" ]; then ../.github/scripts/keeper-tunnel.sh & fi
-          # Start the successor ten minutes before this run ends; it cancels this run once it is ready.
-          ( sleep "$HANDOFF_SECONDS" && ../.github/scripts/keeper-takeover.sh handoff ) &
           status=0
-          node src/main.mjs || status=$?
-          # Still here at the end: no successor took over, so start one unless one is already on its way.
-          if ../.github/scripts/keeper-takeover.sh watch; then ../.github/scripts/keeper-takeover.sh handoff || true; fi
+          timeout --kill-after=60s "$((RUN_SECONDS + 120))s" node src/main.mjs || status=$?
+          if [ "$status" -eq 124 ]; then
+            echo "::warning::the keeper did not stop at RUN_SECONDS; timeout stopped it"; status=0
+          fi
           exit "$status"

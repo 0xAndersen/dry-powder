@@ -25,8 +25,14 @@ the ABI modules for the app, the keeper, the MCP server and the SDK.
 - **Say the number.** UI and docs copy follows `BRAND.md`: plain, short, worst case first. Never hype leverage.
 - **Keys.** Testnet keys only, never in commits, issues or logs. Workflows derive role keys from `DEPLOYER_KEY`.
 - **Security issues** go to a private advisory (Security tab), not an issue. `SECURITY.md` lists what is known.
+- **GitHub Actions builds, tests, deploys and publishes. It never runs the venue.** No schedules, no workflow that
+  starts another run, no tunnel or public service from a runner, no force push, and a short `timeout-minutes` on
+  every job (60 at most; up to 180 for a deploy marked `# actions-policy: long (why)`). The keeper, and anything
+  else that runs around the clock, runs on a host you control. GitHub's terms for Actions rule the rest out, and
+  misuse can get the whole account suspended. CI's policy job enforces this
+  (`.github/scripts/check-workflows.mjs`).
 
 ## Pull requests
 
-Small and focused is best. Explain the why, and fill in the risk section of the template. CI runs the contract
-tests, the app typecheck and build, and the whole-system run.
+Small and focused is best. Explain the why, and fill in the risk section of the template. CI runs the GitHub
+Actions policy check, the contract tests, the app typecheck and build, and the whole-system run.

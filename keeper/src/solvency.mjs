@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Solvency snapshot: can the house vault pay every winner? One block of view calls on the vault, the engine, its lens
 // and the oracle, and the same arithmetic as the app's /solvency page (frontend/src/lib/solvency.ts mirrors
-// computeSolvency below; frontend/test/solvency.test.mjs checks that the two agree). The keeper workflow writes it to
-// status/solvency.json on the repository's `status` branch every 5 minutes, next to keeper.json and stats.json
-// (.github/scripts/keeper-status.sh). docs/solvency.md describes every figure.
+// computeSolvency below; frontend/test/solvency.test.mjs checks that the two agree). Run it every 5 minutes next to
+// the keeper, on the keeper's host, and publish it as status/solvency.json beside keeper.json and stats.json.
+// docs/solvency.md describes every figure.
 //
 //   DEPLOYMENT=../deployments/arc-testnet.json SOLVENCY_FILE=solvency.json node src/solvency.mjs
 //

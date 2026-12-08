@@ -220,7 +220,7 @@ loses even on the volatile day.
   the median's noise estimate at most 0.5 bp for BTC and for ETH (the larger of `noise.<feed>.etaAcBp` and
   `etaSigBp`; `sd1sBp` is the plain 1 s move, ordinary volatility that the edge model already carries), and the
   guard has armed and cleared on testnet (a `LeverageGuardSet` from the guardian with a cap, then one with none).
-  `keeper.yml` runs the testnet keeper with `GUARD=1` (the repository variable `KEEPER_GUARD=0` turns it off). The
+  The testnet keeper runs with `GUARD=1` (`GUARD=0` turns it off). The
   guardian cannot open the bands.
 - **What remains.** The overshoot is a distribution: the bands break even 1.5 to 3 bp past the liquidation, and the
   tail is heavy, since a pair caught by a large jump can cost the house up to about 5 to 7 margins (the profit cap).
@@ -254,13 +254,12 @@ open:
 - **Per-run budgets.** The relay (`keeper/src/setup-relay.mjs`) checks the request's shape, windows, limits and
   signer, and simulates the call before it spends gas: 5 set-ups an hour per client IP (behind a trusted proxy, read
   from the right of `X-Forwarded-For`), 3 a day per wallet, and a gas budget of 2 native USDC an hour and 20 a day.
-  These live in memory, so inside the keeper on GitHub Actions they count per keeper run, about four runs a day: a
-  day can see about four times the daily budget (about 80 native USDC). The 10,000 practice dollars are minted once
-  per owner and run, unless the account already holds that much.
-- **The tunnel is for testnet only.** The keeper run is reached through a Cloudflare quick tunnel
-  (`.github/scripts/keeper-tunnel.sh`) whose URL changes every run, and GitHub's terms for Actions are not meant for
-  hosting services. A live deployment runs `ops/setup-relay` (a Cloudflare Worker or a Node server) behind TLS, with
-  the relayer key in a secret store and rate-limit counters shared across instances.
+  These live in memory, so they start again whenever the keeper restarts. The 10,000 practice dollars are minted
+  once per owner and run, unless the account already holds that much.
+- **No relay from GitHub Actions.** The keeper no longer runs on GitHub Actions, and a runner never serves the
+  public: the Cloudflare quick tunnel that did is gone. The relay is reachable only where the keeper runs on a host
+  with a public address. A live deployment runs `ops/setup-relay` (a Cloudflare Worker or a Node server) behind TLS,
+  with the relayer key in a secret store and rate-limit counters shared across instances.
 
 ## Independent review, 11 November 2026
 

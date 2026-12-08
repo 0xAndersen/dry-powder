@@ -12,8 +12,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  policy:
+    # GitHub Actions only builds, tests, deploys and publishes this project. This fails on a schedule, a run that
+    # starts another run, a tunnel, a force push or a job without a short timeout (.github/scripts/check-workflows.mjs).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: GitHub Actions policy
+        run: |
+          node .github/scripts/check-workflows.mjs
+          node --test .github/scripts/check-workflows.test.mjs
+
   contracts:
     runs-on: ubuntu-latest
+    needs: policy
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: foundry-rs/foundry-toolchain@v1
@@ -25,6 +42,8 @@ jobs:
 
   packages:
     runs-on: ubuntu-latest
+    needs: policy
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -51,6 +70,7 @@ jobs:
     # executing, then the full UI click-through, the SDK trading 1000x, and the MCP server driving an agent account.
     runs-on: ubuntu-latest
     needs: [contracts, packages]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: foundry-rs/foundry-toolchain@v1

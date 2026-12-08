@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Serverless indexer: turns PerpEngine logs into the stats the app's leaderboard, portfolio and trader pages read.
-// There is no backend. GitHub Actions runs this next to the keeper (.github/scripts/keeper-status.sh) and pushes the
-// result to status/stats.json on the repository's `status` branch.
+// There is no backend: run this next to the keeper, on the keeper's host, and publish the result as status/stats.json.
+// GitHub Actions no longer runs it (a runner is not a host; see CONTRIBUTING.md).
 //
 //   DEPLOYMENT=../deployments/arc-testnet.json STATS_FILE=stats.json node src/indexer.mjs
 //

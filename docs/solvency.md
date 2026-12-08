@@ -134,7 +134,7 @@ any other. A node keeps recent state only: for an older block use an archive nod
 
 ## The snapshot file
 
-`.github/scripts/keeper-status.sh` runs it every 5 minutes after the indexer:
+Run it next to the keeper, on the keeper's host, every 5 minutes after the indexer (GitHub Actions no longer does):
 
 ```sh
 DEPLOYMENT=../deployments/arc-testnet.json SOLVENCY_FILE=solvency.json KEEPER_HEALTH=keeper.json MAX_SECONDS=60 \

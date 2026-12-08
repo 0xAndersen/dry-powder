@@ -1,5 +1,22 @@
 # Changelog
 
+## GitHub Actions: CI and deploys only, 8 December 2026
+
+- The keeper no longer runs on GitHub Actions. It ran here around the clock: a schedule every 30 minutes, each run
+  starting its own successor, a Cloudflare quick tunnel serving the set-up relay from the runner, and a force push to
+  the `status` branch every 5 minutes. GitHub's terms for Actions cover building, testing, deploying and publishing
+  the project, not hosting a service, and misuse can lead to the account's suspension.
+- `keeper.yml` is now a manual test run: by hand only, one keeper for at most 45 minutes, read-only permissions, and
+  no schedule, successor, tunnel or status push. The deploy workflows no longer start it; their summary says to
+  restart the keeper where it runs. `keeper-takeover.sh`, `keeper-status.sh` and `keeper-tunnel.sh` are gone.
+- Run the testnet keeper on a machine or host you control (`docker-compose.yml`, or `node src/main.mjs` in
+  `keeper/`). Until a host publishes them, the `status` branch's `keeper.json`, `stats.json` and `solvency.json` are
+  not refreshed, and the app uses the one-transaction set-up because no relay is reachable.
+- CI's new policy job (`.github/scripts/check-workflows.mjs`, with tests) runs first. It fails on a schedule, a run
+  that starts another run, a tunnel, a force push, a sleep over 5 minutes, or a job without `timeout-minutes` (60 at
+  most; 180 for a deploy marked `# actions-policy: long`). Every job now has one. `CONTRIBUTING.md` and `CLAUDE.md`
+  state the rule.
+
 ## App and keeper, 12 November 2026: the design review applied
 
 - Keeper: with several RPC endpoints, reads race (`keeper/src/rpc.mjs`): the endpoint that answered first last time

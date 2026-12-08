@@ -3,11 +3,12 @@ name: Deploy to Arc Testnet (Forge)
 # The fast path: contracts/script/Deploy.s.sol deploys the whole venue (test collateral, publisher oracle,
 # vault, engine and its extension, lens, agent account factory, add-ons, 12 markets up to 5000x, seeded vault) in one
 # Forge broadcast,
-# commits deployments/arc-testnet.json straight away, then publishes the app and (re)starts the keeper.
+# commits deployments/arc-testnet.json straight away, then publishes the app. The keeper does not run on GitHub
+# Actions: restart it where it runs (docker-compose.yml, or keeper/) so it loads the new file.
 # The previous deployment is archived under deployments/history/.
 #
 # Needs the DEPLOYER_KEY secret: a throwaway key holding native USDC for gas (https://faucet.circle.com).
-# The publisher and keeper keys derive from it and never leave the runner.
+# The publisher and keeper keys derive from it (keeper/scripts/forge-deployment.mjs roles).
 on:
   workflow_dispatch:
     inputs:
@@ -22,14 +23,11 @@ permissions:
   contents: write
   pages: write
   id-token: write
-  # The keeper job dispatches its successor and takes over from the running keeper (keeper-takeover.sh).
-  actions: write
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # Only this job holds the lock on deployments/arc-testnet.json. The keeper job a run starts lasts for hours
-    # (until the next run's keeper replaces it), so a workflow-wide lock would hold every later deploy back.
+    # Only this job holds the lock on deployments/arc-testnet.json.
     concurrency:
       group: arc-testnet-deployment-file
       cancel-in-progress: false
@@ -93,13 +91,15 @@ jobs:
           git add deployments
           git commit -m "Arc Testnet deployment (Forge) $(date -u +%Y-%m-%dT%H:%MZ)" || echo "nothing to commit"
           git pull --rebase origin main && git push origin HEAD:main
+      - name: Restart the keeper where it runs
+        run: |
+          {
+            echo "### Keeper"
+            echo "GitHub Actions does not run the keeper. Restart it on the machine or host that runs it"
+            echo "(docker-compose.yml, or node src/main.mjs in keeper/) so it loads the new"
+            echo "deployments/arc-testnet.json."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   app:
     needs: deploy
     uses: ./.github/workflows/pages.yml
-
-  keeper:
-    needs: deploy
-    uses: ./.github/workflows/keeper.yml
-    secrets:
-      DEPLOYER_KEY: ${{ secrets.DEPLOYER_KEY }}

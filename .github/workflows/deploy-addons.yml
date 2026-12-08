@@ -2,8 +2,9 @@ name: Deploy add-ons to Arc Testnet
 
 # Deploys the contracts that sit beside the live venue without changing it (contracts/script/DeployAddons.s.sol:
 # TrailingStops and TwapOrders), wired to the engine and agent account factory in deployments/arc-testnet.json;
-# merges their addresses into that file, commits it, then republishes the app and restarts the keeper so both pick
-# them up. The venue itself (engine, vault, positions) is untouched; trails and TWAPs set on replaced copies end.
+# merges their addresses into that file, commits it, then republishes the app. Restart the keeper where it runs
+# (it does not run on GitHub Actions) so it picks them up. The venue itself (engine, vault, positions) is
+# untouched; trails and TWAPs set on replaced copies end.
 #
 # Needs the DEPLOYER_KEY secret (testnet gas only).
 on:
@@ -17,8 +18,7 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # Only this job holds the lock on deployments/arc-testnet.json. The keeper job a run starts lasts for hours
-    # (until the next run's keeper replaces it), so a workflow-wide lock would hold every later deploy back.
+    # Only this job holds the lock on deployments/arc-testnet.json.
     concurrency:
       group: arc-testnet-deployment-file
       cancel-in-progress: false
@@ -73,13 +73,15 @@ jobs:
           git add deployments/arc-testnet.json
           git commit -m "Arc Testnet add-ons (Forge) $(date -u +%Y-%m-%dT%H:%MZ)" || echo "nothing to commit"
           git pull --rebase origin main && git push origin HEAD:main
+      - name: Restart the keeper where it runs
+        run: |
+          {
+            echo "### Keeper"
+            echo "GitHub Actions does not run the keeper. Restart it on the machine or host that runs it"
+            echo "(docker-compose.yml, or node src/main.mjs in keeper/) so it loads the new"
+            echo "deployments/arc-testnet.json."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   app:
     needs: deploy
     uses: ./.github/workflows/pages.yml
-
-  keeper:
-    needs: deploy
-    uses: ./.github/workflows/keeper.yml
-    secrets:
-      DEPLOYER_KEY: ${{ secrets.DEPLOYER_KEY }}

@@ -1,7 +1,6 @@
 # Dry Powder
 
 [![CI](https://github.com/0xAndersen/dry-powder/actions/workflows/ci.yml/badge.svg)](https://github.com/0xAndersen/dry-powder/actions/workflows/ci.yml)
-[![Keeper](https://github.com/0xAndersen/dry-powder/actions/workflows/keeper.yml/badge.svg)](https://github.com/0xAndersen/dry-powder/actions/workflows/keeper.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-7ea6ff.svg)](LICENSE)
 
 **Keep your powder dry.** An open, risk-first perpetuals venue on [Arc](https://docs.arc.io), built for people
@@ -81,15 +80,17 @@ from an agent account. **Read the rules** in [`AGENTS.md`](AGENTS.md). **Machine
 
 ## Live on Arc Testnet
 
-GitHub Actions run the venue:
+GitHub Actions build, test, deploy and publish the venue. They never run it (`CONTRIBUTING.md`):
 
 - **Deploy to Arc Testnet (Forge)** (manual): `contracts/script/Deploy.s.sol` in one broadcast, then commits
-  `deployments/arc-testnet.json`, publishes the app and starts the keeper. Needs the `DEPLOYER_KEY` secret (a
-  throwaway key with at least 1.3 USDC of testnet gas); the publisher, keeper and relayer keys derive from it.
-- **Keeper (Arc Testnet)**: runs around the clock; each run lasts about 5 h 40 min and hands over to its
-  successor. Health (`keeper.json`, with the set-up relay's tunnel URL), the indexer's `stats.json` and
-  `solvency.json` on the `status` branch, refreshed every 5 minutes. Anyone can run a second one beside it
-  (`KEEPER_MODE=executor`: fills and liquidations only, no publisher key).
+  `deployments/arc-testnet.json` and publishes the app; restart the keeper where it runs. Needs the `DEPLOYER_KEY`
+  secret (a throwaway key with at least 1.3 USDC of testnet gas); the publisher, keeper and relayer keys derive
+  from it.
+- **Keeper (Arc Testnet, manual test run)**: by hand only, one keeper for at most 45 minutes, to test a change.
+  The venue's keeper runs on a machine or host you control (`docker-compose.yml`, or `node src/main.mjs` in
+  `keeper/`), never on GitHub Actions. The `status` branch (`keeper.json`, `stats.json`, `solvency.json`) is no
+  longer refreshed from here. Anyone can run a second keeper beside the first (`KEEPER_MODE=executor`: fills and
+  liquidations only, no publisher key).
 - **Season prizes** (manual): ranks a finished season from `stats.json`, publishes the Merkle root and funds the
   pool; winners claim on the Portfolio page. Results go to the `prizes` branch.
 - **App (GitHub Pages)**: rebuilt on every change to the app or the deployment.
