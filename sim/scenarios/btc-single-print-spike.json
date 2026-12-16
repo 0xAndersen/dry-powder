@@ -1,0 +1,11 @@
+{
+  "name": "btc-single-print-spike",
+  "market": "BTC-USD-TURBO",
+  "frequencyPerYear": 12,
+  "source": "https://insights.deribit.com/exchange-updates/the-flash-crash-of-may-19-2021/ (intraday, exchanges printed brief double-digit dislocations within the 2021-05-19 window; modelled here as a fast spike and snap-back that the median-of-three oracle and the volatility guard must absorb)",
+  "startSeconds": 600,
+  "moves": [
+    { "movePct": -6, "durationSeconds": 8, "holdSeconds": 4 },
+    { "movePct": 6, "durationSeconds": 20, "holdSeconds": 0 }
+  ]
+}

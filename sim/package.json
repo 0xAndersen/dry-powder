@@ -1,0 +1,17 @@
+{
+  "name": "@dry-powder/sim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Venue simulator and red team for Dry Powder: a faithful model of the engine's fees, fills, caps, holds, leverage bands and settlement, calibrated price paths, and red-team strategies that measure the vault's profit per $1M traded.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "run:results": "node src/run.mjs",
+    "run:sensitivity": "node src/sensitivity.mjs",
+    "validate:onchain": "node validate/harness.mjs"
+  },
+  "engines": {
+    "node": ">=22.6"
+  },
+  "license": "MIT"
+}

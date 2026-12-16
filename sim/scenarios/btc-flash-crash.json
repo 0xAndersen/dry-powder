@@ -1,0 +1,12 @@
+{
+  "name": "btc-flash-crash",
+  "market": "BTC-USD-TURBO",
+  "frequencyPerYear": 2,
+  "source": "https://insights.deribit.com/exchange-updates/the-flash-crash-of-may-19-2021/ (BTC fell ~32% in under 12 hours on 2021-05-19; the sharpest leg was double-digit percent in minutes)",
+  "startSeconds": 1800,
+  "moves": [
+    { "movePct": -13, "durationSeconds": 180, "holdSeconds": 120 },
+    { "movePct": -11, "durationSeconds": 900, "holdSeconds": 300 },
+    { "movePct": 9, "durationSeconds": 1800, "holdSeconds": 0 }
+  ]
+}
