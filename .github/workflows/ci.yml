@@ -11,6 +11,15 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # One Foundry for the whole workflow, never "stable". Anvil 1.9.0 (stable from early November 2026) gives every
+  # block a second of its own; the whole-system stack mines each transaction in its own block, several a second, so
+  # its chain clock ran 1.6 to more than 3 times as fast as the wall clock, and every price age, expiry, hold and
+  # deadline the suite measures in block time shrank with it (the job failed on every run from 11 November). Anvil
+  # 1.8 lets blocks share a second, as Arc's do. Before moving this, run frontend/e2e/with-keeper.sh with the new
+  # anvil: stack.mjs stops at start-up when the chain clock runs ahead.
+  FOUNDRY_VERSION: v1.8.6
+
 jobs:
   policy:
     # GitHub Actions only builds, tests, deploys and publishes this project. This fails on a schedule, a run that
@@ -34,6 +43,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
       - name: Build and test
         working-directory: contracts
         run: |
@@ -74,6 +85,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
