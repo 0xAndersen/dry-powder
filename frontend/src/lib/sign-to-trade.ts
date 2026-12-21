@@ -22,6 +22,11 @@ import { postSetup, RelayError, type Relay, type SetupAnswer } from "./setup-rel
  * The signature path runs only where a relay is configured, which today is Practice.
  */
 export const SIGN_TO_TRADE_POLICY: SessionPolicy = { durationSeconds: 7 * 86_400, maxLeverage: 5000, maxMargin: 10_000_000_000n };
+/**
+ * The daily margin budget a signed set-up gives the key (the factory requires one): one order's worth a day until the
+ * app lets the trader choose it (a follow-on of docs/decisions/0157).
+ */
+export const SIGN_TO_TRADE_PER_DAY = 10_000_000_000n;
 /** How long a signed set-up stays usable. The relay takes at most 15 minutes. */
 export const SETUP_DEADLINE_SECONDS = 10 * 60;
 
@@ -35,6 +40,8 @@ export type PreparedSetup = {
   nonce: bigint;
   expiry: number;
   deadline: number;
+  /** The key's daily margin budget, in the signed message. */
+  perDay: bigint;
   lines: SetupLine[];
 };
 
@@ -77,7 +84,7 @@ export async function prepareSetup(ctx: Pick<SignToTradeContext, "cfg" | "chain"
   const now = Number(block.timestamp);
   const expiry = now + policy.durationSeconds;
   const deadline = now + SETUP_DEADLINE_SECONDS;
-  const params = { chainId: cfg.chainId, factory, owner, agent, expiry, maxLeverage: policy.maxLeverage, maxMargin: policy.maxMargin, nonce, deadline };
+  const params = { chainId: cfg.chainId, factory, owner, agent, expiry, maxLeverage: policy.maxLeverage, maxMargin: policy.maxMargin, perDay: SIGN_TO_TRADE_PER_DAY, nonce, deadline };
   const hash = agentSetupHash(params);
   const message = agentSetupMessage(params);
   const hashShown = message.toLowerCase().includes(hash.toLowerCase());
@@ -102,6 +109,7 @@ export async function prepareSetup(ctx: Pick<SignToTradeContext, "cfg" | "chain"
     nonce,
     expiry,
     deadline,
+    perDay: SIGN_TO_TRADE_PER_DAY,
     lines: setupLines({ agent, expiry, maxLeverage: policy.maxLeverage, maxMargin: policy.maxMargin, hash, hashShown, now }, cfg.collateralSymbol),
   };
 }

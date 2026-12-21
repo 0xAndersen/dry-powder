@@ -23,6 +23,7 @@ contract AgentSetupVectorTest is Test {
         uint64 expiry;
         uint16 maxLeverage;
         uint128 maxMargin;
+        uint128 perDay;
         uint256 nonce;
         uint256 deadline;
     }
@@ -42,6 +43,7 @@ contract AgentSetupVectorTest is Test {
         uint64 expiry;
         uint16 maxLeverage;
         uint128 maxMargin;
+        uint128 perDay;
         uint256 nonce;
         uint256 deadline;
     }
@@ -77,6 +79,7 @@ contract AgentSetupVectorTest is Test {
             expiry: uint64(NOW + 7 days),
             maxLeverage: 50,
             maxMargin: 500e6,
+            perDay: 1_000e6,
             nonce: 0,
             deadline: NOW + 30 minutes
         });
@@ -87,6 +90,7 @@ contract AgentSetupVectorTest is Test {
             expiry: type(uint64).max,
             maxLeverage: type(uint16).max,
             maxMargin: type(uint128).max,
+            perDay: type(uint128).max,
             nonce: 1,
             deadline: NOW + 1 hours
         });
@@ -97,6 +101,7 @@ contract AgentSetupVectorTest is Test {
             expiry: 1_835_481_599, // 2028-02-29 23:59:59 UTC
             maxLeverage: 1,
             maxMargin: 1_500_000,
+            perDay: 1,
             nonce: 2,
             deadline: NOW + 1 hours
         });
@@ -107,6 +112,7 @@ contract AgentSetupVectorTest is Test {
             expiry: 253_402_300_799, // 9999-12-31 23:59:59 UTC
             maxLeverage: 1000,
             maxMargin: 1,
+            perDay: 1_500_000,
             nonce: 3,
             deadline: NOW + 59 minutes
         });
@@ -117,6 +123,7 @@ contract AgentSetupVectorTest is Test {
             expiry: 253_402_300_800, // 10000-01-01 00:00:00 UTC
             maxLeverage: 5000,
             maxMargin: 123_456_789,
+            perDay: 987_654_321,
             nonce: 4,
             deadline: NOW + 1 minutes
         });
@@ -138,6 +145,7 @@ contract AgentSetupVectorTest is Test {
                 expiry: uint64(_draw(i, "expiry", 64)),
                 maxLeverage: uint16(1 + _draw(i, "maxLeverage", 16) % type(uint16).max),
                 maxMargin: uint128(margin == 0 ? unit : margin),
+                perDay: uint128(1 + _draw(i, "perDay", 128) % type(uint128).max),
                 nonce: _draw(i, "nonce", 256),
                 deadline: _draw(i, "deadline", 256)
             });
@@ -153,8 +161,10 @@ contract AgentSetupVectorTest is Test {
 
     function _compute(Vector memory v) internal view returns (Computed memory c) {
         address owner = vm.addr(v.ownerKey);
-        c.hash = factory.setupHash(owner, v.agent, v.expiry, v.maxLeverage, v.maxMargin, v.nonce, v.deadline);
-        c.message = factory.setupMessage(owner, v.agent, v.expiry, v.maxLeverage, v.maxMargin, v.nonce, v.deadline);
+        c.hash = factory.setupHash(owner, v.agent, v.expiry, v.maxLeverage, v.maxMargin, v.perDay, v.nonce, v.deadline);
+        c.message = factory.setupMessage(
+            owner, v.agent, v.expiry, v.maxLeverage, v.maxMargin, v.perDay, v.nonce, v.deadline
+        );
         c.digest = MessageHashUtils.toEthSignedMessageHash(c.message);
         (uint8 sv, bytes32 r, bytes32 s) = vm.sign(v.ownerKey, c.digest);
         c.signature = abi.encodePacked(r, s, sv);
@@ -163,13 +173,15 @@ contract AgentSetupVectorTest is Test {
     /// @dev The factory's message for `c`, on `c`'s chain.
     function _caseMessage(Case memory c) internal returns (bytes memory m) {
         vm.chainId(c.chainId);
-        m = factory.setupMessage(c.owner, c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.nonce, c.deadline);
+        m = factory.setupMessage(
+            c.owner, c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.perDay, c.nonce, c.deadline
+        );
         vm.chainId(ARC_TESTNET);
     }
 
     function _caseHash(Case memory c) internal returns (bytes32 h) {
         vm.chainId(c.chainId);
-        h = factory.setupHash(c.owner, c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.nonce, c.deadline);
+        h = factory.setupHash(c.owner, c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.perDay, c.nonce, c.deadline);
         vm.chainId(ARC_TESTNET);
     }
 
@@ -203,6 +215,7 @@ contract AgentSetupVectorTest is Test {
             assertEq(vm.parseJsonUint(json, string.concat(at, ".expiry")), v[i].expiry, "expiry");
             assertEq(vm.parseJsonUint(json, string.concat(at, ".maxLeverage")), v[i].maxLeverage, "maxLeverage");
             assertEq(vm.parseJsonUint(json, string.concat(at, ".maxMargin")), v[i].maxMargin, "maxMargin");
+            assertEq(vm.parseJsonUint(json, string.concat(at, ".perDay")), v[i].perDay, "perDay");
             assertEq(vm.parseJsonUint(json, string.concat(at, ".nonce")), v[i].nonce, "nonce");
             assertEq(vm.parseJsonUint(json, string.concat(at, ".deadline")), v[i].deadline, "deadline");
             assertEq(vm.parseJsonBytes32(json, string.concat(at, ".hash")), c[i].hash, "hash");
@@ -219,6 +232,7 @@ contract AgentSetupVectorTest is Test {
                     v[i].expiry,
                     v[i].maxLeverage,
                     v[i].maxMargin,
+                    v[i].perDay,
                     v[i].deadline,
                     c[i].hash
                 ),
@@ -233,6 +247,7 @@ contract AgentSetupVectorTest is Test {
                 v[i].expiry,
                 v[i].maxLeverage,
                 v[i].maxMargin,
+                v[i].perDay,
                 v[i].deadline,
                 vm.parseJsonBytes(json, string.concat(at, ".signature"))
             );
@@ -257,6 +272,7 @@ contract AgentSetupVectorTest is Test {
         assertEq(vm.parseJsonUint(json, string.concat(at, ".expiry")), c.expiry, "expiry");
         assertEq(vm.parseJsonUint(json, string.concat(at, ".maxLeverage")), c.maxLeverage, "maxLeverage");
         assertEq(vm.parseJsonUint(json, string.concat(at, ".maxMargin")), c.maxMargin, "maxMargin");
+        assertEq(vm.parseJsonUint(json, string.concat(at, ".perDay")), c.perDay, "perDay");
         assertEq(vm.parseJsonUint(json, string.concat(at, ".nonce")), c.nonce, "nonce");
         assertEq(vm.parseJsonUint(json, string.concat(at, ".deadline")), c.deadline, "deadline");
         assertEq(vm.parseJsonString(json, string.concat(at, ".message")), string(message), "message");
@@ -264,7 +280,15 @@ contract AgentSetupVectorTest is Test {
         assertEq(
             message,
             SetupSpec.message(
-                c.chainId, address(factory), c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.deadline, hash
+                c.chainId,
+                address(factory),
+                c.agent,
+                c.expiry,
+                c.maxLeverage,
+                c.maxMargin,
+                c.perDay,
+                c.deadline,
+                hash
             ),
             "the message as specified"
         );
@@ -279,7 +303,7 @@ contract AgentSetupVectorTest is Test {
     {
         json = string.concat(
             "{\n",
-            '  "description": "Test vectors for AgentAccountFactory.createAccountWithAgentBySig, generated from the contract by contracts/test/AgentSetupVector.t.sol (WRITE_SETUP_VECTORS=true forge test --match-contract AgentSetupVectorTest). message is the text the owner signs with personal_sign (EIP-191): text, then the network (AgentAccountFactory.networkName of chainId), the factory and the key (lowercase hex), its leverage cap, its margin cap in whole USDC (a fraction only when it is not zero, no trailing zeros), its expiry and the signature deadline as UTC minutes (YYYY-MM-DD HH:MM, the year in full after 9999), then the set-up hash (AgentAccountFactory.setupMessage has the layout); messageHex is its bytes, digest the EIP-191 hash of it, signature the owner key\'s signature, which the factory accepts. messages holds the factory\'s message for pseudo-random keys and policies, for other builders to match byte for byte (nothing there is signed). The owner key is a throwaway key from a public label: never fund it.",\n',
+            '  "description": "Test vectors for AgentAccountFactory.createAccountWithAgentBySig, generated from the contract by contracts/test/AgentSetupVector.t.sol (WRITE_SETUP_VECTORS=true forge test --match-contract AgentSetupVectorTest). message is the text the owner signs with personal_sign (EIP-191): text, then the network (AgentAccountFactory.networkName of chainId), the factory and the key (lowercase hex), its leverage cap, its margin cap and daily budget in whole USDC (a fraction only when it is not zero, no trailing zeros), its expiry and the signature deadline as UTC minutes (YYYY-MM-DD HH:MM, the year in full after 9999), then the set-up hash (AgentAccountFactory.setupMessage has the layout); messageHex is its bytes, digest the EIP-191 hash of it, signature the owner key\'s signature, which the factory accepts. messages holds the factory\'s message for pseudo-random keys and policies, for other builders to match byte for byte (nothing there is signed). The owner key is a throwaway key from a public label: never fund it.",\n',
             '  "typehash": "',
             vm.toString(factory.SETUP_TYPEHASH()),
             '",\n',
@@ -321,6 +345,8 @@ contract AgentSetupVectorTest is Test {
             vm.toString(uint256(v.maxLeverage)),
             ',\n      "maxMargin": "',
             vm.toString(uint256(v.maxMargin)),
+            '",\n      "perDay": "',
+            vm.toString(uint256(v.perDay)),
             '",\n      "nonce": "',
             vm.toString(v.nonce),
             '",\n      "deadline": "',
@@ -362,6 +388,8 @@ contract AgentSetupVectorTest is Test {
             vm.toString(uint256(c.maxLeverage)),
             ',\n      "maxMargin": "',
             vm.toString(uint256(c.maxMargin)),
+            '",\n      "perDay": "',
+            vm.toString(uint256(c.perDay)),
             '",\n      "nonce": "',
             vm.toString(c.nonce),
             '",\n      "deadline": "',

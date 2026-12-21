@@ -10,7 +10,7 @@ import { encodeAbiParameters, keccak256, toHex, type Address, type Hex } from "v
 
 /** The set-up's type string; its keccak256 is the factory's SETUP_TYPEHASH. */
 export const AGENT_SETUP_TYPE =
-  "DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint256 nonce,uint256 deadline)";
+  "DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint128 perDay,uint256 nonce,uint256 deadline)";
 
 /** AgentAccountFactory.SETUP_TYPEHASH */
 export const AGENT_SETUP_TYPEHASH: Hex = keccak256(toHex(AGENT_SETUP_TYPE));
@@ -46,6 +46,8 @@ export type AgentSetupParams = {
   maxLeverage: number | bigint;
   /** Largest margin per call, in 6-decimal USDC (uint128, above 0). */
   maxMargin: bigint;
+  /** Most margin the key may commit per UTC day, in 6-decimal USDC (uint128, above 0: a set-up always carries a daily budget). */
+  perDay: bigint;
   /** The owner's current `nonces(owner)` on the factory: each relayed set-up uses one. */
   nonce: number | bigint;
   /** Last Unix time the signature may be used: at most AGENT_SETUP_MAX_WINDOW after the relay sends it. */
@@ -61,6 +63,7 @@ const SETUP_PARAMS = [
   { type: "uint64" },
   { type: "uint16" },
   { type: "uint128" },
+  { type: "uint128" },
   { type: "uint256" },
   { type: "uint256" },
 ] as const;
@@ -70,6 +73,13 @@ function uint(name: string, value: number | bigint, bits: number): bigint {
   if (typeof value === "number" && !Number.isSafeInteger(value)) throw new RangeError(`${name} must be a whole number below 2^53, or a bigint: ${value}`);
   const v = BigInt(value);
   if (v < 0n || v >> BigInt(bits) !== 0n) throw new RangeError(`${name} does not fit a uint${bits}: ${value}`);
+  return v;
+}
+
+/** The daily budget as a uint128 above 0 (the factory refuses 0 with InvalidPolicy), or a RangeError. */
+function perDayOf(value: bigint): bigint {
+  const v = uint("perDay", value, 128);
+  if (v === 0n) throw new RangeError("perDay must be above 0: a set-up always carries a daily budget");
   return v;
 }
 
@@ -85,6 +95,7 @@ export function agentSetupHash(p: AgentSetupParams): Hex {
       uint("expiry", p.expiry, 64),
       Number(uint("maxLeverage", p.maxLeverage, 16)),
       uint("maxMargin", p.maxMargin, 128),
+      perDayOf(p.perDay),
       uint("nonce", p.nonce, 256),
       uint("deadline", p.deadline, 256),
     ]),
@@ -128,6 +139,7 @@ function utcMinuteText(timestamp: bigint): string {
  *   Factory: 0xc264921f0830b2b1e3f3674cad7f6c2786269d68
  *   Key: 0xc68aad2a509e650e735a7f78fcbb20d3dd9113ee
  *   Up to 50x and 500 USDC an order
+ *   Daily budget: 1000 USDC
  *   Until 2025-10-16 08:53 UTC
  *   Signature valid until 2025-10-09 09:23 UTC
  *
@@ -137,8 +149,9 @@ export function agentSetupMessage(p: AgentSetupParams): string {
   const hash = agentSetupHash(p); // refuses anything the contract cannot take
   const leverage = uint("maxLeverage", p.maxLeverage, 16);
   const margin = usdcText(uint("maxMargin", p.maxMargin, 128));
+  const budget = usdcText(perDayOf(p.perDay));
   const until = utcMinuteText(uint("expiry", p.expiry, 64));
   const validUntil = utcMinuteText(uint("deadline", p.deadline, 256));
   const where = `Network: ${agentSetupNetwork(p.chainId)}\nFactory: ${p.factory.toLowerCase()}\n`;
-  return `${AGENT_SETUP_TEXT}${where}Key: ${p.agent.toLowerCase()}\nUp to ${leverage}x and ${margin} USDC an order\nUntil ${until} UTC\nSignature valid until ${validUntil} UTC\n\nApproval ${hash}`;
+  return `${AGENT_SETUP_TEXT}${where}Key: ${p.agent.toLowerCase()}\nUp to ${leverage}x and ${margin} USDC an order\nDaily budget: ${budget} USDC\nUntil ${until} UTC\nSignature valid until ${validUntil} UTC\n\nApproval ${hash}`;
 }

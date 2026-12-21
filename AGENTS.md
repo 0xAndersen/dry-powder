@@ -63,14 +63,15 @@ Turbo leverage.
    referrals, strategies), with caps and a confirmation step. Owner-only steps come back as unsigned
    transactions for the owner's wallet. Best for LLM agents. See `mcp/README.md`.
 3. **Agent account** (`AgentAccount`): the owner creates one on the app's Agents page, in one transaction with
-   `AgentAccountFactory.createAccountWithAgent(agent, expiry, maxLeverage, maxMargin)` (any `msg.value` is
+   `AgentAccountFactory.createAccountWithAgent(agent, expiry, maxLeverage, maxMargin, perDay)` (any `msg.value` is
    forwarded to the agent key as gas), or with one signature and no gas:
-   `createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, deadline, signature)`. The owner signs
+   `createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, perDay, deadline, signature)`. Both
+   set the key and its daily margin budget together and refuse a zero budget (`InvalidPolicy`). The owner signs
    the factory's `setupMessage` with `personal_sign` on any network, with no network switch; anyone sends it and
    pays. The message's lines, after the two opening ones and a blank line: `Network: <name>` (`networkName`: 5042
    "Arc mainnet (chain 5042), Live: real USDC", 5042002 "Arc Testnet (chain 5042002), Practice: test money", 31337
    "a local test chain (chain 31337), Practice: test money", else "chain <id>"), `Factory: <address>`,
-   `Key: <address>`, `Up to <n>x and <margin> USDC an order`, `Until <expiry> UTC`,
+   `Key: <address>`, `Up to <n>x and <margin> USDC an order`, `Daily budget: <perDay> USDC`, `Until <expiry> UTC`,
    `Signature valid until <deadline> UTC`, a blank line, `Approval <setupHash>` (the nonce is `nonces(owner)`). It
    creates the account unless it exists, applies `setAgent`'s checks and forwards `msg.value` to the key as gas.
    Each signature works once, until its deadline, which may be at most an hour ahead when relayed

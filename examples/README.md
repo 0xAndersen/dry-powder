@@ -21,7 +21,7 @@ this for you).
 
 An agent account can also be set up from one owner signature, with no gas for the owner: the owner signs the SDK's
 `agentSetupMessage(…)` with `personal_sign` and anyone sends
-`AgentAccountFactory.createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, deadline, signature)`
+`AgentAccountFactory.createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, perDay, deadline, signature)`
 (see [`sdk/README.md`](../sdk/README.md#agent-accounts)).
 
 For agents that speak MCP rather than code, see [`../mcp`](../mcp).

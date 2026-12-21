@@ -172,8 +172,8 @@ server (`server.mjs`), with the relayer key as a host secret, behind TLS, named 
 ## Phishing
 
 The message itself spells out what it approves and where, above the hash that binds it: the network (with "Live: real
-USDC" or "Practice: test money"), the factory, the key's address, its leverage cap, its margin cap per order, its
-expiry and when the signature stops working (to the UTC minute, at most an hour ahead), and that it can never
+USDC" or "Practice: test money"), the factory, the key's address, its leverage cap, its margin cap per order, its daily
+margin budget, its expiry and when the signature stops working (to the UTC minute, at most an hour ahead), and that it can never
 withdraw. The factory rebuilds
 those words from the call, so they cannot disagree with what is approved (the security review's Medium finding).
 Example:
@@ -186,6 +186,7 @@ Network: Arc Testnet (chain 5042002), Practice: test money
 Factory: 0xc264921f0830b2b1e3f3674cad7f6c2786269d68
 Key: 0xc68aad2a509e650e735a7f78fcbb20d3dd9113ee
 Up to 50x and 500 USDC an order
+Daily budget: 1000 USDC
 Until 2025-10-16 08:53 UTC
 Signature valid until 2025-10-09 09:23 UTC
 

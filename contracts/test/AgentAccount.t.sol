@@ -265,7 +265,7 @@ contract AgentAccountTest is Base {
         vm.expectRevert(AgentAccount.NotOwner.selector);
         acct.multicall(calls);
 
-        calls[0] = abi.encodeCall(AgentAccount.initAgent, (stranger, expiry, 10, 1_000e6));
+        calls[0] = abi.encodeCall(AgentAccount.initAgent, (stranger, expiry, 10, 1_000e6, 1_000e6));
         vm.prank(agent);
         vm.expectRevert(AgentAccount.NotOwner.selector);
         acct.multicall(calls);
@@ -316,7 +316,7 @@ contract AgentAccountTest is Base {
         address key = makeAddr("session");
         vm.deal(bob, 1 ether);
         vm.prank(bob);
-        address created = factory.createAccountWithAgent{value: 0.25 ether}(key, expiry, 50, 500e6);
+        address created = factory.createAccountWithAgent{value: 0.25 ether}(key, expiry, 50, 500e6, 2_000e6);
         assertEq(created, factory.predictAccount(bob));
         assertEq(factory.accountOf(bob), created);
         assertEq(AgentAccount(created).owner(), bob);
@@ -324,6 +324,8 @@ contract AgentAccountTest is Base {
         assertEq(e, expiry);
         assertEq(lev, 50);
         assertEq(maxM, 500e6);
+        (uint128 perDay,,) = AgentAccount(created).budgets(key);
+        assertEq(perDay, 2_000e6, "the key's daily budget, set with it");
         assertEq(key.balance, 0.25 ether, "gas forwarded to the session key");
         assertEq(created.balance, 0);
         assertEq(usdc.allowance(created, address(engine)), type(uint256).max);
@@ -331,23 +333,26 @@ contract AgentAccountTest is Base {
         // The set-up hook is single use, and only the deploying factory may use it.
         vm.prank(address(factory));
         vm.expectRevert(AgentAccount.NotOwner.selector);
-        AgentAccount(created).initAgent(stranger, expiry, 5, 1e6);
+        AgentAccount(created).initAgent(stranger, expiry, 5, 1e6, 1e6);
         vm.prank(bob);
         vm.expectRevert(AgentAccount.NotOwner.selector);
-        AgentAccount(created).initAgent(stranger, expiry, 5, 1e6);
+        AgentAccount(created).initAgent(stranger, expiry, 5, 1e6, 1e6);
 
         vm.prank(bob);
         vm.expectRevert(AgentAccountFactory.AccountExists.selector);
-        factory.createAccountWithAgent(key, expiry, 50, 500e6);
+        factory.createAccountWithAgent(key, expiry, 50, 500e6, 2_000e6);
     }
 
     function test_factory_accountWithAgent_validatesThePolicy() public {
         vm.prank(bob);
         vm.expectRevert(AgentAccount.InvalidPolicy.selector);
-        factory.createAccountWithAgent(bob, expiry, 50, 500e6); // the owner as its own agent
+        factory.createAccountWithAgent(bob, expiry, 50, 500e6, 2_000e6); // the owner as its own agent
         vm.prank(bob);
         vm.expectRevert(AgentAccount.InvalidPolicy.selector);
-        factory.createAccountWithAgent(stranger, uint64(block.timestamp), 50, 500e6);
+        factory.createAccountWithAgent(stranger, uint64(block.timestamp), 50, 500e6, 2_000e6);
+        vm.prank(bob);
+        vm.expectRevert(AgentAccount.InvalidPolicy.selector);
+        factory.createAccountWithAgent(stranger, expiry, 50, 500e6, 0); // 0157: a budget is required
     }
 
     function test_setAgent_forwardsGas_andRevertsIfTheKeyRefusesIt() public {

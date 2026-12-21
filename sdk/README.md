@@ -163,7 +163,8 @@ coming back from closes does not refill the budget, so it bounds what an agent c
 
 With no gas for the owner, one signature does the same set-up (v3.3). Read `nonces(owner)` on the factory, build
 the message with `agentSetupMessage(params)` (`chainId`, `factory`, `owner`, `agent`, `expiry`, `maxLeverage`,
-`maxMargin`, `nonce`, `deadline`), and have the owner sign it with `personal_sign` on any network. Its lines:
+`maxMargin`, `perDay`, `nonce`, `deadline`; `perDay`, the key's daily margin budget, must be above 0 and the
+builders refuse 0), and have the owner sign it with `personal_sign` on any network. Its lines:
 
 ```
 Dry Powder
@@ -173,6 +174,7 @@ Network: Arc Testnet (chain 5042002), Practice: test money
 Factory: 0x…
 Key: 0x…
 Up to 50x and 500 USDC an order
+Daily budget: 1000 USDC
 Until 2025-10-16 08:53 UTC
 Signature valid until 2025-10-09 09:23 UTC
 
@@ -180,7 +182,7 @@ Approval 0x… (agentSetupHash)
 ```
 
 The network line is `agentSetupNetwork(chainId)`: "Arc mainnet (chain 5042), Live: real USDC" on mainnet. Anyone may
-then send `createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, deadline, signature)` on the
+then send `createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, perDay, deadline, signature)` on the
 factory (`agentAccountFactoryAbi`), paying the gas and any `msg.value` for the key. Each signature works once, until
 its deadline, which may be at most `AGENT_SETUP_MAX_WINDOW` (an hour) ahead when it is sent (`SignatureExpired`,
 `DeadlineTooFar`, else `InvalidSignature`). Revoking any key cancels the owner's signed set-ups that were not sent. The app sends it through the venue's set-up relay

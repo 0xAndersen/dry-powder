@@ -27,7 +27,7 @@ library SetupSpec {
         );
     }
 
-    /// @dev The message for a set-up with this key and policy on `factory` (chain `chainId`), whose signature lasts
+    /// @dev The message for a set-up with this key, policy and daily budget on `factory` (chain `chainId`), whose signature lasts
     ///      until `deadline` and whose {AgentAccountFactory.setupHash} is `hash`.
     function message(
         uint256 chainId,
@@ -36,6 +36,7 @@ library SetupSpec {
         uint64 expiry,
         uint16 maxLeverage,
         uint128 maxMargin,
+        uint128 perDay,
         uint256 deadline,
         bytes32 hash
     ) internal pure returns (bytes memory) {
@@ -47,6 +48,7 @@ library SetupSpec {
                 string.concat(
                     "Up to ", vm.toString(uint256(maxLeverage)), "x and ", usdc(maxMargin), " USDC an order\n"
                 ),
+                string.concat("Daily budget: ", usdc(perDay), " USDC\n"),
                 string.concat("Until ", utcMinute(expiry), " UTC\n"),
                 string.concat("Signature valid until ", utcMinute(deadline), " UTC\n"),
                 "\n",

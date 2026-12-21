@@ -62,6 +62,13 @@ Findings of the contract audit (AUD-C-*) and the security review (SEC-*), fixed 
   still exits, and the rest stays in the account (`RefundKept`; on Arc it is USDC the owner can withdraw). Tests:
   `AgentAccount.t.sol` (`test_audC7_*`).
 
+- **A key and its daily budget are set together (0155, 0157).** `setAgentWithBudget(agent, expiry, maxLeverage,
+  maxMargin, perDay)` (owner, payable, all or nothing: the budget is written before the key is approved and paid);
+  the factory's `createAccountWithAgent(…, perDay)` and `createAccountWithAgentBySig(…, perDay, deadline, sig)`
+  set both atomically and refuse a zero budget, and the signed message shows `Daily budget: <perDay> USDC` (the
+  type hash binds `uint128 perDay`). A key set up through the factory can therefore never trade without a daily
+  cap on what it commits. Tests: `AgentAccount.t.sol`, `AgentAccountBySig.t.sol`, the vectors.
+
 ## Position management (v3.1)
 
 v3.1 lets a position change after it opens: add to it, close part of it, add margin, sized take-profit and

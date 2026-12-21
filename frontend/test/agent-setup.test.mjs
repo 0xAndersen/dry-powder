@@ -20,13 +20,14 @@ const paramsOf = (v) => ({
   expiry: BigInt(v.expiry),
   maxLeverage: v.maxLeverage,
   maxMargin: BigInt(v.maxMargin),
+  perDay: BigInt(v.perDay),
   nonce: BigInt(v.nonce),
   deadline: BigInt(v.deadline),
 });
 
 /** The layout AgentAccountFactory.setupMessage documents: the text, the key, the policy, a blank line, the hash. */
 const LAYOUT =
-  /^Dry Powder\nLet this trading key trade for you\. It can never withdraw\.\n\nNetwork: (Arc mainnet \(chain 5042\), Live: real USDC|Arc Testnet \(chain 5042002\), Practice: test money|a local test chain \(chain 31337\), Practice: test money|chain [0-9]+)\nFactory: 0x[0-9a-f]{40}\nKey: 0x[0-9a-f]{40}\nUp to [1-9][0-9]*x and (0|[1-9][0-9]*)(\.[0-9]{0,5}[1-9])? USDC an order\nUntil [1-9][0-9]{3,}-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9] UTC\nSignature valid until [0-9]{4,}-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9] UTC\n\nApproval 0x[0-9a-f]{64}$/;
+  /^Dry Powder\nLet this trading key trade for you\. It can never withdraw\.\n\nNetwork: (Arc mainnet \(chain 5042\), Live: real USDC|Arc Testnet \(chain 5042002\), Practice: test money|a local test chain \(chain 31337\), Practice: test money|chain [0-9]+)\nFactory: 0x[0-9a-f]{40}\nKey: 0x[0-9a-f]{40}\nUp to [1-9][0-9]*x and (0|[1-9][0-9]*)(\.[0-9]{0,5}[1-9])? USDC an order\nDaily budget: (0|[1-9][0-9]*)(\.[0-9]{0,5}[1-9])? USDC\nUntil [1-9][0-9]{3,}-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9] UTC\nSignature valid until [0-9]{4,}-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9] UTC\n\nApproval 0x[0-9a-f]{64}$/;
 
 test("the type hash and the text are the factory's", () => {
   assert.equal(AGENT_SETUP_TYPEHASH, fixture.typehash);
@@ -75,7 +76,7 @@ test("margins, times and keys read as the factory writes them", () => {
   assert.equal(margin(100_000n), "Up to 50x and 0.1 USDC an order");
   assert.equal(margin(1_010_000n), "Up to 50x and 1.01 USDC an order");
   assert.equal(margin(2n ** 128n - 1n), "Up to 50x and 340282366920938463463374607431768.211455 USDC an order");
-  const until = (expiry) => lines({ expiry })[7];
+  const until = (expiry) => lines({ expiry })[8];
   assert.equal(until(0n), "Until 1970-01-01 00:00 UTC");
   assert.equal(until(59), "Until 1970-01-01 00:00 UTC");
   assert.equal(until(951_782_400n), "Until 2000-02-29 00:00 UTC");
@@ -114,14 +115,14 @@ test("any time reads as JavaScript's date of that minute, any margin as its digi
     const decimals = digits.slice(-6).replace(/0+$/, "");
     const usdc = decimals ? `${digits.slice(0, -6)}.${decimals}` : digits.slice(0, -6);
     const lines = agentSetupMessage({ ...p, expiry, maxMargin }).split("\n");
-    assert.equal(lines[7], `Until ${date} UTC`, `expiry ${expiry}`);
+    assert.equal(lines[8], `Until ${date} UTC`, `expiry ${expiry}`);
     assert.equal(lines[6], `Up to 50x and ${usdc} USDC an order`, `maxMargin ${maxMargin}`);
   }
 });
 
 test("values the contract cannot take are refused", () => {
   const p = paramsOf(fixture.vectors[0]);
-  for (const bad of [{ maxLeverage: 65_536 }, { expiry: 2n ** 64n }, { maxMargin: -1n }, { deadline: 1.5 }]) {
+  for (const bad of [{ maxLeverage: 65_536 }, { expiry: 2n ** 64n }, { maxMargin: -1n }, { perDay: 0n }, { deadline: 1.5 }]) {
     assert.throws(() => agentSetupHash({ ...p, ...bad }), RangeError);
     assert.throws(() => agentSetupMessage({ ...p, ...bad }), RangeError);
   }
@@ -135,5 +136,6 @@ test("the message names the network and the factory, and when the signature stop
   assert.equal(lines({ chainId: 31337 })[3], "Network: a local test chain (chain 31337), Practice: test money");
   assert.equal(lines({ chainId: 1 })[3], "Network: chain 1");
   assert.equal(lines({})[4], `Factory: ${p.factory.toLowerCase()}`);
-  assert.equal(lines({ deadline: 1_794_441_599n })[8], "Signature valid until 2026-11-11 23:59 UTC");
+  assert.equal(lines({ deadline: 1_794_441_599n })[9], "Signature valid until 2026-11-11 23:59 UTC");
+  assert.equal(lines({ perDay: 2_500_500_000n })[7], "Daily budget: 2500.5 USDC");
 });

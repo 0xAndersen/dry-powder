@@ -173,18 +173,27 @@ contract AgentAccount is Multicall {
     ///         first agent are set up in one transaction ({AgentAccountFactory.createAccountWithAgent}). Afterwards
     ///         only the owner sets policies: directly, or by signing a set-up the factory relays
     ///         ({setAgentFromFactory}).
-    function initAgent(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin) external payable {
+    function initAgent(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin, uint128 perDay)
+        external
+        payable
+    {
         if (msg.sender != _deployer || !_initOpen) revert NotOwner();
         _initOpen = false;
+        _setBudget(agent, perDay);
         _setAgent(agent, expiry, maxLeverage, maxMargin);
     }
 
     /// @notice {setAgent} on the owner's behalf, callable only by the factory that deployed this account, at any
     ///         time. The factory calls it only for a set-up the owner signed, after checking the signature, its
     ///         deadline and the owner's nonce ({AgentAccountFactory.createAccountWithAgentBySig}). The policy is
-    ///         validated as {setAgent} validates it, and `msg.value` is forwarded to `agent` as gas.
-    function setAgentFromFactory(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin) external payable {
+    ///         validated as {setAgent} validates it, with its daily budget as {setAgentWithBudget} sets it, and
+    ///         `msg.value` is forwarded to `agent` as gas.
+    function setAgentFromFactory(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin, uint128 perDay)
+        external
+        payable
+    {
         if (msg.sender != _deployer) revert NotFactory();
+        _setBudget(agent, perDay);
         _setAgent(agent, expiry, maxLeverage, maxMargin);
     }
 
@@ -423,7 +432,7 @@ contract AgentAccount is Multicall {
 contract AgentAccountFactory {
     /// @notice keccak256 of the set-up's type string, the first word {setupHash} hashes.
     bytes32 public constant SETUP_TYPEHASH = keccak256(
-        "DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint256 nonce,uint256 deadline)"
+        "DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint128 perDay,uint256 nonce,uint256 deadline)"
     );
     /// @dev The lines every set-up message starts with; {setupMessage} follows them with the network, the factory,
     ///      the key, its policy, the signature's deadline and the set-up's hash.
@@ -487,23 +496,24 @@ contract AgentAccountFactory {
     }
 
     /// @notice Creates the caller's account (at the address `createAccount(msg.sender)` would give it) with
-    ///         `agent` already approved under the given policy, and forwards `msg.value` to `agent` as gas: the
-    ///         whole set-up of a session key in one transaction. The policy is validated as {AgentAccount.setAgent}
-    ///         validates it.
-    function createAccountWithAgent(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin)
+    ///         `agent` already approved under the given policy and daily budget, and forwards `msg.value` to `agent`
+    ///         as gas: the whole set-up of a session key in one transaction. The policy is validated as
+    ///         {AgentAccount.setAgent} validates it; `perDay` (6-decimal USDC of margin per UTC day) must be above 0
+    ///         (`InvalidPolicy`).
+    function createAccountWithAgent(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin, uint128 perDay)
         external
         payable
         returns (address account)
     {
         account = _create(msg.sender);
-        AgentAccount(account).initAgent{value: msg.value}(agent, expiry, maxLeverage, maxMargin);
+        AgentAccount(account).initAgent{value: msg.value}(agent, expiry, maxLeverage, maxMargin, perDay);
     }
 
     /// @notice Sets up a trading key from one signature of `owner`, sent by anyone (a relayer) who pays the gas:
     ///         checks the signature and its deadline, uses the owner's nonce, creates the owner's account unless it
     ///         exists (also when someone else created it, or it has agents already), approves `agent` under the
-    ///         policy, validated as {AgentAccount.setAgent} validates it, and forwards `msg.value` to `agent` as
-    ///         gas. Nothing moves from the owner; the key can trade the account, never withdraw from it.
+    ///         policy, validated as {AgentAccount.setAgent} validates it, with its daily budget (above 0), and forwards
+    ///         `msg.value` to `agent` as gas. Nothing moves from the owner; the key can trade the account, never withdraw from it.
     /// @param owner The wallet that owns the account and signed {setupMessage} for these parameters, its current
     ///        {nonces} entry and `deadline`, with `personal_sign` (EIP-191). A wallet that is a contract is asked
     ///        through ERC-1271.
@@ -511,6 +521,7 @@ contract AgentAccountFactory {
     /// @param expiry Unix time the approval ends; the message shows the UTC minute it falls in.
     /// @param maxLeverage Largest leverage the key may open, in whole multiples; the message shows it.
     /// @param maxMargin Largest margin per call, in 6-decimal USDC; the message shows it in USDC.
+    /// @param perDay Most margin the key may commit per UTC day, in 6-decimal USDC, above 0; the message shows it.
     /// @param deadline Last Unix time the signature may be used, at most {MAX_SETUP_WINDOW} after the relay; the
     ///        message shows the UTC minute it falls in.
     /// @param signature The owner's signature: 65 bytes `r, s, v` for a key, whatever its ERC-1271 check takes
@@ -522,6 +533,7 @@ contract AgentAccountFactory {
         uint64 expiry,
         uint16 maxLeverage,
         uint128 maxMargin,
+        uint128 perDay,
         uint256 deadline,
         bytes calldata signature
     ) external payable returns (address account) {
@@ -531,7 +543,7 @@ contract AgentAccountFactory {
         }
         uint256 nonce = nonces[owner];
         bytes32 digest = MessageHashUtils.toEthSignedMessageHash(
-            setupMessage(owner, agent, expiry, maxLeverage, maxMargin, nonce, deadline)
+            setupMessage(owner, agent, expiry, maxLeverage, maxMargin, perDay, nonce, deadline)
         );
         if (!_signedBy(owner, digest, signature)) revert InvalidSignature();
         nonces[owner] = nonce + 1;
@@ -539,7 +551,7 @@ contract AgentAccountFactory {
         account = accountOf[owner];
         if (account == address(0)) account = _create(owner);
         emit AgentSetBySig(owner, account, agent, msg.sender, nonce);
-        AgentAccount(account).setAgentFromFactory{value: msg.value}(agent, expiry, maxLeverage, maxMargin);
+        AgentAccount(account).setAgentFromFactory{value: msg.value}(agent, expiry, maxLeverage, maxMargin, perDay);
     }
 
     /// @notice The hash that ends a set-up message: keccak256 of the ABI encoding of {SETUP_TYPEHASH}, this chain's
@@ -550,6 +562,7 @@ contract AgentAccountFactory {
         uint64 expiry,
         uint16 maxLeverage,
         uint128 maxMargin,
+        uint128 perDay,
         uint256 nonce,
         uint256 deadline
     ) public view returns (bytes32) {
@@ -563,6 +576,7 @@ contract AgentAccountFactory {
                 expiry,
                 maxLeverage,
                 maxMargin,
+                perDay,
                 nonce,
                 deadline
             )
@@ -570,7 +584,7 @@ contract AgentAccountFactory {
     }
 
     /// @notice The exact bytes `owner` signs with `personal_sign` (EIP-191) to approve `agent`. A wallet shows them as
-    ///         they are, so they say what is approved and where, in eleven lines joined by "\n" (no newline at the
+    ///         they are, so they say what is approved and where, in twelve lines joined by "\n" (no newline at the
     ///         end):
     ///
     ///             Dry Powder
@@ -580,14 +594,15 @@ contract AgentAccountFactory {
     ///             Factory: <this factory>
     ///             Key: <agent>
     ///             Up to <maxLeverage>x and <maxMargin> USDC an order
+    ///             Daily budget: <perDay> USDC
     ///             Until <expiry> UTC
     ///             Signature valid until <deadline> UTC
     ///
     ///             Approval <setupHash>
     ///
     ///         The network is {networkName} of this chain; the factory and `agent` are 0x and 40 lowercase hex
-    ///         digits; `maxLeverage` is in base 10; `maxMargin` is in whole USDC, with a fraction only when it is not
-    ///         zero and without trailing zeros (1000000000 is "1000", 1500000 is "1.5", 1 is "0.000001"); `expiry`
+    ///         digits; `maxLeverage` is in base 10; `maxMargin` and `perDay` are in whole USDC, with a fraction only
+    ///         when it is not zero and without trailing zeros (1000000000 is "1000", 1500000 is "1.5", 1 is "0.000001"); `expiry`
     ///         and `deadline` are the UTC minute they fall in, "YYYY-MM-DD HH:MM", the year in full after 9999
     ///         ({TextFormat}); {setupHash} is 0x and 64 lowercase hex digits. The hash comes last and binds every
     ///         parameter, also those the text leaves out: the owner (who signs) and the nonce. Apps and relayers can
@@ -598,10 +613,11 @@ contract AgentAccountFactory {
         uint64 expiry,
         uint16 maxLeverage,
         uint128 maxMargin,
+        uint128 perDay,
         uint256 nonce,
         uint256 deadline
     ) public view returns (bytes memory) {
-        bytes32 hash = setupHash(owner, agent, expiry, maxLeverage, maxMargin, nonce, deadline);
+        bytes32 hash = setupHash(owner, agent, expiry, maxLeverage, maxMargin, perDay, nonce, deadline);
         bytes memory where = bytes.concat(
             SETUP_TEXT,
             "Network: ",
@@ -617,7 +633,9 @@ contract AgentAccountFactory {
             bytes(Strings.toString(maxLeverage)),
             "x and ",
             bytes(TextFormat.usdc(maxMargin)),
-            " USDC an order\nUntil ",
+            " USDC an order\nDaily budget: ",
+            bytes(TextFormat.usdc(perDay)),
+            " USDC\nUntil ",
             bytes(TextFormat.utcMinute(expiry)),
             " UTC\nSignature valid until ",
             bytes(TextFormat.utcMinute(deadline)),
