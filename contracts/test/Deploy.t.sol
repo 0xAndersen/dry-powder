@@ -182,6 +182,7 @@ contract DeployTest is Test {
         _assertWiring(d);
         assertEq(d.vault.withdrawLockPeriod(), 1 hours);
         assertEq(d.vault.epochLength(), 1 days);
+        assertEq(d.vault.syncMaxAge(), 1 hours, "test chain: sync LP calls on an hour-old mark");
         assertEq(d.rewardToken.streamPeriod(), 1 days);
         assertEq(d.engine.owner(), DEFAULT_SENDER);
         assertEq(d.engine.pendingOwner(), address(0));
@@ -245,6 +246,7 @@ contract DeployTest is Test {
         d = script.run();
         assertEq(d.pyth, otherPyth);
         _assertWiring(d);
+        assertEq(d.vault.syncMaxAge(), 0, "elsewhere the mainnet default stays");
         vm.setEnv("PYTH_ADDRESS", vm.toString(address(0)));
 
         // ── Publisher mode needs no Pyth at all, on any chain ──

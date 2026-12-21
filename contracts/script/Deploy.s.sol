@@ -174,6 +174,7 @@ contract Deploy is Script {
         // Price staleness window. The engine's built-in 3s suits keeper-submitted transactions; a person
         // approving in a browser wallet needs longer, at the cost of a wider stale-price window (SECURITY.md).
         d.engine.setRiskParams(vm.envOr("MAX_PRICE_AGE_SECONDS", uint256(10)), 50, 30_000, 5e6);
+        _setMarkRules(d);
 
         if (owner != deployer) d.engine.transferOwnership(owner);
         vm.stopBroadcast();
@@ -294,6 +295,13 @@ contract Deploy is Script {
     function oneBand(uint16 maxLeverage) public pure returns (LeverageBand[] memory b) {
         b = new LeverageBand[](1);
         b[0] = LeverageBand(maxLeverage, 9000, 2000, 0);
+    }
+
+    /// @dev Test chains only: the vault's sync LP calls work on a mark up to an hour old, so practice LPs are not
+    ///      sent through the request queue while a test feed idles. Mainnet keeps the contract's defaults (sync only
+    ///      on a mark published this second; queued exits time out after an hour), docs/decisions/0151.
+    function _setMarkRules(Deployment memory d) internal {
+        if (block.chainid == ARC_TESTNET_CHAIN_ID || block.chainid == 31337) d.vault.setMarkRules(1 hours, 1 hours);
     }
 
     /// @dev Test collateral only: mints `amount` (TestUSDC caps each mint at 1,000,000) and deposits it as the house.

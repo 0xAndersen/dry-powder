@@ -96,6 +96,8 @@ abstract contract Base is Test {
         engine.addMarket(JPY, _cfg("JPY-USD", JPY, bytes32(0), true, 0));
         engine.addMarket(ETHBTC, _cfg("ETH-BTC", ETH, BTC, false, 0));
         engine.addMarket(FUT, _cfg("BTC-USD-FUT", BTC, bytes32(0), false, EXPIRY));
+        // As the deploy script does on test chains: sync LP calls on a mark up to an hour old (mainnet: 0).
+        vault.setMarkRules(1 hours, 1 hours);
         vm.stopPrank();
 
         _fund(lp, 5_000_000e6);

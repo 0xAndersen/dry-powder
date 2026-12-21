@@ -28,6 +28,20 @@ to drain the vault:
   leaves 10% of margin as the buffer for the keeper's delay. On testnet the publisher is trusted (below).
 - Tests: `contracts/test/HighLeverage.t.sol`.
 
+## Mainnet readiness: the vault and agent accounts (December 2026)
+
+Findings of the contract audit (AUD-C-*) and the security review (SEC-*), fixed with one decision record each in
+`docs/decisions/`.
+
+- **LP entries and exits on a current mark (AUD-C-3, 0151).** The vault's sync ERC-4626 calls (deposit, mint,
+  withdraw, redeem) work only while every market with open interest has a usable price no older than `syncMaxAge`
+  (`syncOpen()`; mainnet default 0, test chains an hour through `setMarkRules`); otherwise their `max*` views
+  return 0. LPs then queue (`requestDeposit`, `requestRedeem`; `cancelDeposit`, `cancelRedeem` at any time) and
+  anyone calls `settle(accounts, priceUpdate)`, which pushes the price and settles requests from earlier blocks on
+  prices published after them: entry at the higher of realised and marked value, exit at the lower. A redeemer
+  that refuses USDC waits without blocking the batch. Tests: `VaultRequests.t.sol`, with an invariant suite on
+  the queue's books.
+
 ## Position management (v3.1)
 
 v3.1 lets a position change after it opens: add to it, close part of it, add margin, sized take-profit and

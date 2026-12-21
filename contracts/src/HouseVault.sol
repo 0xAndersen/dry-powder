@@ -6,10 +6,15 @@ import {ERC4626} from "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.so
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
+import {IPyth} from "@pythnetwork/pyth-sdk-solidity/IPyth.sol";
 
 import {IHouseVault} from "./interfaces/IHouseVault.sol";
 import {IPerpEngine} from "./interfaces/IPerpEngine.sol";
 import {IRewardToken} from "./interfaces/IRewardToken.sol";
+import {IVaultEngine} from "./interfaces/IVaultEngine.sol";
+import {PythOracle} from "./PythOracle.sol";
+import {Market, OraclePrice, PriceStatus} from "./Types.sol";
 
 /// @title HouseVault
 /// @notice ERC-4626 USDC vault that is the counterparty to every trade on PerpEngine. Trader losses and fees
@@ -26,6 +31,11 @@ import {IRewardToken} from "./interfaces/IRewardToken.sol";
 ///    deposits buy in at the HIGHER of realised and marked value, withdrawals cash out at the LOWER. Nobody
 ///    can therefore deposit just before a loss is realised, or leave just before a winner is paid.
 ///  - `totalAssets()` reports the lower (exit) value.
+///  - Those values are only as good as the prices behind the mark. The ERC-4626 calls that settle at once
+///    (deposit, mint, withdraw, redeem) work only while every market with open interest has a usable price no
+///    older than `syncMaxAge` ({syncOpen}); otherwise their `max*` views return 0 and LPs queue instead
+///    ({requestDeposit}, {requestRedeem}). Anyone settles queued requests ({settle}), pushing a price, on a mark
+///    made of prices published after each request: nobody enters or leaves on a price they already knew.
 ///
 /// @dev Staker yield
 ///  Once per epoch anyone may call {settleEpoch}. If the exit value per share is above its previous high-water
@@ -74,12 +84,54 @@ contract HouseVault is ERC4626, IHouseVault {
     /// @notice Timestamp after which `account` may withdraw or transfer its shares.
     mapping(address account => uint256) public withdrawUnlockTime;
 
+    /// @notice Most `syncMaxAge` may be.
+    uint256 public constant MAX_SYNC_MAX_AGE = 1 days;
+    /// @notice Bounds of `requestTimeout`.
+    uint256 public constant MIN_REQUEST_TIMEOUT = 5 minutes;
+    uint256 public constant MAX_REQUEST_TIMEOUT = 1 days;
+
+    /// @notice Oldest a price behind the mark may be for the sync ERC-4626 calls to work (0: published this
+    ///         second, which in practice closes them while any market has open interest; the mainnet default).
+    uint32 public syncMaxAge;
+    /// @notice After this long a queued exit may settle without a fully current mark, at the conservative value.
+    uint32 public requestTimeout = 1 hours;
+
+    /// @notice A queued deposit: USDC held by the vault (outside the house balance) until it settles.
+    struct DepositRequest {
+        uint128 assets;
+        uint64 at;
+        uint64 blockNumber;
+    }
+
+    /// @notice A queued exit: shares held by the vault until they are redeemed.
+    struct RedeemRequest {
+        uint128 shares;
+        uint64 at;
+        uint64 blockNumber;
+    }
+
+    mapping(address account => DepositRequest) public depositRequests;
+    mapping(address account => RedeemRequest) public redeemRequests;
+    /// @dev USDC held for queued deposits.
+    uint256 internal _pendingDeposits;
+    /// @notice Shares held for queued exits.
+    uint256 public pendingRedeemShares;
+
     event TraderLossReceived(address indexed trader, uint256 amount);
     event FeesReceived(uint256 amount);
     event TraderProfitPaid(address indexed trader, uint256 requested, uint256 paid);
     event PayoutShortfall(address indexed trader, uint256 shortfall);
     event EpochSettled(uint256 profit, uint256 toStakers, uint256 highWaterMark);
     event StakerYieldPaid(address indexed to, uint256 amount);
+    event MarkRulesSet(uint32 syncMaxAge, uint32 requestTimeout);
+    event DepositRequested(address indexed account, uint256 assets, uint256 pending);
+    event RedeemRequested(address indexed account, uint256 shares, uint256 pending);
+    event DepositCancelled(address indexed account, uint256 assets);
+    event RedeemCancelled(address indexed account, uint256 shares);
+    event DepositSettled(address indexed account, uint256 assets, uint256 shares);
+    event RedeemSettled(address indexed account, uint256 shares, uint256 assets, bool onTimeout);
+    /// @notice The redeemer's address refused the USDC (a token blocklist, say): its exit stays queued.
+    event RedeemWaiting(address indexed account);
 
     error ZeroAddress();
     error OnlyEngine();
@@ -87,9 +139,22 @@ contract HouseVault is ERC4626, IHouseVault {
     error ReceiverMustBeCaller();
     error SharesLocked(uint256 unlockTime);
     error EpochNotOver(uint256 nextSettlement);
+    error NotOwner();
+    error InvalidMarkRules();
+    error ZeroAmount();
+    error NoRequest();
+    error OnlySelf();
+    error InsufficientFee();
+    error RefundFailed();
 
     modifier onlyEngine() {
         if (msg.sender != engine) revert OnlyEngine();
+        _;
+    }
+
+    /// @dev The engine's owner (the venue's governance) administers the vault too.
+    modifier onlyOwner() {
+        if (msg.sender != IVaultEngine(engine).owner()) revert NotOwner();
         _;
     }
 
@@ -144,14 +209,26 @@ contract HouseVault is ERC4626, IHouseVault {
     }
 
     /// @inheritdoc ERC4626
+    /// @dev 0 while the mark is not current ({syncOpen}): queue with {requestDeposit}.
+    function maxDeposit(address receiver) public view override returns (uint256) {
+        return syncOpen() ? super.maxDeposit(receiver) : 0;
+    }
+
+    /// @inheritdoc ERC4626
+    function maxMint(address receiver) public view override returns (uint256) {
+        return syncOpen() ? super.maxMint(receiver) : 0;
+    }
+
+    /// @inheritdoc ERC4626
+    /// @dev 0 while the mark is not current ({syncOpen}): queue with {requestRedeem}.
     function maxWithdraw(address owner) public view override returns (uint256) {
-        if (block.timestamp < withdrawUnlockTime[owner]) return 0;
+        if (block.timestamp < withdrawUnlockTime[owner] || !syncOpen()) return 0;
         return Math.min(super.maxWithdraw(owner), freeLiquidity());
     }
 
     /// @inheritdoc ERC4626
     function maxRedeem(address owner) public view override returns (uint256) {
-        if (block.timestamp < withdrawUnlockTime[owner]) return 0;
+        if (block.timestamp < withdrawUnlockTime[owner] || !syncOpen()) return 0;
         return Math.min(balanceOf(owner), _convertToShares(freeLiquidity(), Math.Rounding.Ceil));
     }
 
@@ -190,6 +267,11 @@ contract HouseVault is ERC4626, IHouseVault {
         totalHouseBalance += assets;
         withdrawUnlockTime[receiver] = block.timestamp + withdrawLockPeriod;
         super._deposit(caller, receiver, assets, shares);
+        _raiseMark(assets, shares);
+    }
+
+    /// @dev Blends the high-water mark with the price `shares` were just issued at (see {_deposit}).
+    function _raiseMark(uint256 assets, uint256 shares) private {
         if (shares != 0) {
             uint256 mark = highWaterMark;
             uint256 paid = Math.mulDiv(assets, HWM_PRECISION, shares);
@@ -212,6 +294,174 @@ contract HouseVault is ERC4626, IHouseVault {
             if (block.timestamp < unlockTime) revert SharesLocked(unlockTime);
         }
         super._update(from, to, value);
+    }
+
+    // ───────────────────────────── Mark rules and queued requests ─────────────────────────────
+
+    /// @notice Sets how current the mark must be: `syncMaxAge_` (0 to 1 day) for the sync ERC-4626 calls, and
+    ///         `requestTimeout_` (5 minutes to 1 day) before a queued exit may settle without a current mark.
+    ///         The venue's owner only.
+    function setMarkRules(uint32 syncMaxAge_, uint32 requestTimeout_) external onlyOwner {
+        if (
+            syncMaxAge_ > MAX_SYNC_MAX_AGE || requestTimeout_ < MIN_REQUEST_TIMEOUT
+                || requestTimeout_ > MAX_REQUEST_TIMEOUT
+        ) revert InvalidMarkRules();
+        syncMaxAge = syncMaxAge_;
+        requestTimeout = requestTimeout_;
+        emit MarkRulesSet(syncMaxAge_, requestTimeout_);
+    }
+
+    /// @notice USDC held for queued deposits (not part of the house balance until they settle).
+    function pendingDeposits() external view returns (uint256) {
+        return _pendingDeposits;
+    }
+
+    /// @notice Whether the sync ERC-4626 calls work now: every market with open interest has a usable price no
+    ///         older than `syncMaxAge`.
+    function syncOpen() public view returns (bool) {
+        (bool usable, uint256 oldest) = _markStatus();
+        return usable && block.timestamp - oldest <= syncMaxAge;
+    }
+
+    /// @notice Queues a deposit of `assets` USDC (approve first) for the caller, added to any already queued.
+    ///         It settles at the next {settle} on a mark priced after this request, at the entry value.
+    function requestDeposit(uint256 assets) external {
+        if (assets == 0) revert ZeroAmount();
+        DepositRequest storage r = depositRequests[msg.sender];
+        uint256 total = r.assets + assets;
+        r.assets = SafeCast.toUint128(total);
+        r.at = uint64(block.timestamp);
+        r.blockNumber = uint64(block.number);
+        _pendingDeposits += assets;
+        emit DepositRequested(msg.sender, assets, total);
+        IERC20(asset()).safeTransferFrom(msg.sender, address(this), assets);
+    }
+
+    /// @notice Queues an exit of `shares` for the caller (they move to the vault until settled), added to any
+    ///         already queued. Locked shares cannot be queued. It settles at the next {settle} on a mark priced
+    ///         after this request, at the exit value.
+    function requestRedeem(uint256 shares) external {
+        if (shares == 0) revert ZeroAmount();
+        RedeemRequest storage r = redeemRequests[msg.sender];
+        uint256 total = r.shares + shares;
+        r.shares = SafeCast.toUint128(total);
+        r.at = uint64(block.timestamp);
+        r.blockNumber = uint64(block.number);
+        pendingRedeemShares += shares;
+        _transfer(msg.sender, address(this), shares);
+        emit RedeemRequested(msg.sender, shares, total);
+    }
+
+    /// @notice Takes back the caller's whole queued deposit.
+    function cancelDeposit() external {
+        uint256 assets = depositRequests[msg.sender].assets;
+        if (assets == 0) revert NoRequest();
+        delete depositRequests[msg.sender];
+        _pendingDeposits -= assets;
+        emit DepositCancelled(msg.sender, assets);
+        IERC20(asset()).safeTransfer(msg.sender, assets);
+    }
+
+    /// @notice Takes back the caller's whole queued exit (the shares return).
+    function cancelRedeem() external {
+        uint256 shares = redeemRequests[msg.sender].shares;
+        if (shares == 0) revert NoRequest();
+        delete redeemRequests[msg.sender];
+        pendingRedeemShares -= shares;
+        _transfer(address(this), msg.sender, shares);
+        emit RedeemCancelled(msg.sender, shares);
+    }
+
+    /// @notice Settles the queued requests of `accounts` that can settle now, after pushing `priceUpdate` to Pyth
+    ///         (its fee from `msg.value`, the rest refunded). Anyone may call. A request settles once it is from an
+    ///         earlier block and every market with open interest has a usable price published after it (and no
+    ///         older than the engine's `maxPriceAge`, or `syncMaxAge` if longer): deposits at the entry value, exits
+    ///         at the exit value. An exit may also settle once it has waited `requestTimeout`. An exit larger than
+    ///         the free liquidity waits, and one whose address refuses the USDC waits ({RedeemWaiting}) without
+    ///         stopping the others.
+    /// @return settled Requests settled.
+    function settle(address[] calldata accounts, bytes[] calldata priceUpdate)
+        external
+        payable
+        returns (uint256 settled)
+    {
+        uint256 fee;
+        if (priceUpdate.length != 0) {
+            IPyth pyth = IVaultEngine(engine).pyth();
+            fee = pyth.getUpdateFee(priceUpdate);
+            if (msg.value < fee) revert InsufficientFee();
+            pyth.updatePriceFeeds{value: fee}(priceUpdate);
+        }
+        (bool usable, uint256 oldest) = _markStatus();
+        uint256 maxAge = Math.max(syncMaxAge, IVaultEngine(engine).maxPriceAge());
+        bool fresh = usable && block.timestamp - oldest <= maxAge;
+        for (uint256 i; i < accounts.length; ++i) {
+            address account = accounts[i];
+            DepositRequest memory d = depositRequests[account];
+            if (d.assets != 0 && d.blockNumber < block.number && fresh && oldest > d.at) {
+                _settleDeposit(account, d.assets);
+                ++settled;
+            }
+            RedeemRequest memory r = redeemRequests[account];
+            if (r.shares == 0 || r.blockNumber >= block.number) continue;
+            bool current = fresh && oldest > r.at;
+            if (!current && block.timestamp < uint256(r.at) + requestTimeout) continue;
+            uint256 assets = _convertToAssets(r.shares, Math.Rounding.Floor);
+            if (assets > freeLiquidity()) continue;
+            try this.payRedeem(account, r.shares, assets, !current) {
+                ++settled;
+            } catch {
+                emit RedeemWaiting(account);
+            }
+        }
+        if (msg.value > fee) {
+            (bool ok,) = msg.sender.call{value: msg.value - fee}("");
+            if (!ok) revert RefundFailed();
+        }
+    }
+
+    /// @dev Part of {settle}, called on itself so that an exit whose USDC transfer fails is undone alone.
+    function payRedeem(address account, uint256 shares, uint256 assets, bool onTimeout) external {
+        if (msg.sender != address(this)) revert OnlySelf();
+        delete redeemRequests[account];
+        pendingRedeemShares -= shares;
+        totalHouseBalance -= assets;
+        _burn(address(this), shares);
+        emit Withdraw(account, account, account, assets, shares);
+        emit RedeemSettled(account, shares, assets, onTimeout);
+        IERC20(asset()).safeTransfer(account, assets);
+    }
+
+    function _settleDeposit(address account, uint256 assets) private {
+        uint256 shares = _convertToShares(assets, Math.Rounding.Floor);
+        delete depositRequests[account];
+        _pendingDeposits -= assets;
+        totalHouseBalance += assets;
+        withdrawUnlockTime[account] = block.timestamp + withdrawLockPeriod;
+        _mint(account, shares);
+        _raiseMark(assets, shares);
+        emit Deposit(account, account, assets, shares);
+        emit DepositSettled(account, assets, shares);
+    }
+
+    /// @dev Whether every market with open interest has a usable price (a settled dated market always has), and
+    ///      the oldest publish time among them (now when none has open interest).
+    function _markStatus() internal view returns (bool usable, uint256 oldest) {
+        IVaultEngine e = IVaultEngine(engine);
+        bytes32[] memory ids = e.getMarketIds();
+        oldest = block.timestamp;
+        if (ids.length == 0) return (true, oldest);
+        PythOracle oracle = e.oracle();
+        uint256 maxConf = e.maxConfBps();
+        for (uint256 i; i < ids.length; ++i) {
+            Market memory m = e.getMarket(ids[i]);
+            if ((m.longOi == 0 && m.shortOi == 0) || m.settlementPrice != 0) continue;
+            (PriceStatus status, OraclePrice memory px) =
+                oracle.peek(m.feedId, m.quoteFeedId, m.invert, type(uint256).max, maxConf);
+            if (status != PriceStatus.Ok) return (false, 0);
+            if (px.publishTime < oldest) oldest = px.publishTime;
+        }
+        return (true, oldest);
     }
 
     // ───────────────────────────── Staker yield ─────────────────────────────
