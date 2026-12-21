@@ -69,6 +69,14 @@ Findings of the contract audit (AUD-C-*) and the security review (SEC-*), fixed 
   type hash binds `uint128 perDay`). A key set up through the factory can therefore never trade without a daily
   cap on what it commits. Tests: `AgentAccount.t.sol`, `AgentAccountBySig.t.sol`, the vectors.
 
+- **The LP withdrawal reserve is each market's worst case, not its netted exposure (AUD-C-4, 0159).** A losing
+  side pays at most its margin, so a matched book is not riskless: a move that pays one side its capped exposure
+  liquidates the other for its margin long before (at 1000x, a 1% move). The reserve is now
+  max(long exposure - short margin, short exposure - long margin, 0) per market, still divided by `maxOiToNavBps`.
+  A gross reserve was rejected: it lets anyone freeze withdrawals for little (M-02); the worst side locks about
+  1.5 times a hedger's margin at 10x, against a loss the vault really carries. Tests: `Valuation.t.sol`,
+  `HouseVault.t.sol`, `Regressions.t.sol` (M-02, updated).
+
 ## Position management (v3.1)
 
 v3.1 lets a position change after it opens: add to it, close part of it, add margin, sized take-profit and
@@ -327,7 +335,7 @@ each high finding; the fixes turn them round into regression tests.
 | v1 finding | v1 outcome | v2 outcome (measured) |
 | --- | --- | --- |
 | H-01 hedged pair drains LPs through the staker share | attacker +9,450 per cycle | attacker -1,700 (fees), LPs +1,700; fuzzed over 4 cycles |
-| M-02 hedged open interest freezes withdrawals | < 3,001 of 1M withdrawable | reserve is on net skew: hedged 3M reserves 0 |
+| M-02 hedged open interest freezes withdrawals | < 3,001 of 1M withdrawable | reserve is on net skew: hedged 3M reserves 0 (readiness, AUD-C-4: on the worst side, 45,000 for that pair) |
 | M-03 LP exits before a winner closes | shortfall > 190,000, other LP wiped out | exit is at marked value; trader paid in full |
 | M-04 deposit just before a liquidation | newcomer takes > 90% | newcomer buys in at marked value; incumbents keep 90,865 of 98,000 |
 | M-05 blocklisted trader's position is immovable | close and stop revert | position closes; payout parked in `claimable` for the same address |

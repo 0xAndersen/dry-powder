@@ -436,16 +436,22 @@ contract PerpEngineExt is PerpEngineBase, IPerpEngine {
     // ───────────────────────────── Views ─────────────────────────────
 
     /// @inheritdoc IPerpEngine
-    /// @dev Reserves against net exposure (see `totalExposure`): a book whose sides can cost the vault the same at
-    ///      most needs no backing, so matched open interest cannot be used to lock LP withdrawals.
+    /// @dev Reserves against what each market can cost the vault on one price path: the side that wins takes at most
+    ///      its capped exposure (see `totalExposure`), the side that loses pays at most its margin, so a market's
+    ///      worst case is max(long exposure - short margin, short exposure - long margin, 0). Netting the two
+    ///      exposures instead treated a matched book as riskless, though a move that pays the winners their cap
+    ///      liquidates the losers for their margin long before (AUD-C-4, docs/decisions/0159). Matched open interest
+    ///      still reserves far less than gross: at 10x a hedged pair reserves 0.9 of one side's exposure, not 2.
     function reservedLiquidity() external view delegated returns (uint256) {
-        uint256 skew;
+        uint256 worst;
         uint256 n = _marketIds.length;
         for (uint256 i; i < n; ++i) {
             Market storage m = _markets[_marketIds[i]];
-            skew += _absDiff(_sideExposure(m.longOi, m.longMargin), _sideExposure(m.shortOi, m.shortMargin));
+            uint256 longWins = _subFloor(_sideExposure(m.longOi, m.longMargin), m.shortMargin);
+            uint256 shortWins = _subFloor(_sideExposure(m.shortOi, m.shortMargin), m.longMargin);
+            worst += Math.max(longWins, shortWins);
         }
-        return Math.mulDiv(skew, BPS, maxOiToNavBps, Math.Rounding.Ceil);
+        return Math.mulDiv(worst, BPS, maxOiToNavBps, Math.Rounding.Ceil);
     }
 
     /// @inheritdoc IPerpEngine

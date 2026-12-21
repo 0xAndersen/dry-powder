@@ -115,22 +115,26 @@ contract ValuationTest is Base {
         assertEq(engine.unrealizedTraderPnl(), 1_000e6); // the 1,000 he can actually be paid, not 10,000
     }
 
-    function test_reservedLiquidity_isOnNetSkewPerMarket() public {
+    /// @dev AUD-C-4: per market, the worst case on one price path: the winning side's capped exposure less the losing
+    ///      side's margin (what a loser pays at most).
+    function test_reservedLiquidity_isTheWorstSidePerMarket() public {
         _open(alice, BTC, true, 30_000e6, 300_000e6);
         assertEq(engine.reservedLiquidity(), 100_000e6);
         _open(bob, BTC, false, 10_000e6, 100_000e6);
-        assertEq(engine.reservedLiquidity(), 66_666_666_667); // 200k of skew / 3, rounded up
-        // Skew in different markets does not net: a BTC long is not hedged by an ETH short.
+        // Longs win 300k at most, the shorts pay 10k at most: 290k / 3, rounded up (netted it was 200k / 3).
+        assertEq(engine.reservedLiquidity(), 96_666_666_667);
+        // Different markets do not offset: a BTC long is not hedged by an ETH short.
         _open(carol, ETH, false, 15_000e6, 150_000e6);
-        assertEq(engine.reservedLiquidity(), 116_666_666_667);
+        assertEq(engine.reservedLiquidity(), 146_666_666_667);
         assertEq(engine.totalOpenInterest(), 550_000e6);
 
-        _open(carol, BTC, false, 20_000e6, 200_000e6); // BTC is now flat
-        assertEq(engine.reservedLiquidity(), 50_000e6);
+        // BTC matched at 300k a side: still 300k - 30k = 270k at risk on one path, not zero.
+        _open(carol, BTC, false, 20_000e6, 200_000e6);
+        assertEq(engine.reservedLiquidity(), 140_000e6);
 
         vm.prank(owner);
-        engine.setRiskParams(3, 50, 10_000, 5e6); // 1x of NAV: the reserve is the skew itself
-        assertEq(engine.reservedLiquidity(), 150_000e6);
+        engine.setRiskParams(3, 50, 10_000, 5e6); // 1x of NAV: the reserve is the worst case itself
+        assertEq(engine.reservedLiquidity(), 420_000e6);
     }
 
     /// @dev The aggregate, computed from two counters per market, matches the sum of per-position price PnL

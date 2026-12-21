@@ -152,7 +152,10 @@ contract HouseVaultTest is Base {
         assertEq(vault.maxRedeem(lp), 0);
     }
 
-    function test_reserve_isOnNetSkew_soMatchedOiLocksNothing() public {
+    /// @dev AUD-C-4: the reserve is each market's worst case on one price path (the winners' capped exposure less
+    ///      the losers' margin), not the netted exposures: a move that pays the longs their 1.5m cap liquidates the
+    ///      shorts for their 120k long before.
+    function test_reserve_isTheWorstSide_notTheNettedExposure() public {
         _flatFees();
         skip(LOCK);
         _refreshAll();
@@ -160,18 +163,19 @@ contract HouseVaultTest is Base {
         _open(bob, BTC, false, 120_000e6, 1_200_000e6);
         uint256 nav = vault.totalHouseBalance();
         assertEq(nav, LP_SEED + 750e6 + 600e6);
-        // 2.7m of gross open interest, 300k of skew: only 100k is reserved.
+        // 2.7m of gross open interest; the worst case is 1.5m - 120k = 1.38m, a third of which is reserved (the
+        // netted exposures, 300k, would have reserved 100k).
         assertEq(engine.totalOpenInterest(), 2_700_000e6);
-        assertEq(engine.reservedLiquidity(), 100_000e6);
-        assertEq(vault.maxWithdraw(lp), nav - 100_000e6);
-        assertEq(vault.maxRedeem(lp), vault.previewWithdraw(nav - 100_000e6));
+        assertEq(engine.reservedLiquidity(), 460_000e6);
+        assertEq(vault.maxWithdraw(lp), nav - 460_000e6);
+        assertEq(vault.maxRedeem(lp), vault.previewWithdraw(nav - 460_000e6));
 
         // Redeeming the reported maximum takes out exactly the free liquidity.
         uint256 before = usdc.balanceOf(lp);
         vm.startPrank(lp);
         vault.redeem(vault.maxRedeem(lp), lp, lp);
         vm.stopPrank();
-        assertEq(usdc.balanceOf(lp) - before, nav - 100_000e6);
+        assertEq(usdc.balanceOf(lp) - before, nav - 460_000e6);
         assertEq(vault.freeLiquidity(), 0);
     }
 

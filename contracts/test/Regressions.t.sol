@@ -110,7 +110,9 @@ contract RegressionsTest is Base {
     // ───────────────────────── M-02 ─────────────────────────
     /// v1: the reserve was gross OI / 3, so a hedged 100x pair of 1.5M a side froze 99.7% of a 1M vault for a
     /// one-off 3,000 fee and no funding.
-    /// v2: the reserve is on net skew. The same pair reserves nothing.
+    /// v2: the reserve was on net skew, and the same pair reserved nothing.
+    /// Readiness (AUD-C-4): the reserve is each market's worst case on one price path, 150k - 15k = 135k, a third of
+    /// it reserved: 45k, 4.5% of the vault, against 30k of margin. Gross would reserve 100k (one side's exposure each).
     function test_M02_hedgedOiNoLongerFreezesWithdrawals() public {
         skip(LOCK);
         _setBtc(100_000);
@@ -119,19 +121,21 @@ contract RegressionsTest is Base {
         _open(alice, BTC, true, 15_000e6, 1_500_000e6);
         _open(bob, BTC, false, 15_000e6, 1_500_000e6);
         assertEq(engine.totalOpenInterest(), 3_000_000e6);
-        assertEq(engine.reservedLiquidity(), 0);
+        assertEq(engine.reservedLiquidity(), 45_000e6);
 
         uint256 nav = vault.totalHouseBalance();
         // The attack's fees are simply income: the long pays base + skew fee, capped at 10% of its margin
         // (MARGIN_FEE_CAP_BPS) = 1,500; the short reduces skew and pays the 750 base fee.
         assertEq(nav, LP_SEED + 2_250e6);
-        assertEq(vault.freeLiquidity(), nav);
-        assertEq(vault.maxWithdraw(lp), nav - 1); // v1: < 3,001 USDC
+        assertEq(vault.freeLiquidity(), nav - 45_000e6);
+        assertEq(vault.maxWithdraw(lp), nav - 45_000e6); // v1: < 3,001 USDC
         vm.prank(lp);
         vault.withdraw(500_000e6, lp, lp);
 
         skip(30 days);
-        assertEq(vault.maxWithdraw(lp), nav - 500_000e6 - 1);
+        assertEq(vault.maxWithdraw(lp), 0, "the mark is a month old: sync exits close (AUD-C-3)");
+        _refreshAll();
+        assertEq(vault.maxWithdraw(lp), nav - 500_000e6 - 45_000e6);
     }
 
     // ───────────────────────── M-03 ─────────────────────────
