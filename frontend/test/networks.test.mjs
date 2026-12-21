@@ -16,7 +16,8 @@ const deployment = (n, extra = {}) => ({
 const practiceFile = deployment(1, { chainId: 5042002, rpcUrl: "https://rpc.testnet.arc.io", collateralSymbol: "tUSDC", collateralIsTest: true });
 const liveFile = deployment(5, { chainId: 5042, rpcUrl: "https://rpc.mainnet.arc.io", collateralSymbol: "USDC", collateralIsTest: false });
 
-const read = (json, search = "") => readNetworks(rawNetworksFromJson(json), rawFromQuery(new URLSearchParams(search)));
+// `review` reads the address as a review build would (NEXT_PUBLIC_URL_OVERRIDES=1); the default is a normal build.
+const read = (json, search = "", review = false) => readNetworks(rawNetworksFromJson(json), rawFromQuery(new URLSearchParams(search), review));
 
 test("today's flat config.json is the practice deployment, with Live locked", () => {
   const r = read(practiceFile);
@@ -68,12 +69,29 @@ test("the set-up relay and card payments are per network; Live has no set-up rel
   assert.equal(query.networks.practice.setupRelayUrl, null);
 });
 
-test("URL overrides change Practice and never Live", () => {
-  const r = read({ networks: { practice: practiceFile, live: liveFile } }, `engine=${A(9)}&rpc=https://example.org/rpc`);
+test("a normal build ignores every URL override", () => {
+  const search = `engine=${A(9)}&lens=${A(8)}&rpc=https://example.org/rpc&chain=1&hermes=https://evil.example&collateral=${A(7)}`;
+  const r = read({ networks: { practice: practiceFile, live: liveFile } }, search);
+  assert.equal(r.ok, true);
+  assert.equal(r.networks.practice.perpEngine.toLowerCase(), A(1));
+  assert.equal(r.networks.practice.rpcUrl, "https://rpc.testnet.arc.io");
+  assert.deepEqual(r.networks.practice.overrides, []);
+  assert.deepEqual(rawFromQuery(new URLSearchParams(search)), { raw: {}, used: [] });
+});
+
+test("a review build takes contract addresses only, never the chain, RPC, collateral or price sources", () => {
+  const search = `engine=${A(9)}&rpc=https://example.org/rpc&chain=1&mode=pyth&hermes=https://evil.example&kraken=https://evil.example&explorer=https://evil.example&collateral=${A(7)}&symbol=xUSD&test=true`;
+  const { raw, used } = rawFromQuery(new URLSearchParams(search), true);
+  assert.deepEqual(used, ["engine"]);
+  assert.deepEqual(Object.keys(raw), ["PERP_ENGINE_ADDRESS"]);
+});
+
+test("in a review build URL overrides change Practice and never Live", () => {
+  const r = read({ networks: { practice: practiceFile, live: liveFile } }, `engine=${A(9)}&rpc=https://example.org/rpc`, true);
   assert.equal(r.ok, true);
   assert.equal(r.networks.practice.perpEngine.toLowerCase(), A(9));
-  assert.equal(r.networks.practice.rpcUrl, "https://example.org/rpc");
-  assert.deepEqual(r.networks.practice.overrides, ["engine", "rpc"]);
+  assert.equal(r.networks.practice.rpcUrl, "https://rpc.testnet.arc.io");
+  assert.deepEqual(r.networks.practice.overrides, ["engine"]);
   assert.equal(r.networks.live.perpEngine.toLowerCase(), A(5));
   assert.equal(r.networks.live.rpcUrl, "https://rpc.mainnet.arc.io");
   assert.deepEqual(r.networks.live.overrides, []);

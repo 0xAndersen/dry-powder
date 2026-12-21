@@ -35,7 +35,7 @@ REWARD_TOKEN_ADDRESS=0x…`}
         </pre>
         <p className="mt-3">
           {IS_STATIC_BUILD
-            ? "Or pass them in the address: ?engine=0x…&lens=0x…&vault=0x…&token=0x…. Optional keys, with Arc Testnet defaults, are listed in the README."
+            ? "Optional keys, with Arc Testnet defaults, are listed in the README. A link cannot set these: only config.json can."
             : "Optional, with Arc Testnet defaults: USDC_ADDRESS, RPC_URL, CHAIN_ID, ORACLE_MODE, COLLATERAL_SYMBOL, COLLATERAL_IS_TEST, KRAKEN_URL, HERMES_URL, PYTH_API_KEY, EXPLORER_URL. See .env.example."}
         </p>
       </div>

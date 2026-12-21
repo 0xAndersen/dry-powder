@@ -1214,15 +1214,17 @@ if (want("responsive")) {
     await context.close();
   });
 
-  await step("configuration by URL only (no config.json values needed) shows the custom-deployment badge", async () => {
+  await step("a review build takes contract addresses from the URL, and nothing else", async () => {
     const { page: other, context } = await newPage(browser, { wallet: false });
-    const query = new URLSearchParams({ engine: addresses.engine, lens: addresses.lens, vault: addresses.vault, token: addresses.token, collateral: addresses.usdc, symbol: "xUSD" });
+    // rpc, chain and symbol are not overridable: the page must keep the configured chain and collateral label.
+    const query = new URLSearchParams({ engine: addresses.engine, lens: addresses.lens, vault: addresses.vault, token: addresses.token, rpc: "https://example.invalid/rpc", chain: "1", symbol: "xUSD" });
     await other.goto(`${WEB_URL}/trade/?${query}`);
     await other.getByTestId("market-price").waitFor({ timeout: 20_000 });
     await other.getByText("Custom deployment").waitFor({ timeout: 5_000 });
     await other.getByRole("link", { name: "House", exact: true }).click();
     await other.waitForURL(/\/house\/?\?.*engine=0x/, { timeout: 10_000 });
-    await other.getByText(/xUSD/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
+    if (await other.getByText(/xUSD/).count()) throw new Error("the collateral symbol came from the URL");
+    if (/[?&](rpc|chain|symbol)=/.test(other.url())) throw new Error(`non-contract keys carried over: ${other.url()}`);
     await context.close();
   });
 

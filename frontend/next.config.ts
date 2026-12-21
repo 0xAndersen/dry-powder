@@ -13,7 +13,12 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   outputFileTracingRoot: __dirname,
-  env: { NEXT_PUBLIC_BUILD_TARGET: isStatic ? "static" : "standalone" },
+  env: {
+    NEXT_PUBLIC_BUILD_TARGET: isStatic ? "static" : "standalone",
+    // Review builds only: lets the address carry contract overrides (?engine=…). Always a literal, so a normal build
+    // compiles the switch away (frontend/src/lib/config.ts, urlOverridesEnabled).
+    NEXT_PUBLIC_URL_OVERRIDES: process.env.NEXT_PUBLIC_URL_OVERRIDES === "1" ? "1" : "0",
+  },
   ...(isStatic
     ? {
         output: "export" as const,

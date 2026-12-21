@@ -83,6 +83,9 @@ jobs:
       - run: cd sdk && npm ci
       - name: Frontend and browser
         working-directory: frontend
+        # A review build: the e2e points pages at its own contracts through the address. Never published.
+        env:
+          NEXT_PUBLIC_URL_OVERRIDES: "1"
         run: |
           npm ci
           npx playwright install --with-deps chromium

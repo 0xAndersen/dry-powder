@@ -369,7 +369,7 @@ test("card settings come from config.json or the environment, never from the URL
   assert.match(insecure.problems.join(" "), /ONRAMP_SESSION_URL must be an https URL/);
   assert.equal(readRuntimeConfig({ ...ADDRS, RAMP_HOST_API_KEY: "has spaces in it" }).ok, false);
   // A crafted link cannot set them.
-  const { raw, used } = rawFromQuery(new URLSearchParams({ onrampSessionUrl: "https://evil.example", onramp: "https://evil.example", rampHostApiKey: "x" }));
+  const { raw, used } = rawFromQuery(new URLSearchParams({ onrampSessionUrl: "https://evil.example", onramp: "https://evil.example", rampHostApiKey: "x" }), true);
   assert.deepEqual(raw, {});
   assert.deepEqual(used, []);
   for (const key of CONFIG_KEYS.filter((k) => /ONRAMP|RAMP_/.test(k.env))) assert.equal(key.query, null, key.env);

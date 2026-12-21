@@ -52,43 +52,40 @@ Put a `config.json` next to `index.html` (start from `out/config.sample.json`):
 }
 ```
 
-It is fetched at page load (`cache: no-store`), so repointing a deployment is editing one file. Every key can
-also be overridden per visit with URL query parameters, which carry over as you move between pages:
+It is fetched at page load (`cache: no-store`), so repointing a deployment is editing one file.
 
-```
-https://host/any/path/trade/?engine=0x…&lens=0x…&vault=0x…&token=0x…&collateral=0x…&rpc=https://…&chain=5042002&mode=publisher
-```
-
-With all four addresses in the URL no `config.json` is needed at all. When any override is active the header shows
-a **Custom deployment** badge: a link can point the UI at arbitrary contracts, so treat links from strangers the
-way you would treat an unknown site.
+A link can never change the deployment of a normal build: `config.json` (or the environment) is the only source.
+Review builds, made with `NEXT_PUBLIC_URL_OVERRIDES=1` for CI and local testing, also read contract addresses from
+the address (`?engine=0x…&lens=0x…&vault=0x…&token=0x…`), for Practice only, and show a **Custom deployment**
+badge while one is in use. Even there a link cannot change the chain, the RPC, the collateral or the price sources.
+Never publish a review build.
 
 Hosting notes:
 
 - Serve directories with a trailing slash (`/trade/`). Every common static host redirects `/trade` to `/trade/`.
 - `index.html` forwards to `./trade/` keeping the query string. `404.html` is self-contained.
-- The server build ignores URL overrides on purpose; only the static bundle reads them.
+- The server build ignores URL overrides on purpose; only a static review build reads them.
 - `npm run build` and `npm run build:static` share the `.next` working directory. Run one, take its output
   (`.next/standalone` or `out/`), then run the other.
 
 ## Configuration reference
 
-| Environment (server build) | `config.json` (static) | URL parameter | Default | Meaning |
+| Environment (server build) | `config.json` (static) | URL parameter (review builds only) | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `PERP_ENGINE_ADDRESS` | `perpEngineAddress` | `engine` | required | PerpEngine |
 | `ENGINE_LENS_ADDRESS` | `engineLensAddress` | `lens` | required | EngineLens (all aggregated reads) |
 | `HOUSE_VAULT_ADDRESS` | `houseVaultAddress` | `vault` | required | HouseVault |
 | `REWARD_TOKEN_ADDRESS` | `rewardTokenAddress` | `token` | required | RewardToken (DRY) |
-| `USDC_ADDRESS` | `usdcAddress` | `collateral` | `0x3600…0000` | collateral token (Arc USDC, or TestUSDC) |
-| `RPC_URL` | `rpcUrl` | `rpc` | `https://rpc.testnet.arc.io` | JSON-RPC endpoint (must allow browser origins) |
-| `CHAIN_ID` | `chainId` | `chain` | `5042002` | chain id |
-| `ORACLE_MODE` | `oracleMode` | `mode` | `publisher` | `publisher` or `pyth`, see below |
-| `COLLATERAL_SYMBOL` | `collateralSymbol` | `symbol` | `USDC` | label for the collateral token |
-| `COLLATERAL_IS_TEST` | `collateralIsTest` | `test` | `false` | shows **Get test funds** (`TestUSDC.mint(self, 10,000)`) |
-| `KRAKEN_URL` | `krakenUrl` | `kraken` | `https://api.kraken.com` | tape prices and candles |
-| `HERMES_URL` | `hermesUrl` | `hermes` | `https://hermes.pyth.network` | Pyth mode: price service |
+| `USDC_ADDRESS` | `usdcAddress` | &mdash; | `0x3600…0000` | collateral token (Arc USDC, or TestUSDC) |
+| `RPC_URL` | `rpcUrl` | &mdash; | `https://rpc.testnet.arc.io` | JSON-RPC endpoint (must allow browser origins) |
+| `CHAIN_ID` | `chainId` | &mdash; | `5042002` | chain id |
+| `ORACLE_MODE` | `oracleMode` | &mdash; | `publisher` | `publisher` or `pyth`, see below |
+| `COLLATERAL_SYMBOL` | `collateralSymbol` | &mdash; | `USDC` | label for the collateral token |
+| `COLLATERAL_IS_TEST` | `collateralIsTest` | &mdash; | `false` | shows **Get test funds** (`TestUSDC.mint(self, 10,000)`) |
+| `KRAKEN_URL` | `krakenUrl` | &mdash; | `https://api.kraken.com` | tape prices and candles |
+| `HERMES_URL` | `hermesUrl` | &mdash; | `https://hermes.pyth.network` | Pyth mode: price service |
 | `PYTH_API_KEY` | `pythApiKey` | &mdash; | empty | Pyth mode: sent as `Authorization: Bearer …` |
-| `EXPLORER_URL` | `explorerUrl` | `explorer` | `https://explorer.testnet.arc.io` | transaction links |
+| `EXPLORER_URL` | `explorerUrl` | &mdash; | `https://explorer.testnet.arc.io` | transaction links |
 
 `PYTH_API_KEY` ends up in the browser in both builds (the browser is what calls Hermes). Use a key you are
 willing to expose, or put a proxy in front of Hermes and point `HERMES_URL` at it.

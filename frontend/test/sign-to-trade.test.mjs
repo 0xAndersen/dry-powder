@@ -109,7 +109,7 @@ test("setupRelayUrl: from config.json or the environment, https or this machine 
   assert.match(bad.problems.join(" "), /SETUP_RELAY_URL must be an https URL/);
   assert.equal(rawFromJson({ setupRelayUrl: "https://relay.example" }).SETUP_RELAY_URL, "https://relay.example");
   assert.equal(CONFIG_KEYS.find((k) => k.env === "SETUP_RELAY_URL").query, null);
-  const { raw, used } = rawFromQuery(new URLSearchParams({ setupRelayUrl: "https://evil.example", relay: "https://evil.example", SETUP_RELAY_URL: "https://evil.example" }));
+  const { raw, used } = rawFromQuery(new URLSearchParams({ setupRelayUrl: "https://evil.example", relay: "https://evil.example", SETUP_RELAY_URL: "https://evil.example" }), true);
   assert.equal(raw.SETUP_RELAY_URL, undefined);
   assert.deepEqual(used, []);
 });

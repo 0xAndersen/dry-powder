@@ -136,8 +136,9 @@ The page **cannot**:
   says something covers, fades or transforms it. A browser without IntersectionObserver v2 (Safari and Firefox
   today) gets **Place this trade in Dry Powder** instead, which opens the trade in the app's own tab. The key's caps
   (leverage and margin per order) still bound what instant trading can do;
-- point the card at other contracts. The app accepts deployment overrides in its address (`?engine=`, `?rpc=` and
-  the others); the widget ignores them, so the card always trades the deployment its own origin is configured for;
+- point the card at other contracts. A published build takes its deployment from `config.json` only, never from
+  the address, and the widget ignores address overrides even in a review build, so the card always trades the
+  deployment its own origin is configured for;
 - send the card instructions. It acts on nothing a page posts to it.
 
 Referrals are public on-chain: anyone can see which addresses linked yours and when (`ReferrerSet`,

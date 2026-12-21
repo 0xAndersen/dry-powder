@@ -58,28 +58,34 @@ export type RuntimeConfig = {
 
 export type RuntimeConfigResult = { ok: true; config: RuntimeConfig } | { ok: false; problems: string[] };
 
-/** One row per setting: environment name, `config.json` key, URL query parameter. */
+/**
+ * One row per setting: environment name, `config.json` key, URL query parameter.
+ *
+ * Only contract addresses have a query parameter, and only review builds read them (urlOverridesEnabled). A link can
+ * never change the chain, the RPC, the collateral or the price sources: on a review build it can only point the app
+ * at other contracts on the configured chain.
+ */
 export const CONFIG_KEYS = [
   { env: "PERP_ENGINE_ADDRESS", json: "perpEngineAddress", query: "engine" },
   { env: "ENGINE_LENS_ADDRESS", json: "engineLensAddress", query: "lens" },
   { env: "HOUSE_VAULT_ADDRESS", json: "houseVaultAddress", query: "vault" },
   { env: "REWARD_TOKEN_ADDRESS", json: "rewardTokenAddress", query: "token" },
-  { env: "USDC_ADDRESS", json: "usdcAddress", query: "collateral" },
+  { env: "USDC_ADDRESS", json: "usdcAddress", query: null },
   { env: "AGENT_FACTORY_ADDRESS", json: "agentFactoryAddress", query: "agents" },
   { env: "TRAILING_STOPS_ADDRESS", json: "trailingStopsAddress", query: "trails" },
   { env: "TWAP_ORDERS_ADDRESS", json: "twapOrdersAddress", query: "twaps" },
   { env: "STRATEGIES_ADDRESS", json: "strategiesAddress", query: "strategies" },
   { env: "AGENT_REGISTRY_ADDRESS", json: "agentRegistryAddress", query: "registry" },
   { env: "PRIZE_DISTRIBUTOR_ADDRESS", json: "prizeDistributorAddress", query: "prizes" },
-  { env: "RPC_URL", json: "rpcUrl", query: "rpc" },
-  { env: "CHAIN_ID", json: "chainId", query: "chain" },
-  { env: "ORACLE_MODE", json: "oracleMode", query: "mode" },
-  { env: "COLLATERAL_SYMBOL", json: "collateralSymbol", query: "symbol" },
-  { env: "COLLATERAL_IS_TEST", json: "collateralIsTest", query: "test" },
-  { env: "KRAKEN_URL", json: "krakenUrl", query: "kraken" },
-  { env: "HERMES_URL", json: "hermesUrl", query: "hermes" },
+  { env: "RPC_URL", json: "rpcUrl", query: null },
+  { env: "CHAIN_ID", json: "chainId", query: null },
+  { env: "ORACLE_MODE", json: "oracleMode", query: null },
+  { env: "COLLATERAL_SYMBOL", json: "collateralSymbol", query: null },
+  { env: "COLLATERAL_IS_TEST", json: "collateralIsTest", query: null },
+  { env: "KRAKEN_URL", json: "krakenUrl", query: null },
+  { env: "HERMES_URL", json: "hermesUrl", query: null },
   { env: "PYTH_API_KEY", json: "pythApiKey", query: null },
-  { env: "EXPLORER_URL", json: "explorerUrl", query: "explorer" },
+  { env: "EXPLORER_URL", json: "explorerUrl", query: null },
   { env: "STATS_URL", json: "statsUrl", query: null },
   { env: "DEPLOYED_AT", json: "deployedAt", query: null },
   // Card payments: never from the URL, so a crafted link cannot send a trader to another payment server.
@@ -92,11 +98,22 @@ export const CONFIG_KEYS = [
 export type ConfigEnvName = (typeof CONFIG_KEYS)[number]["env"];
 export type RawConfig = Partial<Record<ConfigEnvName, string>>;
 
+/**
+ * True only in a review build, where NEXT_PUBLIC_URL_OVERRIDES was "1" at build time. next.config.ts sets it to a
+ * literal "0" or "1", so a normal build compiles this to `false` and the query is never read.
+ */
+export function urlOverridesEnabled(): boolean {
+  try {
+    return process.env.NEXT_PUBLIC_URL_OVERRIDES === "1";
+  } catch {
+    return false;
+  }
+}
+
 /** Query parameters that must survive navigation between pages of a static deployment. */
-export const STICKY_QUERY_KEYS: readonly string[] = [
-  ...CONFIG_KEYS.flatMap((k) => (k.query ? [k.query] : [])),
-  "account",
-];
+export const STICKY_QUERY_KEYS: readonly string[] = urlOverridesEnabled()
+  ? [...CONFIG_KEYS.flatMap((k) => (k.query ? [k.query] : [])), "account"]
+  : ["account"];
 
 type Defaults = {
   USDC_ADDRESS: string;
@@ -163,9 +180,10 @@ export function rawFromJson(json: unknown): RawConfig {
 }
 
 /** Reads overrides from a URL query string. Returns the settings and the parameter names that were used. */
-export function rawFromQuery(params: URLSearchParams): { raw: RawConfig; used: string[] } {
+export function rawFromQuery(params: URLSearchParams, enabled: boolean = urlOverridesEnabled()): { raw: RawConfig; used: string[] } {
   const raw: RawConfig = {};
   const used: string[] = [];
+  if (!enabled) return { raw, used };
   for (const key of CONFIG_KEYS) {
     if (!key.query) continue;
     const value = params.get(key.query);
@@ -361,8 +379,8 @@ export function rawNetworksFromEnv(env: Record<string, string | undefined>): Raw
 }
 
 /**
- * Validates both deployments. URL query overrides (`?engine=` and the rest) apply to Practice only: a crafted link can
- * point practice dollars at another contract, never real money. A live deployment that does not check out leaves
+ * Validates both deployments. URL query overrides exist only in review builds, carry contract addresses only, and apply
+ * to Practice only: a crafted link can never change the chain, the RPC or the price sources, and never touches Live. A live deployment that does not check out leaves
  * Live locked with its problems listed; only a broken Practice stops the app.
  */
 export function readNetworks(raw: RawNetworks, query: { raw: RawConfig; used: string[] } = { raw: {}, used: [] }): NetworkSetResult {
