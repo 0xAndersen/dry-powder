@@ -156,4 +156,25 @@ contract PrizeDistributorTest is Test {
         assertEq(claimedTotal, paid);
         assertEq(usdc.balanceOf(address(prizes)), 1_000e6 - paid);
     }
+
+    /// @dev AUD-C-6: a tree whose leaves add up to more than the published allocation cannot pay the excess out of
+    ///      another season's pool.
+    function test_audC6_claimsStopAtTheSeasonsAllocation() public {
+        // Season 2 is funded with 2,000; season 1's results say 600 but its tree holds 1,000 of prizes.
+        vm.startPrank(sponsor);
+        prizes.fund(1, 600e6);
+        prizes.fund(2, 2_000e6);
+        vm.stopPrank();
+        vm.prank(owner);
+        prizes.publishResults(1, root, 600e6, uint64(block.timestamp + 7 days));
+        prizes.claim(1, winners[0], amounts[0], _proof(0)); // 500
+        assertFalse(prizes.canClaim(1, winners[1], amounts[1], _proof(1)), "past the allocation");
+        vm.expectRevert(abi.encodeWithSelector(PrizeDistributor.AllocationExceeded.selector, 600e6, 800e6));
+        prizes.claim(1, winners[1], amounts[1], _proof(1));
+        assertTrue(prizes.canClaim(1, winners[3], amounts[3], _proof(3)), "50 still fits");
+        prizes.claim(1, winners[3], amounts[3], _proof(3));
+        (,, uint256 claimedTotal,,,) = prizes.seasons(1);
+        assertEq(claimedTotal, 550e6);
+        assertEq(usdc.balanceOf(address(prizes)), 2_050e6, "season 2's pool untouched");
+    }
 }

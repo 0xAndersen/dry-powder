@@ -15,7 +15,7 @@ import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProo
 ///         another season.
 /// @dev Leaves are `keccak256(bytes.concat(keccak256(abi.encode(account, amount))))`, the double hash of
 ///      OpenZeppelin's StandardMerkleTree, with pairs sorted when hashing (MerkleProof). A season's results can be
-///      published once; the total they allocate must be funded.
+///      published once; the total they allocate must be funded, and claims stop at it (`AllocationExceeded`).
 contract PrizeDistributor is Ownable2Step {
     using SafeERC20 for IERC20;
 
@@ -47,6 +47,8 @@ contract PrizeDistributor is Ownable2Step {
     error InvalidProof();
     error ClaimWindowClosed();
     error ClaimWindowOpen();
+    /// @notice The claim would take the season past what its results allocate (a tree that does not add up).
+    error AllocationExceeded(uint256 allocated, uint256 claimedAfter);
 
     constructor(IERC20 usdc_, address owner_) Ownable(owner_) {
         if (address(usdc_) == address(0)) revert ZeroAddress();
@@ -89,8 +91,12 @@ contract PrizeDistributor is Ownable2Step {
         if (claimed[seasonId][account]) revert AlreadyClaimed();
         bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(account, amount))));
         if (!MerkleProof.verifyCalldata(proof, s.root, leaf)) revert InvalidProof();
+        uint256 after_ = s.claimed + amount;
+        // A season pays out at most its allocation, so a tree that allocates more than it says cannot spend the
+        // funds of other seasons held here.
+        if (after_ > s.allocated) revert AllocationExceeded(s.allocated, after_);
         claimed[seasonId][account] = true;
-        s.claimed += amount;
+        s.claimed = after_;
         emit PrizeClaimed(seasonId, account, amount);
         usdc.safeTransfer(account, amount);
     }
@@ -117,9 +123,10 @@ contract PrizeDistributor is Ownable2Step {
         returns (bool)
     {
         Season storage s = seasons[seasonId];
-        if (s.root == bytes32(0) || s.closed || block.timestamp > s.claimDeadline || claimed[seasonId][account]) {
-            return false;
-        }
+        if (
+            s.root == bytes32(0) || s.closed || block.timestamp > s.claimDeadline || claimed[seasonId][account]
+                || s.claimed + amount > s.allocated
+        ) return false;
         return
             MerkleProof.verifyCalldata(proof, s.root, keccak256(bytes.concat(keccak256(abi.encode(account, amount)))));
     }

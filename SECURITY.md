@@ -51,6 +51,10 @@ Findings of the contract audit (AUD-C-*) and the security review (SEC-*), fixed 
   `AgentAccountBySig.t.sol` (`test_audC8_*`), the shared vectors (`AgentSetupVector.t.sol`), the SDK's and the
   app's builder tests.
 
+- **A season's prize claims stop at its allocation (AUD-C-6, 0153).** A results tree whose leaves add up to more
+  than the published `allocated` could pay the excess out of other seasons' pools held by the same contract; now a
+  claim past it reverts (`AllocationExceeded`) and `canClaim` says false. Test: `PrizeDistributor.t.sol`.
+
 ## Position management (v3.1)
 
 v3.1 lets a position change after it opens: add to it, close part of it, add margin, sized take-profit and
