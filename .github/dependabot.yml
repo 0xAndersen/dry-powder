@@ -1,12 +1,19 @@
+# Updates arrive grouped, at most two pull requests open at a time, so a monthly run never starts a burst of CI
+# runs (CLAUDE.md: don't start many workflow runs at once from automation). Every update in an ecosystem, major ones
+# included, lands in one pull request; review majors inside it before merging.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: npm
     directories: [/frontend, /keeper, /mcp, /sdk, /ops]
     schedule: { interval: monthly }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     groups:
-      minor-and-patch:
-        update-types: [minor, patch]
+      npm:
+        patterns: ["*"]
