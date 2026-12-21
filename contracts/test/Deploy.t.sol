@@ -239,16 +239,19 @@ contract DeployTest is Test {
         vm.setEnv("PYTH_ADDRESS", vm.toString(makeAddr("typo")));
         vm.expectRevert("Deploy: no contract at PYTH_ADDRESS");
         script.run();
-        // With a real one it deploys on any chain.
+        // Off test chains a real one is not enough: mainnet inputs are all explicit (LaunchGovernance.t.sol).
         address otherPyth = address(new MockPyth(60, 1));
         vm.setEnv("PYTH_ADDRESS", vm.toString(otherPyth));
-        d = script.run();
-        assertEq(d.pyth, otherPyth);
-        _assertWiring(d);
+        vm.expectRevert("Deploy: set USDC_ADDRESS");
+        script.run();
         vm.setEnv("PYTH_ADDRESS", vm.toString(address(0)));
-
-        // ── Publisher mode needs no Pyth at all, on any chain ──
+        // ... and the publisher oracle is refused there.
         vm.setEnv("ORACLE_MODE", "publisher");
+        vm.expectRevert("Deploy: the publisher oracle is for test chains only");
+        script.run();
+        vm.chainId(31337);
+
+        // ── Publisher mode needs no Pyth at all ──
         d = script.run();
         assertTrue(address(d.publisherOracle) != address(0));
         assertEq(d.pyth, address(d.publisherOracle));
@@ -257,12 +260,10 @@ contract DeployTest is Test {
         _assertWiring(d);
         _assertLaunchMarkets(d, "BTC-USD-251017", DEFAULT_EXPIRY);
         json = _json();
-        assertEq(vm.parseJsonUint(json, ".chainId"), 1);
         assertEq(vm.parseJsonString(json, ".oracleMode"), "publisher");
         assertEq(vm.parseJsonAddress(json, ".publisherOracle"), address(d.publisherOracle));
         assertEq(vm.parseJsonAddress(json, ".pyth"), address(d.publisherOracle));
-        vm.removeFile("./deployments/1.json");
-        vm.chainId(31337);
+        assertEq(vm.parseJsonString(json, ".governance"), "none");
 
         // ── Publisher mode + test collateral + every override: the full testnet configuration ──
         (address publisher, uint256 publisherKey) = makeAddrAndKey("publisher");

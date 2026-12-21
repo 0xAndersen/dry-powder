@@ -7,6 +7,8 @@ contracts/cache/
 contracts/broadcast/
 contracts/deployments/31337.json
 contracts/deployments/31337-addons.json
+# Local mainnet-chain rehearsals (LaunchGovernance tests, scripts/governance-sim.sh); the real record goes in deployments/.
+contracts/deployments/5042.json
 *.tsbuildinfo
 !ops/dist/
 ops/.env.testnet
