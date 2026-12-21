@@ -90,7 +90,17 @@ contract AgentAccountBySigTest is Base {
     function _specHash(Setup memory s, uint256 nonce, address f, uint256 chainId) internal pure returns (bytes32) {
         return keccak256(
             abi.encode(
-                TYPEHASH, chainId, f, s.owner, s.agent, s.expiry, s.maxLeverage, s.maxMargin, s.perDay, nonce, s.deadline
+                TYPEHASH,
+                chainId,
+                f,
+                s.owner,
+                s.agent,
+                s.expiry,
+                s.maxLeverage,
+                s.maxMargin,
+                s.perDay,
+                nonce,
+                s.deadline
             )
         );
     }
@@ -201,7 +211,9 @@ contract AgentAccountBySigTest is Base {
             assertTrue((c >= "0" && c <= "9") || (c >= "a" && c <= "f"), "lowercase hex");
         }
         // What the text leaves out (here the nonce) still changes the hash.
-        assertNotEq(factory.setupHash(trader, s.agent, s.expiry, s.maxLeverage, s.maxMargin, s.perDay, 8, s.deadline), hash);
+        assertNotEq(
+            factory.setupHash(trader, s.agent, s.expiry, s.maxLeverage, s.maxMargin, s.perDay, 8, s.deadline), hash
+        );
     }
 
     /// @dev The finding this text answers: with a fixed sentence and a hash, a page could ask for its own key under
@@ -306,9 +318,8 @@ contract AgentAccountBySigTest is Base {
         first.agent = makeAddr("first key");
         first.maxLeverage = 5;
         vm.prank(trader);
-        AgentAccount(account).setAgentWithBudget(
-            first.agent, first.expiry, first.maxLeverage, first.maxMargin, first.perDay
-        );
+        AgentAccount(account)
+            .setAgentWithBudget(first.agent, first.expiry, first.maxLeverage, first.maxMargin, first.perDay);
 
         Setup memory s = _setup();
         _relay(s, _sign(traderKey, s, 0), 0);
@@ -700,7 +711,8 @@ contract AgentAccountBySigTest is Base {
         assertEq(factory.networkName(1), "chain 1");
         Setup memory s = _setup();
         vm.chainId(5042);
-        bytes memory live = factory.setupMessage(trader, s.agent, s.expiry, s.maxLeverage, s.maxMargin, s.perDay, 0, s.deadline);
+        bytes memory live =
+            factory.setupMessage(trader, s.agent, s.expiry, s.maxLeverage, s.maxMargin, s.perDay, 0, s.deadline);
         assertEq(live, _specMessage(s, 0, address(factory), 5042));
         vm.chainId(5042002);
         bytes memory practice =

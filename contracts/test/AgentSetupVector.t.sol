@@ -162,9 +162,8 @@ contract AgentSetupVectorTest is Test {
     function _compute(Vector memory v) internal view returns (Computed memory c) {
         address owner = vm.addr(v.ownerKey);
         c.hash = factory.setupHash(owner, v.agent, v.expiry, v.maxLeverage, v.maxMargin, v.perDay, v.nonce, v.deadline);
-        c.message = factory.setupMessage(
-            owner, v.agent, v.expiry, v.maxLeverage, v.maxMargin, v.perDay, v.nonce, v.deadline
-        );
+        c.message =
+            factory.setupMessage(owner, v.agent, v.expiry, v.maxLeverage, v.maxMargin, v.perDay, v.nonce, v.deadline);
         c.digest = MessageHashUtils.toEthSignedMessageHash(c.message);
         (uint8 sv, bytes32 r, bytes32 s) = vm.sign(v.ownerKey, c.digest);
         c.signature = abi.encodePacked(r, s, sv);
@@ -173,9 +172,7 @@ contract AgentSetupVectorTest is Test {
     /// @dev The factory's message for `c`, on `c`'s chain.
     function _caseMessage(Case memory c) internal returns (bytes memory m) {
         vm.chainId(c.chainId);
-        m = factory.setupMessage(
-            c.owner, c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.perDay, c.nonce, c.deadline
-        );
+        m = factory.setupMessage(c.owner, c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.perDay, c.nonce, c.deadline);
         vm.chainId(ARC_TESTNET);
     }
 
@@ -280,15 +277,7 @@ contract AgentSetupVectorTest is Test {
         assertEq(
             message,
             SetupSpec.message(
-                c.chainId,
-                address(factory),
-                c.agent,
-                c.expiry,
-                c.maxLeverage,
-                c.maxMargin,
-                c.perDay,
-                c.deadline,
-                hash
+                c.chainId, address(factory), c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.perDay, c.deadline, hash
             ),
             "the message as specified"
         );

@@ -22,9 +22,7 @@ library SetupSpec {
 
     /// @dev What a set-up shows of where it applies: the network and the factory.
     function where(uint256 chainId, address factory) internal pure returns (string memory) {
-        return string.concat(
-            "Network: ", network(chainId), "\nFactory: ", vm.toLowercase(vm.toString(factory)), "\n"
-        );
+        return string.concat("Network: ", network(chainId), "\nFactory: ", vm.toLowercase(vm.toString(factory)), "\n");
     }
 
     /// @dev The message for a set-up with this key, policy and daily budget on `factory` (chain `chainId`), whose signature lasts
