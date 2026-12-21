@@ -42,7 +42,7 @@ contract AgentAccountBySigTest is Base {
         uint256 deadline;
     }
 
-    /// @dev Bytes after the "Until" line: "\n\n", then "Approval 0x" and the hash's 64 hex digits.
+    /// @dev Bytes after the "Signature valid until" line: "\n\n", then "Approval 0x" and the hash's 64 hex digits.
     uint256 internal constant HASH_LINES = 77;
     bytes32 internal constant TYPEHASH = keccak256(
         "DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint256 nonce,uint256 deadline)"
@@ -98,7 +98,9 @@ contract AgentAccountBySigTest is Base {
         pure
         returns (bytes memory)
     {
-        return SetupSpec.message(s.agent, s.expiry, s.maxLeverage, s.maxMargin, _specHash(s, nonce, f, chainId));
+        return SetupSpec.message(
+            chainId, f, s.agent, s.expiry, s.maxLeverage, s.maxMargin, s.deadline, _specHash(s, nonce, f, chainId)
+        );
     }
 
     /// @dev What a wallet shows above the hash line of `s`'s message: the text, the key and its policy.
@@ -168,9 +170,12 @@ contract AgentAccountBySigTest is Base {
             string(message),
             string.concat(
                 "Dry Powder\nLet this trading key trade for you. It can never withdraw.\n\n",
+                "Network: a local test chain (chain 31337), Practice: test money\n",
+                string.concat("Factory: ", vm.toLowercase(vm.toString(address(factory))), "\n"),
                 "Key: 0x0000000000000000000000000000000000c0ffee\n",
                 "Up to 50x and 1.5 USDC an order\n",
-                "Until 2026-11-11 23:59 UTC\n\n",
+                "Until 2026-11-11 23:59 UTC\n",
+                string.concat("Signature valid until ", SetupSpec.utcMinute(s.deadline), " UTC\n\n"),
                 "Approval ",
                 vm.toString(hash)
             )
@@ -197,10 +202,12 @@ contract AgentAccountBySigTest is Base {
             string(_shown(phish)),
             string.concat(
                 SetupSpec.TEXT,
+                SetupSpec.where(block.chainid, address(factory)),
                 "Key: ",
                 vm.toLowercase(vm.toString(stranger)),
                 "\nUp to 65535x and 340282366920938463463374607431768.211455 USDC an order",
-                "\nUntil 584554051223-11-09 07:00 UTC"
+                "\nUntil 584554051223-11-09 07:00 UTC",
+                string.concat("\nSignature valid until ", SetupSpec.utcMinute(phish.deadline), " UTC")
             )
         );
         assertNotEq(_shown(phish), _shown(honest));
@@ -347,7 +354,7 @@ contract AgentAccountBySigTest is Base {
         _relay(s, signature, 0);
         (uint64 e,,) = AgentAccount(account).agents(agent);
         assertEq(e, 0, "still revoked");
-        assertEq(factory.nonces(trader), 1);
+        assertEq(factory.nonces(trader), 1 + factory.NONCE_JUMP(), "the revocation also jumped the nonce");
     }
 
     function test_bySig_pastTheDeadline_reverts_usableAtTheDeadline() public {
@@ -514,7 +521,7 @@ contract AgentAccountBySigTest is Base {
             expiry: uint64(bound(expiry, block.timestamp + 1, type(uint64).max)),
             maxLeverage: uint16(bound(maxLeverage, 1, type(uint16).max)),
             maxMargin: uint128(bound(maxMargin, 1, type(uint128).max)),
-            deadline: bound(deadline, block.timestamp, type(uint256).max)
+            deadline: bound(deadline, block.timestamp, block.timestamp + 1 hours)
         });
         gas = bound(gas, 0, 5 ether);
 
@@ -539,7 +546,7 @@ contract AgentAccountBySigTest is Base {
         if (field == 2) t.expiry = s.expiry ^ uint64(bound(change, 1, type(uint64).max));
         if (field == 3) t.maxLeverage = s.maxLeverage ^ uint16(bound(change, 1, type(uint16).max));
         if (field == 4) t.maxMargin = s.maxMargin ^ uint128(bound(change, 1, type(uint128).max));
-        if (field == 5) t.deadline = s.deadline + bound(change, 1, type(uint256).max - s.deadline);
+        if (field == 5) t.deadline = s.deadline + bound(change, 1, 30 minutes); // still within the hour
         vm.expectRevert(AgentAccountFactory.InvalidSignature.selector);
         _relay(t, signature, 0);
     }
@@ -583,9 +590,95 @@ contract AgentAccountBySigTest is Base {
         console2.log("new account, one signature (createAccountWithAgentBySig): ", bySigNew);
         console2.log("existing account, owner's transaction (setAgent):         ", ownerExisting);
         console2.log("existing account, one signature (BySig):                  ", bySigExisting);
-        // The signature costs the relayer a few tens of thousands of gas over the owner's own transaction; about 18k
-        // of it is the text that shows the wallet the key and its policy, over half of that the key's hex.
-        assertLt(bySigNew, ownerNew + 75_000);
-        assertLt(bySigExisting, ownerExisting + 75_000);
+        // The signature costs the relayer some tens of thousands of gas over the owner's own transaction, most of it
+        // the text that shows the wallet the network, the factory, the key, its policy and the deadline (the two
+        // addresses' hex the largest part).
+        assertLt(bySigNew, ownerNew + 110_000);
+        assertLt(bySigExisting, ownerExisting + 110_000);
+    }
+
+    // ───────────────────────────── AUD-C-8: short-lived, cancellable, named set-ups ─────────────────────────────
+
+    function test_audC8_aDeadlineMoreThanAnHourAheadIsRefused() public {
+        Setup memory s = _setup();
+        s.deadline = block.timestamp + 1 hours + 1;
+        bytes memory signature = _sign(traderKey, s, 0);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                AgentAccountFactory.DeadlineTooFar.selector, s.deadline, block.timestamp + factory.MAX_SETUP_WINDOW()
+            )
+        );
+        _relay(s, signature, 0);
+        // A second later it is within the window.
+        skip(1);
+        _relay(s, signature, 0);
+    }
+
+    function test_audC8_revokingAKeyCancelsSetUpsSignedAndNotRelayed() public {
+        Setup memory s = _setup();
+        address account = _relay(s, _sign(traderKey, s, 0), 0);
+        // The owner signs a set-up for a second key, then revokes the first before anyone relays it.
+        Setup memory second = _setup();
+        second.agent = stranger;
+        bytes memory pending = _sign(traderKey, second, 1);
+        vm.expectEmit(true, false, false, true, address(factory));
+        emit AgentAccountFactory.SetupsCancelled(trader, 1 + factory.NONCE_JUMP());
+        vm.prank(trader);
+        AgentAccount(account).revokeAgent(agent);
+        vm.expectRevert(AgentAccountFactory.InvalidSignature.selector);
+        _relay(second, pending, 0);
+        // A set-up signed ahead for a later nonce is past too.
+        bytes memory ahead = _sign(traderKey, second, 2);
+        vm.expectRevert(AgentAccountFactory.InvalidSignature.selector);
+        _relay(second, ahead, 0);
+    }
+
+    function test_audC8_onlyTheOwnerOrItsAccountCancels() public {
+        address account = factory.createAccount(trader);
+        vm.prank(stranger);
+        vm.expectRevert(AgentAccountFactory.NotAllowed.selector);
+        factory.cancelSetupsFor(trader);
+        vm.prank(trader);
+        factory.cancelSetupsFor(trader);
+        vm.prank(account);
+        factory.cancelSetupsFor(trader);
+        assertEq(factory.nonces(trader), 2 * factory.NONCE_JUMP());
+    }
+
+    function test_audC8_theCancelNeverBlocksARevocation_butAGasFloorKeepsEstimatesHonest() public {
+        // An account whose deployer has no cancelSetupsFor: the revocation goes through all the same.
+        vm.prank(stranger);
+        AgentAccount odd = new AgentAccount(IERC20(address(usdc)), engine, trader);
+        vm.etch(stranger, address(new RefusesGas()).code); // a deployer with code that refuses the call
+        vm.prank(trader);
+        odd.setAgent(agent, uint64(block.timestamp + 1 days), 10, 100e6);
+        vm.prank(trader);
+        odd.revokeAgent(agent);
+        (uint64 e,,) = odd.agents(agent);
+        assertEq(e, 0);
+
+        // Too little gas to try the cancel: refused whole, so the key stays until a properly funded revoke.
+        Setup memory s = _setup();
+        address account = _relay(s, _sign(traderKey, s, 0), 0);
+        vm.prank(trader);
+        vm.expectRevert(AgentAccount.InsufficientGas.selector);
+        AgentAccount(account).revokeAgent{gas: 50_000}(agent);
+        (e,,) = AgentAccount(account).agents(agent);
+        assertEq(e, s.expiry, "nothing changed");
+    }
+
+    function test_audC8_theMessageNamesTheNetwork() public {
+        assertEq(factory.networkName(5042), "Arc mainnet (chain 5042), Live: real USDC");
+        assertEq(factory.networkName(5042002), "Arc Testnet (chain 5042002), Practice: test money");
+        assertEq(factory.networkName(31337), "a local test chain (chain 31337), Practice: test money");
+        assertEq(factory.networkName(1), "chain 1");
+        Setup memory s = _setup();
+        vm.chainId(5042);
+        bytes memory live = factory.setupMessage(trader, s.agent, s.expiry, s.maxLeverage, s.maxMargin, 0, s.deadline);
+        assertEq(live, _specMessage(s, 0, address(factory), 5042));
+        vm.chainId(5042002);
+        bytes memory practice =
+            factory.setupMessage(trader, s.agent, s.expiry, s.maxLeverage, s.maxMargin, 0, s.deadline);
+        assertNotEq(live, practice);
     }
 }

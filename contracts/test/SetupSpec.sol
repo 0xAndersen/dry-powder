@@ -12,20 +12,43 @@ library SetupSpec {
     /// @dev The lines every set-up message starts with.
     string internal constant TEXT = "Dry Powder\nLet this trading key trade for you. It can never withdraw.\n\n";
 
-    /// @dev The message for a set-up with this key and policy whose {AgentAccountFactory.setupHash} is `hash`.
-    function message(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin, bytes32 hash)
-        internal
-        pure
-        returns (bytes memory)
-    {
+    /// @dev What a set-up names a chain by.
+    function network(uint256 chainId) internal pure returns (string memory) {
+        if (chainId == 5042) return "Arc mainnet (chain 5042), Live: real USDC";
+        if (chainId == 5042002) return "Arc Testnet (chain 5042002), Practice: test money";
+        if (chainId == 31337) return "a local test chain (chain 31337), Practice: test money";
+        return string.concat("chain ", vm.toString(chainId));
+    }
+
+    /// @dev What a set-up shows of where it applies: the network and the factory.
+    function where(uint256 chainId, address factory) internal pure returns (string memory) {
+        return string.concat(
+            "Network: ", network(chainId), "\nFactory: ", vm.toLowercase(vm.toString(factory)), "\n"
+        );
+    }
+
+    /// @dev The message for a set-up with this key and policy on `factory` (chain `chainId`), whose signature lasts
+    ///      until `deadline` and whose {AgentAccountFactory.setupHash} is `hash`.
+    function message(
+        uint256 chainId,
+        address factory,
+        address agent,
+        uint64 expiry,
+        uint16 maxLeverage,
+        uint128 maxMargin,
+        uint256 deadline,
+        bytes32 hash
+    ) internal pure returns (bytes memory) {
         return bytes(
             string.concat(
                 TEXT,
+                where(chainId, factory),
                 string.concat("Key: ", vm.toLowercase(vm.toString(agent)), "\n"),
                 string.concat(
                     "Up to ", vm.toString(uint256(maxLeverage)), "x and ", usdc(maxMargin), " USDC an order\n"
                 ),
                 string.concat("Until ", utcMinute(expiry), " UTC\n"),
+                string.concat("Signature valid until ", utcMinute(deadline), " UTC\n"),
                 "\n",
                 string.concat("Approval ", vm.toString(hash))
             )

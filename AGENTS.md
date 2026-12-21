@@ -66,10 +66,17 @@ Turbo leverage.
    `AgentAccountFactory.createAccountWithAgent(agent, expiry, maxLeverage, maxMargin)` (any `msg.value` is
    forwarded to the agent key as gas), or with one signature and no gas:
    `createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, deadline, signature)`. The owner signs
-   the factory's `setupMessage` (the key, its caps and expiry, then `setupHash`; the nonce is `nonces(owner)`) with
-   `personal_sign` on any network, with no network switch; anyone sends it and pays. It creates the account unless
-   it exists, applies `setAgent`'s checks and forwards `msg.value` to the key as gas. Each signature works once,
-   until its deadline (`SignatureExpired`; otherwise `InvalidSignature`); ECDSA is tried first (EIP-7702 owners),
+   the factory's `setupMessage` with `personal_sign` on any network, with no network switch; anyone sends it and
+   pays. The message's lines, after the two opening ones and a blank line: `Network: <name>` (`networkName`: 5042
+   "Arc mainnet (chain 5042), Live: real USDC", 5042002 "Arc Testnet (chain 5042002), Practice: test money", 31337
+   "a local test chain (chain 31337), Practice: test money", else "chain <id>"), `Factory: <address>`,
+   `Key: <address>`, `Up to <n>x and <margin> USDC an order`, `Until <expiry> UTC`,
+   `Signature valid until <deadline> UTC`, a blank line, `Approval <setupHash>` (the nonce is `nonces(owner)`). It
+   creates the account unless it exists, applies `setAgent`'s checks and forwards `msg.value` to the key as gas.
+   Each signature works once, until its deadline, which may be at most an hour ahead when relayed
+   (`SignatureExpired`, `DeadlineTooFar`; otherwise `InvalidSignature`). `revokeAgent` also cancels every set-up the
+   owner signed and nobody relayed (the factory's `cancelSetupsFor(owner)` jumps the nonce; the owner may call it
+   directly too); ECDSA is tried first (EIP-7702 owners),
    then ERC-1271. The factory approves through `AgentAccount.setAgentFromFactory`, which only it may call
    (`NotFactory`), so use accounts of the venue's factory (`accountOf(owner)`). Then the owner funds it. `setAgent`
    approves more keys or changes a policy; `setAgentBudget(agent, perDay)` caps the margin an agent commits per UTC

@@ -42,6 +42,15 @@ Findings of the contract audit (AUD-C-*) and the security review (SEC-*), fixed 
   that refuses USDC waits without blocking the batch. Tests: `VaultRequests.t.sol`, with an invariant suite on
   the queue's books.
 
+- **Signed key set-ups are short-lived, cancellable and say where they apply (AUD-C-8, AUD-A-6, 0152).** A
+  relayed set-up's deadline may be at most an hour ahead (`DeadlineTooFar`, `MAX_SETUP_WINDOW`); `revokeAgent`
+  also cancels every set-up the owner signed and nobody relayed (`cancelSetupsFor(owner)` jumps the nonce by
+  2^64), behind a 60k gas floor so a wallet's estimate always leaves enough, and a factory that refuses never
+  blocks the revocation. The message names the network ("Arc mainnet (chain 5042), Live: real USDC" and the
+  practice chains) and the factory, and shows "Signature valid until <deadline> UTC". Tests:
+  `AgentAccountBySig.t.sol` (`test_audC8_*`), the shared vectors (`AgentSetupVector.t.sol`), the SDK's and the
+  app's builder tests.
+
 ## Position management (v3.1)
 
 v3.1 lets a position change after it opens: add to it, close part of it, add margin, sized take-profit and

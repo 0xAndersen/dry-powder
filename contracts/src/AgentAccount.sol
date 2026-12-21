@@ -113,6 +113,11 @@ contract AgentAccount is Multicall {
     error MarketNotAllowed();
     /// @notice The key that started an add-on's order is no longer approved.
     error StarterNotApproved();
+    /// @notice Too little gas to cancel the owner's pending signed set-ups along with the revocation: send more.
+    error InsufficientGas();
+
+    /// @notice Gas {revokeAgent} must have left before it cancels pending signed set-ups at the factory.
+    uint256 public constant CANCEL_SETUPS_GAS = 60_000;
     /// @notice The agent did not accept the gas sent with its approval.
     error GasTopUpFailed();
     /// @notice Only the factory that deployed this account may do this.
@@ -168,11 +173,17 @@ contract AgentAccount is Multicall {
         _setAgent(agent, expiry, maxLeverage, maxMargin);
     }
 
-    /// @notice Removes `agent` at once. Its open positions and orders stay; the owner can manage them.
+    /// @notice Removes `agent` at once. Its open positions and orders stay; the owner can manage them. TWAPs it
+    ///         started end, and strategies it started pause, at their next poke. Also cancels every set-up the owner
+    ///         signed and nobody relayed yet ({AgentAccountFactory.cancelSetupsFor}), so a pending signature cannot
+    ///         approve the key again. That call never blocks the revocation: if the factory refuses, the key is
+    ///         revoked all the same; only a transaction sent with too little gas to try it is refused
+    ///         ({InsufficientGas}), so a wallet's estimate always leaves enough.
     function revokeAgent(address agent) external onlyOwner {
         delete agents[agent];
         delete budgets[agent];
         emit AgentRevoked(agent);
+        _cancelPendingSetups();
     }
 
     /// @notice Caps the margin `agent` may commit per UTC day (0: no daily cap). Takes effect at once; what the
@@ -311,6 +322,17 @@ contract AgentAccount is Multicall {
 
     // ───────────────────────────── Internal ─────────────────────────────
 
+    function _cancelPendingSetups() private {
+        address factory = _deployer;
+        if (factory.code.length == 0) return;
+        uint256 gasBefore = gasleft();
+        if (gasBefore < CANCEL_SETUPS_GAS) revert InsufficientGas();
+        try AgentAccountFactory(factory).cancelSetupsFor(owner) {}
+        catch {
+            if (gasleft() <= gasBefore / 64) revert InsufficientGas();
+        }
+    }
+
     function _setAgent(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin) private {
         if (agent == address(0)) revert ZeroAddress();
         if (agent == owner || expiry <= block.timestamp || maxLeverage == 0 || maxMargin == 0) revert InvalidPolicy();
@@ -357,9 +379,13 @@ contract AgentAccountFactory {
     bytes32 public constant SETUP_TYPEHASH = keccak256(
         "DryPowderAgentSetup(uint256 chainId,address factory,address owner,address agent,uint64 expiry,uint16 maxLeverage,uint128 maxMargin,uint256 nonce,uint256 deadline)"
     );
-    /// @dev The lines every set-up message starts with; {setupMessage} follows them with the key, its policy and
-    ///      the set-up's hash.
+    /// @dev The lines every set-up message starts with; {setupMessage} follows them with the network, the factory,
+    ///      the key, its policy, the signature's deadline and the set-up's hash.
     bytes private constant SETUP_TEXT = "Dry Powder\nLet this trading key trade for you. It can never withdraw.\n\n";
+    /// @notice A signed set-up's deadline may be at most this far ahead when it is relayed.
+    uint256 public constant MAX_SETUP_WINDOW = 1 hours;
+    /// @notice How far {cancelSetupsFor} moves an owner's nonce: past any set-up signed ahead for a later nonce.
+    uint256 public constant NONCE_JUMP = 1 << 64;
 
     /// @notice The collateral each account approves to the engine.
     IERC20 public immutable usdc;
@@ -369,7 +395,7 @@ contract AgentAccountFactory {
     /// @notice The account of `owner` (zero until it is created).
     mapping(address owner => address account) public accountOf;
     /// @notice The nonce the next signed set-up of `owner` must carry. Each relayed set-up uses one, so a
-    ///         signature works once; nothing else changes it.
+    ///         signature works once; {cancelSetupsFor} jumps it, cancelling every set-up signed and not yet relayed.
     mapping(address owner => uint256) public nonces;
 
     /// @notice The account of `owner` was created.
@@ -380,8 +406,15 @@ contract AgentAccountFactory {
         address indexed owner, address indexed account, address indexed agent, address relayer, uint256 nonce
     );
 
+    /// @notice Pending signed set-ups of `owner` were cancelled; the next must carry `nonce`.
+    event SetupsCancelled(address indexed owner, uint256 nonce);
+
     /// @notice The owner already has an account.
     error AccountExists();
+    /// @notice The signed set-up's deadline is more than {MAX_SETUP_WINDOW} ahead: sign one that ends sooner.
+    error DeadlineTooFar(uint256 deadline, uint256 latest);
+    /// @notice Only the owner or the owner's account may cancel the owner's set-ups.
+    error NotAllowed();
     /// @notice The signed set-up is past its `deadline`: the owner signs a new one.
     error SignatureExpired(uint256 deadline);
     /// @notice The signature is not the owner's over this set-up at the owner's current nonce ({nonces}): signed by
@@ -391,6 +424,15 @@ contract AgentAccountFactory {
     constructor(IERC20 usdc_, IEngine engine_) {
         usdc = usdc_;
         engine = engine_;
+    }
+
+    /// @notice Cancels every set-up `owner` signed that was not relayed yet, by jumping the owner's nonce by
+    ///         {NONCE_JUMP}. The owner, or the owner's account (which calls it from {AgentAccount.revokeAgent}).
+    function cancelSetupsFor(address owner) external {
+        if (msg.sender != owner && msg.sender != accountOf[owner]) revert NotAllowed();
+        uint256 nonce = nonces[owner] + NONCE_JUMP;
+        nonces[owner] = nonce;
+        emit SetupsCancelled(owner, nonce);
     }
 
     /// @notice Creates the account of `owner`. Anyone may call it for anyone; the owner is fixed at creation.
@@ -423,7 +465,8 @@ contract AgentAccountFactory {
     /// @param expiry Unix time the approval ends; the message shows the UTC minute it falls in.
     /// @param maxLeverage Largest leverage the key may open, in whole multiples; the message shows it.
     /// @param maxMargin Largest margin per call, in 6-decimal USDC; the message shows it in USDC.
-    /// @param deadline Last Unix time the signature may be used.
+    /// @param deadline Last Unix time the signature may be used, at most {MAX_SETUP_WINDOW} after the relay; the
+    ///        message shows the UTC minute it falls in.
     /// @param signature The owner's signature: 65 bytes `r, s, v` for a key, whatever its ERC-1271 check takes
     ///        for a contract.
     /// @return account The owner's account.
@@ -437,6 +480,9 @@ contract AgentAccountFactory {
         bytes calldata signature
     ) external payable returns (address account) {
         if (block.timestamp > deadline) revert SignatureExpired(deadline);
+        if (deadline > block.timestamp + MAX_SETUP_WINDOW) {
+            revert DeadlineTooFar(deadline, block.timestamp + MAX_SETUP_WINDOW);
+        }
         uint256 nonce = nonces[owner];
         bytes32 digest = MessageHashUtils.toEthSignedMessageHash(
             setupMessage(owner, agent, expiry, maxLeverage, maxMargin, nonce, deadline)
@@ -478,24 +524,28 @@ contract AgentAccountFactory {
     }
 
     /// @notice The exact bytes `owner` signs with `personal_sign` (EIP-191) to approve `agent`. A wallet shows them as
-    ///         they are, so they say what is approved, in eight lines joined by "\n" (no newline at the end):
+    ///         they are, so they say what is approved and where, in eleven lines joined by "\n" (no newline at the
+    ///         end):
     ///
     ///             Dry Powder
     ///             Let this trading key trade for you. It can never withdraw.
     ///
+    ///             Network: <networkName(chain)>
+    ///             Factory: <this factory>
     ///             Key: <agent>
     ///             Up to <maxLeverage>x and <maxMargin> USDC an order
     ///             Until <expiry> UTC
+    ///             Signature valid until <deadline> UTC
     ///
     ///             Approval <setupHash>
     ///
-    ///         `agent` is 0x and 40 lowercase hex digits; `maxLeverage` is in base 10; `maxMargin` is in whole USDC,
-    ///         with a fraction only when it is not zero and without trailing zeros (1000000000 is "1000", 1500000 is
-    ///         "1.5", 1 is "0.000001"); `expiry` is the UTC minute it falls in, "YYYY-MM-DD HH:MM", the year in full
-    ///         after 9999 ({TextFormat}); {setupHash} is 0x and 64 lowercase hex digits. The hash comes last and
-    ///         binds every parameter, also those the text leaves out: the owner (who signs), the nonce, the deadline,
-    ///         this chain and this factory. Apps and relayers can check what they show against it. Pass the owner's
-    ///         current {nonces} entry as `nonce`.
+    ///         The network is {networkName} of this chain; the factory and `agent` are 0x and 40 lowercase hex
+    ///         digits; `maxLeverage` is in base 10; `maxMargin` is in whole USDC, with a fraction only when it is not
+    ///         zero and without trailing zeros (1000000000 is "1000", 1500000 is "1.5", 1 is "0.000001"); `expiry`
+    ///         and `deadline` are the UTC minute they fall in, "YYYY-MM-DD HH:MM", the year in full after 9999
+    ///         ({TextFormat}); {setupHash} is 0x and 64 lowercase hex digits. The hash comes last and binds every
+    ///         parameter, also those the text leaves out: the owner (who signs) and the nonce. Apps and relayers can
+    ///         check what they show against it. Pass the owner's current {nonces} entry as `nonce`.
     function setupMessage(
         address owner,
         address agent,
@@ -506,19 +556,38 @@ contract AgentAccountFactory {
         uint256 deadline
     ) public view returns (bytes memory) {
         bytes32 hash = setupHash(owner, agent, expiry, maxLeverage, maxMargin, nonce, deadline);
-        return bytes.concat(
+        bytes memory where = bytes.concat(
             SETUP_TEXT,
-            "Key: ",
-            bytes(Strings.toHexString(agent)),
+            "Network: ",
+            bytes(networkName(block.chainid)),
+            "\nFactory: ",
+            bytes(Strings.toHexString(address(this))),
+            "\nKey: ",
+            bytes(Strings.toHexString(agent))
+        );
+        return bytes.concat(
+            where,
             "\nUp to ",
             bytes(Strings.toString(maxLeverage)),
             "x and ",
             bytes(TextFormat.usdc(maxMargin)),
             " USDC an order\nUntil ",
             bytes(TextFormat.utcMinute(expiry)),
+            " UTC\nSignature valid until ",
+            bytes(TextFormat.utcMinute(deadline)),
             " UTC\n\nApproval ",
             bytes(Strings.toHexString(uint256(hash), 32))
         );
+    }
+
+    /// @notice How a set-up message names chain `chainId`, so the owner sees whether real money is at stake:
+    ///         5042 "Arc mainnet (chain 5042), Live: real USDC"; 5042002 "Arc Testnet (chain 5042002), Practice:
+    ///         test money"; 31337 "a local test chain (chain 31337), Practice: test money"; any other "chain <id>".
+    function networkName(uint256 chainId) public pure returns (string memory) {
+        if (chainId == 5042) return "Arc mainnet (chain 5042), Live: real USDC";
+        if (chainId == 5042002) return "Arc Testnet (chain 5042002), Practice: test money";
+        if (chainId == 31337) return "a local test chain (chain 31337), Practice: test money";
+        return string.concat("chain ", Strings.toString(chainId));
     }
 
     /// @notice Address the account of `owner` has, or will have once created.

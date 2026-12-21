@@ -15,8 +15,20 @@ export const AGENT_SETUP_TYPE =
 /** AgentAccountFactory.SETUP_TYPEHASH */
 export const AGENT_SETUP_TYPEHASH: Hex = keccak256(toHex(AGENT_SETUP_TYPE));
 
-/** The lines every set-up message starts with; agentSetupMessage follows them with the key, its policy and the hash. */
+/** The lines every set-up message starts with; agentSetupMessage follows them with the network, the factory, the key, its policy, the signature's deadline and the hash. */
 export const AGENT_SETUP_TEXT = "Dry Powder\nLet this trading key trade for you. It can never withdraw.\n\n";
+
+/** AgentAccountFactory.MAX_SETUP_WINDOW: a set-up's deadline may be at most this many seconds after the relay sends it. */
+export const AGENT_SETUP_MAX_WINDOW = 3_600;
+
+/** AgentAccountFactory.networkName: how a set-up message names the chain, so the owner sees whether real money is at stake. */
+export function agentSetupNetwork(chainId: number | bigint): string {
+  const id = BigInt(chainId);
+  if (id === 5042n) return "Arc mainnet (chain 5042), Live: real USDC";
+  if (id === 5042002n) return "Arc Testnet (chain 5042002), Practice: test money";
+  if (id === 31337n) return "a local test chain (chain 31337), Practice: test money";
+  return `chain ${id}`;
+}
 
 /** What a signed set-up approves, and where. */
 export type AgentSetupParams = {
@@ -36,7 +48,7 @@ export type AgentSetupParams = {
   maxMargin: bigint;
   /** The owner's current `nonces(owner)` on the factory: each relayed set-up uses one. */
   nonce: number | bigint;
-  /** Last Unix time the signature may be used. */
+  /** Last Unix time the signature may be used: at most AGENT_SETUP_MAX_WINDOW after the relay sends it. */
   deadline: number | bigint;
 };
 
@@ -112,16 +124,21 @@ function utcMinuteText(timestamp: bigint): string {
  *   Dry Powder
  *   Let this trading key trade for you. It can never withdraw.
  *
+ *   Network: Arc Testnet (chain 5042002), Practice: test money
+ *   Factory: 0xc264921f0830b2b1e3f3674cad7f6c2786269d68
  *   Key: 0xc68aad2a509e650e735a7f78fcbb20d3dd9113ee
  *   Up to 50x and 500 USDC an order
  *   Until 2025-10-16 08:53 UTC
+ *   Signature valid until 2025-10-09 09:23 UTC
  *
- *   Approval 0xe6d8a33db78830853b4406b951a60ae58e71ccec5d691081a0d15e831e0d4287
+ *   Approval 0x…
  */
 export function agentSetupMessage(p: AgentSetupParams): string {
   const hash = agentSetupHash(p); // refuses anything the contract cannot take
   const leverage = uint("maxLeverage", p.maxLeverage, 16);
   const margin = usdcText(uint("maxMargin", p.maxMargin, 128));
   const until = utcMinuteText(uint("expiry", p.expiry, 64));
-  return `${AGENT_SETUP_TEXT}Key: ${p.agent.toLowerCase()}\nUp to ${leverage}x and ${margin} USDC an order\nUntil ${until} UTC\n\nApproval ${hash}`;
+  const validUntil = utcMinuteText(uint("deadline", p.deadline, 256));
+  const where = `Network: ${agentSetupNetwork(p.chainId)}\nFactory: ${p.factory.toLowerCase()}\n`;
+  return `${AGENT_SETUP_TEXT}${where}Key: ${p.agent.toLowerCase()}\nUp to ${leverage}x and ${margin} USDC an order\nUntil ${until} UTC\nSignature valid until ${validUntil} UTC\n\nApproval ${hash}`;
 }

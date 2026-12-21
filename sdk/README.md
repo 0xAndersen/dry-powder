@@ -163,11 +163,27 @@ coming back from closes does not refill the budget, so it bounds what an agent c
 
 With no gas for the owner, one signature does the same set-up (v3.3). Read `nonces(owner)` on the factory, build
 the message with `agentSetupMessage(params)` (`chainId`, `factory`, `owner`, `agent`, `expiry`, `maxLeverage`,
-`maxMargin`, `nonce`, `deadline`; the message names the key, its caps and expiry, then `agentSetupHash`), and have
-the owner sign it with `personal_sign` on any network. Anyone may then send
-`createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, deadline, signature)` on the factory
-(`agentAccountFactoryAbi`), paying the gas and any `msg.value` for the key. Each signature works once, until its
-deadline (`SignatureExpired`, else `InvalidSignature`). The app sends it through the venue's set-up relay
+`maxMargin`, `nonce`, `deadline`), and have the owner sign it with `personal_sign` on any network. Its lines:
+
+```
+Dry Powder
+Let this trading key trade for you. It can never withdraw.
+
+Network: Arc Testnet (chain 5042002), Practice: test money
+Factory: 0x…
+Key: 0x…
+Up to 50x and 500 USDC an order
+Until 2025-10-16 08:53 UTC
+Signature valid until 2025-10-09 09:23 UTC
+
+Approval 0x… (agentSetupHash)
+```
+
+The network line is `agentSetupNetwork(chainId)`: "Arc mainnet (chain 5042), Live: real USDC" on mainnet. Anyone may
+then send `createAccountWithAgentBySig(owner, agent, expiry, maxLeverage, maxMargin, deadline, signature)` on the
+factory (`agentAccountFactoryAbi`), paying the gas and any `msg.value` for the key. Each signature works once, until
+its deadline, which may be at most `AGENT_SETUP_MAX_WINDOW` (an hour) ahead when it is sent (`SignatureExpired`,
+`DeadlineTooFar`, else `InvalidSignature`). Revoking any key cancels the owner's signed set-ups that were not sent. The app sends it through the venue's set-up relay
 ([`docs/sign-to-trade.md`](../docs/sign-to-trade.md)).
 
 ### Strategies

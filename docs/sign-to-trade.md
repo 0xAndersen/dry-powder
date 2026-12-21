@@ -171,8 +171,10 @@ server (`server.mjs`), with the relayer key as a host secret, behind TLS, named 
 
 ## Phishing
 
-The message itself spells out what it approves, above the hash that binds it: the key's address, its leverage cap,
-its margin cap per order and its expiry (to the UTC minute), and that it can never withdraw. The factory rebuilds
+The message itself spells out what it approves and where, above the hash that binds it: the network (with "Live: real
+USDC" or "Practice: test money"), the factory, the key's address, its leverage cap, its margin cap per order, its
+expiry and when the signature stops working (to the UTC minute, at most an hour ahead), and that it can never
+withdraw. The factory rebuilds
 those words from the call, so they cannot disagree with what is approved (the security review's Medium finding).
 Example:
 
@@ -180,16 +182,19 @@ Example:
 Dry Powder
 Let this trading key trade for you. It can never withdraw.
 
+Network: Arc Testnet (chain 5042002), Practice: test money
+Factory: 0xc264921f0830b2b1e3f3674cad7f6c2786269d68
 Key: 0xc68aad2a509e650e735a7f78fcbb20d3dd9113ee
 Up to 50x and 500 USDC an order
 Until 2025-10-16 08:53 UTC
+Signature valid until 2025-10-09 09:23 UTC
 
-Approval 0xe6d8a33db78830853b4406b951a60ae58e71ccec5d691081a0d15e831e0d4287
+Approval 0x…
 ```
 
 The app also shows, beside the request, the same values and the last characters of the hash, to match against the
 wallet's prompt; the passkey wallet's approval step lists them for a set-up this page prepared. Only the hash binds
-the owner, nonce, deadline, chain and factory, and the text is not bound to the app's domain: a look-alike page can
+the owner and the nonce, and the text is not bound to the app's domain: a look-alike page can
 still ask for a signature over its own key, which an owner notices only by comparing the key with the one the app
 shows.
 

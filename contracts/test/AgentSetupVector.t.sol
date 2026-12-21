@@ -36,6 +36,7 @@ contract AgentSetupVectorTest is Test {
 
     /// @dev A set-up whose message only is recorded: nothing is signed or relayed, so any values will do.
     struct Case {
+        uint256 chainId;
         address owner;
         address agent;
         uint64 expiry;
@@ -87,7 +88,7 @@ contract AgentSetupVectorTest is Test {
             maxLeverage: type(uint16).max,
             maxMargin: type(uint128).max,
             nonce: 1,
-            deadline: type(uint256).max
+            deadline: NOW + 1 hours
         });
         v[2] = Vector({
             name: "a fraction of a USDC, until a leap day",
@@ -107,7 +108,7 @@ contract AgentSetupVectorTest is Test {
             maxLeverage: 1000,
             maxMargin: 1,
             nonce: 3,
-            deadline: NOW + 1 days
+            deadline: NOW + 59 minutes
         });
         v[4] = Vector({
             name: "six decimals, a key with leading zeros, until the first five-digit year",
@@ -117,7 +118,7 @@ contract AgentSetupVectorTest is Test {
             maxLeverage: 5000,
             maxMargin: 123_456_789,
             nonce: 4,
-            deadline: NOW + 7 days
+            deadline: NOW + 1 minutes
         });
     }
 
@@ -129,7 +130,9 @@ contract AgentSetupVectorTest is Test {
         for (uint256 i; i < CASES; ++i) {
             uint256 unit = 10 ** (_draw(i, "round", 8) % 13);
             uint256 margin = _draw(i, "maxMargin", 128) / unit * unit;
+            uint256[4] memory chains = [uint256(5042), 5042002, 31337, _draw(i, "chainId", 48)];
             c[i] = Case({
+                chainId: chains[i % 4],
                 owner: address(uint160(_draw(i, "owner", 160))),
                 agent: address(uint160(_draw(i, "agent", 160))),
                 expiry: uint64(_draw(i, "expiry", 64)),
@@ -157,8 +160,17 @@ contract AgentSetupVectorTest is Test {
         c.signature = abi.encodePacked(r, s, sv);
     }
 
-    function _caseMessage(Case memory c) internal view returns (bytes memory) {
-        return factory.setupMessage(c.owner, c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.nonce, c.deadline);
+    /// @dev The factory's message for `c`, on `c`'s chain.
+    function _caseMessage(Case memory c) internal returns (bytes memory m) {
+        vm.chainId(c.chainId);
+        m = factory.setupMessage(c.owner, c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.nonce, c.deadline);
+        vm.chainId(ARC_TESTNET);
+    }
+
+    function _caseHash(Case memory c) internal returns (bytes32 h) {
+        vm.chainId(c.chainId);
+        h = factory.setupHash(c.owner, c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.nonce, c.deadline);
+        vm.chainId(ARC_TESTNET);
     }
 
     function test_setupVectors_matchTheSharedFixture() public {
@@ -200,7 +212,16 @@ contract AgentSetupVectorTest is Test {
             assertEq(vm.parseJsonBytes(json, string.concat(at, ".signature")), c[i].signature, "signature");
             assertEq(
                 c[i].message,
-                SetupSpec.message(v[i].agent, v[i].expiry, v[i].maxLeverage, v[i].maxMargin, c[i].hash),
+                SetupSpec.message(
+                    ARC_TESTNET,
+                    address(factory),
+                    v[i].agent,
+                    v[i].expiry,
+                    v[i].maxLeverage,
+                    v[i].maxMargin,
+                    v[i].deadline,
+                    c[i].hash
+                ),
                 "the message as specified"
             );
 
@@ -227,9 +248,9 @@ contract AgentSetupVectorTest is Test {
         }
     }
 
-    function _checkCase(string memory json, uint256 i, Case memory c, bytes memory message) internal view {
+    function _checkCase(string memory json, uint256 i, Case memory c, bytes memory message) internal {
         string memory at = string.concat(".messages[", vm.toString(i), "]");
-        assertEq(vm.parseJsonUint(json, string.concat(at, ".chainId")), ARC_TESTNET, "chainId");
+        assertEq(vm.parseJsonUint(json, string.concat(at, ".chainId")), c.chainId, "chainId");
         assertEq(vm.parseJsonAddress(json, string.concat(at, ".factory")), address(factory), "factory");
         assertEq(vm.parseJsonAddress(json, string.concat(at, ".owner")), c.owner, "owner");
         assertEq(vm.parseJsonAddress(json, string.concat(at, ".agent")), c.agent, "agent");
@@ -239,9 +260,13 @@ contract AgentSetupVectorTest is Test {
         assertEq(vm.parseJsonUint(json, string.concat(at, ".nonce")), c.nonce, "nonce");
         assertEq(vm.parseJsonUint(json, string.concat(at, ".deadline")), c.deadline, "deadline");
         assertEq(vm.parseJsonString(json, string.concat(at, ".message")), string(message), "message");
-        bytes32 hash = factory.setupHash(c.owner, c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.nonce, c.deadline);
+        bytes32 hash = _caseHash(c);
         assertEq(
-            message, SetupSpec.message(c.agent, c.expiry, c.maxLeverage, c.maxMargin, hash), "the message as specified"
+            message,
+            SetupSpec.message(
+                c.chainId, address(factory), c.agent, c.expiry, c.maxLeverage, c.maxMargin, c.deadline, hash
+            ),
+            "the message as specified"
         );
     }
 
@@ -254,7 +279,7 @@ contract AgentSetupVectorTest is Test {
     {
         json = string.concat(
             "{\n",
-            '  "description": "Test vectors for AgentAccountFactory.createAccountWithAgentBySig, generated from the contract by contracts/test/AgentSetupVector.t.sol (WRITE_SETUP_VECTORS=true forge test --match-contract AgentSetupVectorTest). message is the text the owner signs with personal_sign (EIP-191): text, then the key (lowercase hex), its leverage cap, its margin cap in whole USDC (a fraction only when it is not zero, no trailing zeros) and its expiry as a UTC minute (YYYY-MM-DD HH:MM, the year in full after 9999), then the set-up hash (AgentAccountFactory.setupMessage has the layout); messageHex is its bytes, digest the EIP-191 hash of it, signature the owner key\'s signature, which the factory accepts. messages holds the factory\'s message for pseudo-random keys and policies, for other builders to match byte for byte (nothing there is signed). The owner key is a throwaway key from a public label: never fund it.",\n',
+            '  "description": "Test vectors for AgentAccountFactory.createAccountWithAgentBySig, generated from the contract by contracts/test/AgentSetupVector.t.sol (WRITE_SETUP_VECTORS=true forge test --match-contract AgentSetupVectorTest). message is the text the owner signs with personal_sign (EIP-191): text, then the network (AgentAccountFactory.networkName of chainId), the factory and the key (lowercase hex), its leverage cap, its margin cap in whole USDC (a fraction only when it is not zero, no trailing zeros), its expiry and the signature deadline as UTC minutes (YYYY-MM-DD HH:MM, the year in full after 9999), then the set-up hash (AgentAccountFactory.setupMessage has the layout); messageHex is its bytes, digest the EIP-191 hash of it, signature the owner key\'s signature, which the factory accepts. messages holds the factory\'s message for pseudo-random keys and policies, for other builders to match byte for byte (nothing there is signed). The owner key is a throwaway key from a public label: never fund it.",\n',
             '  "typehash": "',
             vm.toString(factory.SETUP_TYPEHASH()),
             '",\n',
@@ -278,7 +303,7 @@ contract AgentSetupVectorTest is Test {
             '      "name": "',
             v.name,
             '",\n      "chainId": ',
-            vm.toString(block.chainid),
+            vm.toString(ARC_TESTNET),
             ',\n      "factory": "',
             vm.toString(address(factory)),
             '",\n      "owner": "',
@@ -321,7 +346,7 @@ contract AgentSetupVectorTest is Test {
     function _caseJson(Case memory c, bytes memory message) internal view returns (string memory) {
         string memory params = string.concat(
             '      "chainId": ',
-            vm.toString(block.chainid),
+            vm.toString(c.chainId),
             ',\n      "factory": "',
             vm.toString(address(factory)),
             '",\n      "owner": "',

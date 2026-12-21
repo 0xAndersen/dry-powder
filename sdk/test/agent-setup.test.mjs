@@ -25,7 +25,7 @@ const paramsOf = (v) => ({
 
 /** The layout AgentAccountFactory.setupMessage documents: the text, the key, the policy, a blank line, the hash. */
 const LAYOUT =
-  /^Dry Powder\nLet this trading key trade for you\. It can never withdraw\.\n\nKey: 0x[0-9a-f]{40}\nUp to [1-9][0-9]*x and (0|[1-9][0-9]*)(\.[0-9]{0,5}[1-9])? USDC an order\nUntil [1-9][0-9]{3,}-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9] UTC\n\nApproval 0x[0-9a-f]{64}$/;
+  /^Dry Powder\nLet this trading key trade for you\. It can never withdraw\.\n\nNetwork: (Arc mainnet \(chain 5042\), Live: real USDC|Arc Testnet \(chain 5042002\), Practice: test money|a local test chain \(chain 31337\), Practice: test money|chain [0-9]+)\nFactory: 0x[0-9a-f]{40}\nKey: 0x[0-9a-f]{40}\nUp to [1-9][0-9]*x and (0|[1-9][0-9]*)(\.[0-9]{0,5}[1-9])? USDC an order\nUntil [1-9][0-9]{3,}-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9] UTC\nSignature valid until [0-9]{4,}-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9] UTC\n\nApproval 0x[0-9a-f]{64}$/;
 
 test("the type string, its hash and the text are the factory's", () => {
   assert.equal(AGENT_SETUP_TYPEHASH, fixture.typehash);
@@ -44,7 +44,7 @@ for (const v of fixture.vectors) {
     assert.equal(toHex(message), v.messageHex);
     assert.equal(hashMessage(message), v.digest);
     assert.match(message, LAYOUT);
-    assert.ok(message.startsWith(`${AGENT_SETUP_TEXT}Key: ${v.agent.toLowerCase()}\nUp to ${v.maxLeverage}x and `));
+    assert.ok(message.startsWith(`${AGENT_SETUP_TEXT}Network: Arc Testnet (chain 5042002), Practice: test money\nFactory: ${v.factory.toLowerCase()}\nKey: ${v.agent.toLowerCase()}\nUp to ${v.maxLeverage}x and `));
     assert.ok(message.endsWith(`\n\nApproval ${v.hash}`));
   });
 
@@ -68,14 +68,14 @@ test("the factory's messages for pseudo-random keys and policies, byte for byte"
 test("margins, times and keys read as the factory writes them", () => {
   const p = paramsOf(fixture.vectors[0]);
   const lines = (change) => agentSetupMessage({ ...p, ...change }).split("\n");
-  const margin = (maxMargin) => lines({ maxMargin })[4];
+  const margin = (maxMargin) => lines({ maxMargin })[6];
   assert.equal(margin(1_000_000_000n), "Up to 50x and 1000 USDC an order");
   assert.equal(margin(1_500_000n), "Up to 50x and 1.5 USDC an order");
   assert.equal(margin(1n), "Up to 50x and 0.000001 USDC an order");
   assert.equal(margin(100_000n), "Up to 50x and 0.1 USDC an order");
   assert.equal(margin(1_010_000n), "Up to 50x and 1.01 USDC an order");
   assert.equal(margin(2n ** 128n - 1n), "Up to 50x and 340282366920938463463374607431768.211455 USDC an order");
-  const until = (expiry) => lines({ expiry })[5];
+  const until = (expiry) => lines({ expiry })[7];
   assert.equal(until(0n), "Until 1970-01-01 00:00 UTC");
   assert.equal(until(59), "Until 1970-01-01 00:00 UTC");
   assert.equal(until(951_782_400n), "Until 2000-02-29 00:00 UTC");
@@ -86,8 +86,8 @@ test("margins, times and keys read as the factory writes them", () => {
   assert.equal(until(253_402_300_799n), "Until 9999-12-31 23:59 UTC");
   assert.equal(until(253_402_300_800n), "Until 10000-01-01 00:00 UTC");
   assert.equal(until(2n ** 64n - 1n), "Until 584554051223-11-09 07:00 UTC");
-  assert.equal(lines({ maxLeverage: 65_535 })[4], "Up to 65535x and 500 USDC an order");
-  assert.equal(lines({ agent: "0x0000000000000000000000000000000000C0FFEE" })[3], "Key: 0x0000000000000000000000000000000000c0ffee");
+  assert.equal(lines({ maxLeverage: 65_535 })[6], "Up to 65535x and 500 USDC an order");
+  assert.equal(lines({ agent: "0x0000000000000000000000000000000000C0FFEE" })[5], "Key: 0x0000000000000000000000000000000000c0ffee");
 });
 
 test("any time reads as JavaScript's date of that minute, any margin as its digits with the point six from the end", () => {
@@ -114,8 +114,8 @@ test("any time reads as JavaScript's date of that minute, any margin as its digi
     const decimals = digits.slice(-6).replace(/0+$/, "");
     const usdc = decimals ? `${digits.slice(0, -6)}.${decimals}` : digits.slice(0, -6);
     const lines = agentSetupMessage({ ...p, expiry, maxMargin }).split("\n");
-    assert.equal(lines[5], `Until ${date} UTC`, `expiry ${expiry}`);
-    assert.equal(lines[4], `Up to 50x and ${usdc} USDC an order`, `maxMargin ${maxMargin}`);
+    assert.equal(lines[7], `Until ${date} UTC`, `expiry ${expiry}`);
+    assert.equal(lines[6], `Up to 50x and ${usdc} USDC an order`, `maxMargin ${maxMargin}`);
   }
 });
 
@@ -149,16 +149,16 @@ test("every parameter is in the hash", () => {
   assert.ok(!hashes.has(fixture.vectors[0].hash));
 });
 
-test("another key, cap or minute of expiry changes the text the wallet shows, not only the hash", () => {
+test("another chain, factory, key, cap, or minute of expiry or deadline changes the text the wallet shows, not only the hash", () => {
   const p = paramsOf(fixture.vectors[0]);
   const other = "0x000000000000000000000000000000000000dEaD";
   const shown = (change) => agentSetupMessage({ ...p, ...change }).split("\n\nApproval ")[0];
   const text = shown({});
-  for (const change of [{ agent: other }, { maxLeverage: p.maxLeverage + 1 }, { maxMargin: p.maxMargin + 1n }, { expiry: p.expiry + 60n }]) {
+  for (const change of [{ chainId: 1 }, { factory: other }, { agent: other }, { maxLeverage: p.maxLeverage + 1 }, { maxMargin: p.maxMargin + 1n }, { expiry: p.expiry + 60n }, { deadline: p.deadline + 60n }]) {
     assert.notEqual(shown(change), text, JSON.stringify(change, (_, x) => (typeof x === "bigint" ? `${x}` : x)));
   }
-  // The rest is in the hash only: the chain, the factory, the owner (who signs), the nonce, the deadline, the seconds.
-  for (const change of [{ chainId: 1 }, { factory: other }, { owner: other }, { nonce: p.nonce + 1n }, { deadline: p.deadline + 1n }, { expiry: p.expiry + 1n }]) {
+  // The rest is in the hash only: the owner (who signs), the nonce, the seconds.
+  for (const change of [{ owner: other }, { nonce: p.nonce + 1n }, { deadline: p.deadline + 1n }, { expiry: p.expiry + 1n }]) {
     assert.equal(shown(change), text);
   }
 });
@@ -178,4 +178,15 @@ test("values the contract cannot take are refused, whatever viem version encodes
   }
   assert.throws(() => agentSetupHash({ ...p, owner: "0x1234" }));
   assert.throws(() => agentSetupMessage({ ...p, agent: "0x1234" }));
+});
+
+test("the message names the network and the factory, and when the signature stops working", () => {
+  const p = paramsOf(fixture.vectors[0]);
+  const lines = (change) => agentSetupMessage({ ...p, ...change }).split("\n");
+  assert.equal(lines({ chainId: 5042 })[3], "Network: Arc mainnet (chain 5042), Live: real USDC");
+  assert.equal(lines({ chainId: 5042002 })[3], "Network: Arc Testnet (chain 5042002), Practice: test money");
+  assert.equal(lines({ chainId: 31337 })[3], "Network: a local test chain (chain 31337), Practice: test money");
+  assert.equal(lines({ chainId: 1 })[3], "Network: chain 1");
+  assert.equal(lines({})[4], `Factory: ${p.factory.toLowerCase()}`);
+  assert.equal(lines({ deadline: 1_794_441_599n })[8], "Signature valid until 2026-11-11 23:59 UTC");
 });
