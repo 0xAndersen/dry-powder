@@ -55,6 +55,13 @@ Findings of the contract audit (AUD-C-*) and the security review (SEC-*), fixed 
   than the published `allocated` could pay the excess out of other seasons' pools held by the same contract; now a
   claim past it reverts (`AllocationExceeded`) and `canClaim` says false. Test: `PrizeDistributor.t.sol`.
 
+- **Agent accounts pass on exactly the oracle's fee (AUD-C-7, 0154).** `openPosition`, `closePosition` and
+  `removeMargin` forwarded all of `msg.value` to the engine, which refunds any excess to its caller, the account,
+  which cannot take native value: a call with a little too much value reverted, exits included. The account now
+  forwards exactly `pyth.getUpdateFee(priceUpdate)` and returns the rest to the caller; a caller that refuses it
+  still exits, and the rest stays in the account (`RefundKept`; on Arc it is USDC the owner can withdraw). Tests:
+  `AgentAccount.t.sol` (`test_audC7_*`).
+
 ## Position management (v3.1)
 
 v3.1 lets a position change after it opens: add to it, close part of it, add margin, sized take-profit and

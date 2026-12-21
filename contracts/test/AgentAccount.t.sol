@@ -451,4 +451,44 @@ contract AgentAccountTest is Base {
         acct.setReferrer(bob);
         assertEq(engine.referrerOf(address(acct)), bob);
     }
+
+    // ───────────────────────────── AUD-C-7: the oracle's fee, exactly ─────────────────────────────
+
+    function test_audC7_forwardsExactlyTheOraclesFee_andRefundsTheRest() public {
+        vm.deal(agent, 1 ether);
+        skip(1);
+        bytes[] memory update = _fresh(BTC, lastPrice[BTC], 0, -8);
+        uint256 before = agent.balance;
+        vm.prank(agent);
+        acct.openPosition{value: 1000}(_params(BTC, true, 100e6, 1_000e6), update);
+        assertEq(before - agent.balance, PYTH_FEE, "only the oracle's fee is spent");
+        assertEq(address(acct).balance, 0);
+
+        skip(1);
+        update = _fresh(BTC, lastPrice[BTC], 0, -8);
+        before = agent.balance;
+        vm.prank(agent);
+        acct.closePosition{value: 500}(BTC, 0, 0, update);
+        assertEq(before - agent.balance, PYTH_FEE);
+    }
+
+    function test_audC7_aCallerThatRefusesTheRefundStillExits() public {
+        // An agent that is a contract with no way to take native value.
+        address refuser = address(new NoReceive());
+        vm.prank(alice);
+        acct.setAgent(refuser, expiry, 10, 1_000e6);
+        vm.deal(refuser, 1 ether);
+        vm.prank(refuser);
+        acct.openPosition(_params(BTC, true, 100e6, 1_000e6), _noBytes());
+        skip(1);
+        bytes[] memory update = _fresh(BTC, lastPrice[BTC], 0, -8);
+        vm.expectEmit(true, false, false, true, address(acct));
+        emit AgentAccount.RefundKept(refuser, 99);
+        vm.prank(refuser);
+        acct.closePosition{value: 100}(BTC, 0, 0, update);
+        assertEq(engine.getPosition(address(acct), BTC).trader, address(0), "closed");
+        assertEq(address(acct).balance, 99, "the rest stays in the account");
+    }
 }
+
+contract NoReceive {}

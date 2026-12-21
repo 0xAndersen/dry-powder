@@ -94,6 +94,9 @@ contract AgentAccount is Multicall {
     event MarketAllowed(bytes32 indexed marketId, bool allowed);
     /// @notice The owner moved `amount` of `token` out to `to`.
     event Withdrawn(address indexed token, address indexed to, uint256 amount);
+    /// @notice `to` would not take back the `amount` of native value the oracle did not need; it stays in the account
+    ///         (on Arc it is USDC, which the owner can withdraw) and the call goes ahead.
+    event RefundKept(address indexed to, uint256 amount);
 
     /// @notice Only the owner may do this.
     error NotOwner();
@@ -229,7 +232,9 @@ contract AgentAccount is Multicall {
         returns (bytes32 key)
     {
         _checkPolicy(msg.sender, p.priceId, p.margin, p.size);
-        key = engine.openPosition{value: msg.value}(p, priceUpdate);
+        uint256 fee = _oracleFee(priceUpdate);
+        key = engine.openPosition{value: fee}(p, priceUpdate);
+        _refund(fee);
     }
 
     /// @notice {IEngine.createLimitOrder} for this account, within the caller's policy. A trigger at or through
@@ -278,7 +283,9 @@ contract AgentAccount is Multicall {
         payable
         onlyTrader
     {
-        engine.closePosition{value: msg.value}(marketId, size, acceptablePrice, priceUpdate);
+        uint256 fee = _oracleFee(priceUpdate);
+        engine.closePosition{value: fee}(marketId, size, acceptablePrice, priceUpdate);
+        _refund(fee);
     }
 
     /// @notice {IEngine.addMargin} for this account. For an agent, `amount` counts against its margin cap, its
@@ -297,7 +304,9 @@ contract AgentAccount is Multicall {
                 revert LeverageCapExceeded();
             }
         }
-        engine.removeMargin{value: msg.value}(marketId, amount, priceUpdate);
+        uint256 fee = _oracleFee(priceUpdate);
+        engine.removeMargin{value: fee}(marketId, amount, priceUpdate);
+        _refund(fee);
     }
 
     /// @notice Take-profit, stop-loss or keeper-executed close of `size` (0: all) of this account's position in
@@ -321,6 +330,24 @@ contract AgentAccount is Multicall {
     }
 
     // ───────────────────────────── Internal ─────────────────────────────
+
+    /// @dev What of `msg.value` goes to the engine: exactly the oracle's fee for `priceUpdate` (all of `msg.value` if
+    ///      that is less, and the engine refuses it). The engine refunds any excess to its caller, this account,
+    ///      which could not take it; forwarding the exact fee keeps excess away from the engine.
+    function _oracleFee(bytes[] calldata priceUpdate) private view returns (uint256 fee) {
+        if (priceUpdate.length == 0 || msg.value == 0) return 0;
+        fee = engine.pyth().getUpdateFee(priceUpdate);
+        if (fee > msg.value) fee = msg.value;
+    }
+
+    /// @dev Returns what the oracle did not take to the caller. A caller that refuses it does not undo the call (an
+    ///      exit must never fail on this): the value stays here ({RefundKept}).
+    function _refund(uint256 fee) private {
+        uint256 rest = msg.value - fee;
+        if (rest == 0) return;
+        (bool ok,) = msg.sender.call{value: rest}("");
+        if (!ok) emit RefundKept(msg.sender, rest);
+    }
 
     function _cancelPendingSetups() private {
         address factory = _deployer;
