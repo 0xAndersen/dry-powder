@@ -17,7 +17,7 @@ import {LimitParams, Market, OraclePrice, OrderType, Position} from "./Types.sol
 ///         account to move towards it. One live strategy per account and market: it manages the account's whole
 ///         position there.
 /// @dev What keeps it safe (the rules of {TwapOrders}):
-///      - Its only calls into an account are `createLimitOrder` with a marketable trigger, `setTriggerOrder(market,
+///      - Its only calls into an account are `createLimitOrderFor` with a marketable trigger, `setTriggerOrder(market,
 ///        Close, worst price, size)` and `cancelOrder` of an order it placed, all inside the account's own policy
 ///        for this contract: the policy caps every order, whatever the strategy says.
 ///      - Prices are the engine's own (`getPrice`: fresh, within its confidence band), and keeper orders fill only
@@ -29,7 +29,11 @@ import {LimitParams, Market, OraclePrice, OrderType, Position} from "./Types.sol
 ///      - A flip is two steps: the close, then, once flat, the open on a later poke.
 ///      - A position the strategy held that something else closed (its stop-loss, a liquidation, the owner) is
 ///        not reopened: trend and mean reversion wait for the next signal, a copy for the leader's next trade.
-///      - An agent key may only start a strategy whose orders fit its own policy.
+///      - An agent key may only start a strategy whose orders fit its own policy, and every open goes through
+///        `createLimitOrderFor(starter, ...)`, which checks it against that key's policy as it is then and counts
+///        it against the key's daily budget. Once the key is revoked or expires (or was re-approved after lapsing),
+///        the next poke pauses the strategy and drops its open order ({StarterGone}); resuming makes whoever
+///        resumes it the starter.
 ///      - Three refusals in a row (approval revoked or too small, collateral short, market closed) pause it.
 ///      - An order short of gas reverts the poke whole (see {TrailingStops}), so estimated pokes never pass for an
 ///        account's refusal.
@@ -178,6 +182,13 @@ contract Strategies {
     mapping(bytes32 key => uint256 id) private _liveOf;
     mapping(address account => uint256[] ids) private _byAccount;
     EnumerableSet.UintSet private _live;
+    /// @dev Who started (or last resumed) each strategy, the account's owner or an agent key, and when.
+    mapping(uint256 id => Starter) private _starterOf;
+
+    struct Starter {
+        address key;
+        uint64 since;
+    }
 
     event StrategyCreated(uint256 indexed id, address indexed account, bytes32 indexed marketId, Config config);
     /// @notice A sample. `a` and `b`: trend, the fast and slow EMAs; mean reversion, the EMA the price was compared
@@ -198,6 +209,8 @@ contract Strategies {
     event StrategyPaused(uint256 indexed id, bool afterRefusals);
     event StrategyResumed(uint256 indexed id);
     event StrategyStopped(uint256 indexed id);
+    /// @notice The agent key that started (or resumed) the strategy is no longer approved: it is paused.
+    event StarterGone(uint256 indexed id, address indexed starter);
 
     error NotAllowed();
     /// @notice An agent tried to start a strategy beyond its own margin or leverage cap.
@@ -254,12 +267,18 @@ contract Strategies {
         return _liveOf[_key(account, marketId)];
     }
 
+    /// @notice Who started (or last resumed) strategy `id`: the account's owner or an agent key.
+    function starterOf(uint256 id) external view returns (address) {
+        return _starterOf[id].key;
+    }
+
     /// @notice Whether a poke would do something now: a sample due, its order settled or stale, or a step to take
-    ///         (and a usable price).
+    ///         (and a usable price), or a pause because its starting key is no longer approved.
     function due(uint256 id) external view returns (bool) {
         Strategy storage st = _strategies[id];
         State memory s = st.state;
         if (s.status != Status.Active) return false;
+        if (_starterGone(id, st.account)) return true;
         try engine.getPrice(st.marketId) returns (OraclePrice memory px) {
             if (px.mid > type(uint128).max) return false;
         } catch {
@@ -301,6 +320,7 @@ contract Strategies {
         _liveOf[key] = id;
         _live.add(id);
         _byAccount[address(account)].push(id);
+        _starterOf[id] = Starter(msg.sender, uint64(block.timestamp));
         emit StrategyCreated(id, address(account), marketId, c);
     }
 
@@ -324,7 +344,9 @@ contract Strategies {
         Strategy storage st = _strategies[id];
         State memory s = st.state;
         if (s.status != Status.Paused) revert NoStrategy();
-        _authorize(AgentAccount(st.account));
+        (uint16 maxLeverage, uint128 maxMargin) = _authorize(AgentAccount(st.account));
+        if (st.config.margin > maxMargin || st.config.leverage > maxLeverage) revert AgentPolicyExceeded();
+        _starterOf[id] = Starter(msg.sender, uint64(block.timestamp));
         s.status = Status.Active;
         s.refusals = 0;
         s.actAt = 0;
@@ -364,6 +386,14 @@ contract Strategies {
         Strategy storage st = _strategies[id];
         State memory s = st.state;
         if (s.status != Status.Active) return;
+        if (_starterGone(id, st.account)) {
+            emit StarterGone(id, _starterOf[id].key);
+            s.status = Status.Paused;
+            _dropOpenOrder(id, st.account, s);
+            st.state = s;
+            emit StrategyPaused(id, false);
+            return;
+        }
         bytes32 marketId = st.marketId;
         OraclePrice memory px;
         try engine.getPrice(marketId) returns (OraclePrice memory p) {
@@ -599,7 +629,7 @@ contract Strategies {
         }
         uint256 gasBefore = gasleft();
         if (gasBefore < ACTION_GAS) revert InsufficientGas();
-        try AgentAccount(account).createLimitOrder(p) returns (uint256 orderId) {
+        try AgentAccount(account).createLimitOrderFor(_starterOf[id].key, p) returns (uint256 orderId) {
             _placed(id, s, action, isLong ? Side.Long : Side.Short, orderId, size, trigger);
         } catch {
             if (gasleft() <= gasBefore / 16) revert InsufficientGas();
@@ -672,6 +702,15 @@ contract Strategies {
     }
 
     // ───────────────────────────── Internal ─────────────────────────────
+
+    /// @dev Whether the strategy's starting key (not the owner) can no longer trade, or was approved again after
+    ///      its approval lapsed.
+    function _starterGone(uint256 id, address account) private view returns (bool) {
+        Starter memory s = _starterOf[id];
+        if (s.key == AgentAccount(account).owner()) return false;
+        (uint64 expiry,,) = AgentAccount(account).agents(s.key);
+        return expiry <= block.timestamp || AgentAccount(account).agentSince(s.key) > s.since;
+    }
 
     /// @dev One EMA step in 1e18 fixed point: `alpha = 2 / (period + 1)`, rounded down, and
     ///      `ema' = (price * alpha + ema * (1 - alpha))`, rounded down. A price equal to the EMA leaves it exactly

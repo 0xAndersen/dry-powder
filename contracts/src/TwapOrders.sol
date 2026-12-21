@@ -12,13 +12,16 @@ import {LimitParams, OraclePrice, Position} from "./Types.sol";
 ///         each slice (margin per call, leverage); anyone may {poke}, and a poke that is due places the next slice
 ///         as a keeper-filled market order through the account. Slices on the side held add to the position.
 /// @dev What keeps it safe:
-///      - Its only call into an account is `createLimitOrder` with a marketable trigger, inside the account's own
+///      - Its only call into an account is `createLimitOrderFor` with a marketable trigger, inside the account's own
 ///        policy for this contract (the policy caps every slice, whatever the TWAP says).
 ///      - The trigger is the engine's own price plus the TWAP's slippage bound, and keeper orders fill only at a
 ///        price published after the order: a poker chooses when a due slice goes, not its price.
 ///      - A slice is due no earlier than `interval` after the last one; a poke cannot speed a TWAP up.
 ///      - An agent key may only start a TWAP whose slices fit its own policy: approving this contract never lets a
-///        key open more per call, or at more leverage, than it could itself.
+///        key open more per call, or at more leverage, than it could itself. Every slice goes through
+///        `createLimitOrderFor(starter, ...)`, which checks it against the starting key's policy as it is then
+///        and counts it against that key's daily budget; once the key is revoked or expires (or was re-approved
+///        after lapsing) the next poke ends the TWAP ({StarterGone}).
 ///      - A slice is skipped while the account holds the other side (it could not fill), and while the market has
 ///        no usable price. Three refusals in a row (approval revoked, collateral short, market closed) end the TWAP.
 ///      - A slice short of gas reverts the poke whole (see {TrailingStops}), so estimated pokes never pass for an
@@ -62,7 +65,14 @@ contract TwapOrders {
     mapping(bytes32 id => Twap) private _twaps;
     mapping(bytes32 id => address) private _accountOf;
     mapping(bytes32 id => bytes32) private _marketOf;
+    /// @dev Who started each TWAP (the account's owner or an agent key) and when.
+    mapping(bytes32 id => Starter) private _starterOf;
     EnumerableSet.Bytes32Set private _ids;
+
+    struct Starter {
+        address key;
+        uint64 since;
+    }
 
     event TwapSet(
         address indexed account,
@@ -80,6 +90,9 @@ contract TwapOrders {
     /// @notice The account refused the slice (policy too small, approval revoked, not enough collateral).
     event SliceRefused(address indexed account, bytes32 indexed marketId, uint16 slice);
     event TwapEnded(address indexed account, bytes32 indexed marketId, uint16 done, uint16 slices);
+    /// @notice The agent key that started the TWAP is no longer approved (revoked, expired, or re-approved after
+    ///         lapsing): the TWAP ends.
+    event StarterGone(address indexed account, bytes32 indexed marketId, address indexed starter);
 
     error NotAllowed();
     /// @notice An agent tried to start slices beyond its own margin or leverage cap.
@@ -99,6 +112,11 @@ contract TwapOrders {
 
     function getTwap(address account, bytes32 marketId) external view returns (Twap memory) {
         return _twaps[twapId(account, marketId)];
+    }
+
+    /// @notice Who started the TWAP of `account` in `marketId`: its owner or an agent key (zero: none).
+    function twapStarter(address account, bytes32 marketId) external view returns (address) {
+        return _starterOf[twapId(account, marketId)].key;
     }
 
     function twapCount() external view returns (uint256) {
@@ -162,6 +180,7 @@ contract TwapOrders {
             _accountOf[id] = address(account);
             _marketOf[id] = marketId;
         }
+        _starterOf[id] = Starter(msg.sender, uint64(block.timestamp));
         emit TwapSet(address(account), marketId, isLong, sliceMargin, sliceSize, slices, interval, maxSlippageBps);
     }
 
@@ -174,10 +193,14 @@ contract TwapOrders {
         _end(id, t);
     }
 
-    /// @notice Whether a poke would place a slice now (due, a usable price, not holding the other side).
+    /// @notice Whether a poke would do something now: place a slice (due, a usable price, not holding the other
+    ///         side), or end a TWAP whose starting key is no longer approved.
     function due(address account, bytes32 marketId) public view returns (bool) {
-        Twap memory t = _twaps[twapId(account, marketId)];
-        if (t.slices == 0 || t.done >= t.slices || block.timestamp < t.nextAt) return false;
+        bytes32 id = twapId(account, marketId);
+        Twap memory t = _twaps[id];
+        if (t.slices == 0) return false;
+        if (_starterGone(account, id)) return true;
+        if (t.done >= t.slices || block.timestamp < t.nextAt) return false;
         Position memory pos = engine.getPosition(account, marketId);
         if (pos.trader != address(0) && pos.isLong != t.isLong) return false;
         try engine.getPrice(marketId) returns (OraclePrice memory) {
@@ -197,9 +220,15 @@ contract TwapOrders {
     }
 
     function _poke(address account, bytes32 marketId) private {
-        if (!due(account, marketId)) return;
         bytes32 id = twapId(account, marketId);
         Twap memory t = _twaps[id];
+        if (t.slices == 0) return;
+        if (_starterGone(account, id)) {
+            emit StarterGone(account, marketId, _starterOf[id].key);
+            _end(id, t);
+            return;
+        }
+        if (!due(account, marketId)) return;
         OraclePrice memory px = engine.getPrice(marketId);
         // Marketable: a long accepts up to the ask plus the slippage, a short down to the bid minus it.
         uint256 trigger =
@@ -219,7 +248,7 @@ contract TwapOrders {
             stopLoss: 0,
             stopEntry: false
         });
-        try AgentAccount(account).createLimitOrder(p) returns (uint256 orderId) {
+        try AgentAccount(account).createLimitOrderFor(_starterOf[id].key, p) returns (uint256 orderId) {
             uint16 done_ = t.done + 1;
             emit SlicePlaced(account, marketId, orderId, done_, trigger);
             if (done_ >= t.slices) {
@@ -248,9 +277,19 @@ contract TwapOrders {
         if (expiry <= block.timestamp) revert NotAllowed();
     }
 
+    /// @dev Whether the TWAP's starting key (not the owner) can no longer trade, or was approved again after its
+    ///      approval lapsed: what it started under is gone.
+    function _starterGone(address account, bytes32 id) private view returns (bool) {
+        Starter memory s = _starterOf[id];
+        if (s.key == AgentAccount(account).owner()) return false;
+        (uint64 expiry,,) = AgentAccount(account).agents(s.key);
+        return expiry <= block.timestamp || AgentAccount(account).agentSince(s.key) > s.since;
+    }
+
     function _end(bytes32 id, Twap memory t) private {
         address account = _accountOf[id];
         bytes32 marketId = _marketOf[id];
+        delete _starterOf[id];
         delete _twaps[id];
         delete _accountOf[id];
         delete _marketOf[id];

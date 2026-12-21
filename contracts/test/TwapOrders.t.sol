@@ -5,7 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Base} from "./Base.t.sol";
 import {AgentAccount, AgentAccountFactory} from "../src/AgentAccount.sol";
 import {TwapOrders} from "../src/TwapOrders.sol";
-import {Order, Position} from "../src/Types.sol";
+import {LimitParams, Order, Position} from "../src/Types.sol";
 
 contract TwapOrdersTest is Base {
     AgentAccountFactory internal factory;
@@ -227,5 +227,119 @@ contract TwapOrdersTest is Base {
         Order memory o = engine.getOrder(_lastOrder());
         assertFalse(o.isLong);
         assertEq(o.triggerPrice, 99_000e18);
+    }
+    // ───────────────────────────── AUD-C-1: slices stay within the starting key's limits ─────────────────────────────
+
+    event StarterGone(address indexed account, bytes32 indexed marketId, address indexed starter);
+
+    function test_audC1_aSliceCountsAgainstTheStartingKeysDailyBudget() public {
+        // The key may commit 120 a day; its TWAP of three 50 slices fits each slice but not the day.
+        vm.prank(alice);
+        acct.setAgentBudget(agentKey, 120e6);
+        vm.prank(agentKey);
+        twaps.setTwap(acct, BTC, true, 50e6, 500e6, 3, 60, 50);
+        assertEq(twaps.twapStarter(address(acct), BTC), agentKey);
+        _poke(address(acct));
+        skip(60);
+        _setBtc(100_000);
+        _poke(address(acct));
+        (,, uint96 spent) = acct.budgets(agentKey);
+        assertEq(spent, 100e6, "slices count against the key's budget");
+        skip(60);
+        _setBtc(100_000);
+        uint256 count = _lastOrder();
+        vm.expectEmit(true, true, false, true, address(twaps));
+        emit SliceRefused(address(acct), BTC, 3);
+        _poke(address(acct));
+        assertEq(_lastOrder(), count, "the third slice would pass the key's day");
+    }
+
+    function test_audC1_aSliceIsHeldToTheKeysCapsAsTheyAreNow() public {
+        vm.prank(agentKey);
+        twaps.setTwap(acct, BTC, true, 50e6, 500e6, 3, 60, 50);
+        // The owner narrows the key to 40 a call: the TWAP contract's own approval (100) no longer decides.
+        vm.prank(alice);
+        acct.setAgent(agentKey, uint64(block.timestamp + 30 days), 20, 40e6);
+        uint256 count = _lastOrder();
+        _poke(address(acct));
+        assertEq(_lastOrder(), count);
+        assertEq(twaps.getTwap(address(acct), BTC).refusals, 1);
+    }
+
+    function test_audC1_revokingTheKeyEndsItsTwapAtTheNextPoke() public {
+        vm.prank(agentKey);
+        twaps.setTwap(acct, BTC, true, 50e6, 500e6, 3, 60, 50);
+        _poke(address(acct));
+        vm.prank(alice);
+        acct.revokeAgent(agentKey);
+        assertTrue(twaps.due(address(acct), BTC), "due: there is a TWAP to end");
+        uint256 count = _lastOrder();
+        vm.expectEmit(true, true, true, true, address(twaps));
+        emit StarterGone(address(acct), BTC, agentKey);
+        _poke(address(acct));
+        assertEq(_lastOrder(), count, "no slice for a revoked key");
+        assertEq(twaps.twapCount(), 0);
+        assertEq(twaps.twapStarter(address(acct), BTC), address(0));
+    }
+
+    function test_audC1_anExpiredOrReapprovedKeyEndsItsTwap() public {
+        vm.prank(agentKey);
+        twaps.setTwap(acct, BTC, true, 50e6, 500e6, 3, 60, 50);
+        // Revoked and approved again before any poke: what the TWAP was started under is gone all the same.
+        vm.startPrank(alice);
+        acct.revokeAgent(agentKey);
+        skip(1);
+        acct.setAgent(agentKey, uint64(block.timestamp + 30 days), 20, 1_000e6);
+        vm.stopPrank();
+        assertTrue(twaps.due(address(acct), BTC));
+        _poke(address(acct));
+        assertEq(twaps.twapCount(), 0);
+
+        // Expiry likewise.
+        vm.prank(agentKey);
+        twaps.setTwap(acct, BTC, true, 50e6, 500e6, 3, 60, 50);
+        vm.warp(block.timestamp + 31 days);
+        _poke(address(acct));
+        assertEq(twaps.twapCount(), 0);
+    }
+
+    function test_audC1_anOwnersTwapIsNotHeldToAnyKey() public {
+        vm.prank(alice);
+        twaps.setTwap(acct, BTC, true, 50e6, 500e6, 3, 60, 50);
+        vm.prank(alice);
+        acct.revokeAgent(agentKey);
+        _poke(address(acct));
+        assertEq(twaps.getTwap(address(acct), BTC).done, 1);
+    }
+
+    function test_audC1_anAgentCannotUseAnotherKeysNameToEscapeItsOwnLimits() public {
+        // A key calling createLimitOrderFor directly is still held to its own policy and budget.
+        vm.prank(alice);
+        acct.setAgentBudget(agentKey, 60e6);
+        LimitParams memory p = _limit(50e6);
+        vm.startPrank(agentKey);
+        acct.createLimitOrderFor(alice, p);
+        vm.expectRevert(AgentAccount.DailyBudgetExceeded.selector);
+        acct.createLimitOrderFor(alice, p);
+        vm.stopPrank();
+        // And the starter must still be approved.
+        vm.prank(alice);
+        acct.revokeAgent(agentKey);
+        vm.prank(address(twaps));
+        vm.expectRevert(AgentAccount.StarterNotApproved.selector);
+        acct.createLimitOrderFor(agentKey, p);
+    }
+
+    function _limit(uint256 margin) internal view returns (LimitParams memory) {
+        return LimitParams({
+            priceId: BTC,
+            isLong: true,
+            margin: margin,
+            size: margin * 10,
+            triggerPrice: engine.getPrice(BTC).ask,
+            takeProfit: 0,
+            stopLoss: 0,
+            stopEntry: false
+        });
     }
 }

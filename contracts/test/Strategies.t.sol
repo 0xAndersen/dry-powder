@@ -854,4 +854,67 @@ contract StrategiesTest is Base {
         assertEq(engine.getOrder(strats.getStrategy(b).state.pendingOrder).size, 2_000e6);
         assertEq(engine.getOrder(strats.getStrategy(b).state.pendingOrder).trader, address(cAcct));
     }
+    // ───────────────────────────── AUD-C-1: opens stay within the starting key's limits ─────────────────────────────
+
+    event StarterGone(uint256 indexed id, address indexed starter);
+
+    /// @dev A trend strategy started by the agent key, warmed up so that its long order is on the book.
+    function _agentTrendWithOrder() internal returns (uint256 id, uint256 orderId) {
+        vm.prank(agentKey);
+        id = strats.create(acct, BTC, _trend(2, 4, 0, true));
+        assertEq(strats.starterOf(id), agentKey);
+        _setBtc(100_000);
+        _poke(id);
+        _sampleAt(id, 101_000);
+        _sampleAt(id, 102_000);
+        _sampleAt(id, 103_000);
+        orderId = _state(id).pendingOrder;
+        assertTrue(orderId != 0);
+    }
+
+    function test_audC1_revokingTheKeyPausesItsStrategy_andDropsItsOpenOrder() public {
+        (uint256 id, uint256 orderId) = _agentTrendWithOrder();
+        vm.prank(alice);
+        acct.revokeAgent(agentKey);
+        assertTrue(strats.due(id), "due: there is a strategy to pause");
+        vm.expectEmit(true, true, false, true, address(strats));
+        emit StarterGone(id, agentKey);
+        _poke(id);
+        assertEq(uint8(_state(id).status), uint8(Strategies.Status.Paused));
+        assertEq(engine.getOrder(orderId).trader, address(0), "its open order is dropped");
+        assertFalse(strats.due(id));
+    }
+
+    function test_audC1_anOpenIsHeldToTheStartingKeysBudget() public {
+        vm.prank(alice);
+        acct.setAgentBudget(agentKey, 50e6); // under one entry of 100
+        vm.prank(agentKey);
+        uint256 id = strats.create(acct, BTC, _trend(2, 4, 0, true));
+        _setBtc(100_000);
+        _poke(id);
+        _sampleAt(id, 101_000);
+        _sampleAt(id, 102_000);
+        skip(59);
+        _setBtc(103_000);
+        vm.expectEmit(true, false, false, true, address(strats));
+        emit ActionRefused(id, Strategies.Action.Open);
+        _poke(id);
+        assertEq(_state(id).pendingOrder, 0, "no order beyond the key's day");
+    }
+
+    function test_audC1_resumingMakesTheResumerTheStarter() public {
+        (uint256 id,) = _agentTrendWithOrder();
+        vm.prank(alice);
+        acct.revokeAgent(agentKey);
+        _poke(id);
+        // The revoked key cannot resume it; the owner can, and then it runs under the owner.
+        vm.prank(agentKey);
+        vm.expectRevert(Strategies.NotAllowed.selector);
+        strats.resume(id);
+        vm.prank(alice);
+        strats.resume(id);
+        assertEq(strats.starterOf(id), alice);
+        _sampleAt(id, 104_000);
+        assertEq(uint8(_state(id).status), uint8(Strategies.Status.Active));
+    }
 }

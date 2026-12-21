@@ -70,10 +70,12 @@ stop-loss, stop-entry orders. Each new path keeps the v3 guarantees:
   replaced without touching the venue.
 - **TWAP orders** (`TwapOrders`, outside the engine). An account approves the contract as an agent with a policy
   that covers a slice; anyone may `poke`, which places the next due slice as a keeper-filled market order through
-  the account (`createLimitOrder` with a trigger of the engine's ask plus the TWAP's slippage, or bid minus it).
-  What bounds it: the account's own policy for the contract caps every slice; an agent key may only start a TWAP
-  whose slices fit its own policy (`AgentPolicyExceeded`), so approving the contract never widens what a key can
-  open per call; a slice is due no earlier than `interval` after the last, whoever pokes; keeper fills use a
+  the account (`createLimitOrderFor(starter, …)` with a trigger of the engine's ask plus the TWAP's slippage, or
+  bid minus it). What bounds it: the account's own policy for the contract caps every slice; an agent key may only
+  start a TWAP whose slices fit its own policy (`AgentPolicyExceeded`), and every slice is checked again against
+  the starting key's policy as it is then and charged to that key's daily budget (AUD-C-1), so approving the
+  contract never widens what a key can do; once the key is revoked or expires the next poke ends its TWAP
+  (`StarterGone`), and a strategy it started pauses and drops its open order (`docs/decisions/0150`); a slice is due no earlier than `interval` after the last, whoever pokes; keeper fills use a
   price published after the order, so a poker picks when a due slice goes, never its price; a slice waits while
   the account holds the other side or the market has no usable price; three refusals in a row end the TWAP; a
   slice short of gas reverts the poke whole (a 500k floor). Accepted: a slice that cannot fill inside its bound

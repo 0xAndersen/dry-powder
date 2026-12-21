@@ -77,6 +77,10 @@ contract AgentAccount is Multicall {
     bool public restrictMarkets;
     /// @notice The markets agents may open in while {restrictMarkets} is on.
     mapping(bytes32 marketId => bool) public marketAllowed;
+    /// @notice When the current approval of `agent` began: set when a key that could not trade is approved, kept
+    ///         when an active key's policy is replaced. An add-on (TWAP, strategy) started by a key before this time
+    ///         was started under an approval that has since lapsed (revoked or expired), and stops.
+    mapping(address agent => uint64) public agentSince;
 
     /// @notice `agent` is approved (or its policy replaced), by the owner or by a set-up the owner signed.
     event AgentSet(address indexed agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin);
@@ -107,6 +111,8 @@ contract AgentAccount is Multicall {
     error DailyBudgetExceeded();
     /// @notice Agents may not open in this market.
     error MarketNotAllowed();
+    /// @notice The key that started an add-on's order is no longer approved.
+    error StarterNotApproved();
     /// @notice The agent did not accept the gas sent with its approval.
     error GasTopUpFailed();
     /// @notice Only the factory that deployed this account may do this.
@@ -211,14 +217,32 @@ contract AgentAccount is Multicall {
         onlyTrader
         returns (bytes32 key)
     {
-        _checkPolicy(p.priceId, p.margin, p.size);
+        _checkPolicy(msg.sender, p.priceId, p.margin, p.size);
         key = engine.openPosition{value: msg.value}(p, priceUpdate);
     }
 
     /// @notice {IEngine.createLimitOrder} for this account, within the caller's policy. A trigger at or through
     ///         the current price is a keeper-filled market order; `stopEntry` makes it a breakout order.
     function createLimitOrder(LimitParams calldata p) external onlyTrader returns (uint256 orderId) {
-        _checkPolicy(p.priceId, p.margin, p.size);
+        _checkPolicy(msg.sender, p.priceId, p.margin, p.size);
+        orderId = engine.createLimitOrder(p);
+    }
+
+    /// @notice {createLimitOrder} by an add-on (a TWAP or strategy contract approved as an agent) for the key that
+    ///         started it: the order must fit the add-on's own policy and also, unless `starter` is the owner, the
+    ///         policy of `starter` as it is now (approval running, margin and leverage caps, market list), and it
+    ///         counts against both daily budgets. So an add-on never lets a key trade beyond its own limits, and
+    ///         stops trading for a key once the key is revoked or expires.
+    function createLimitOrderFor(address starter, LimitParams calldata p)
+        external
+        onlyTrader
+        returns (uint256 orderId)
+    {
+        _checkPolicy(msg.sender, p.priceId, p.margin, p.size);
+        if (starter != msg.sender && starter != owner) {
+            if (agents[starter].expiry <= block.timestamp) revert StarterNotApproved();
+            _checkPolicy(starter, p.priceId, p.margin, p.size);
+        }
         orderId = engine.createLimitOrder(p);
     }
 
@@ -228,7 +252,7 @@ contract AgentAccount is Multicall {
         onlyTrader
         returns (uint256 orderId)
     {
-        _checkPolicy(p.priceId, p.margin, p.size);
+        _checkPolicy(msg.sender, p.priceId, p.margin, p.size);
         orderId = engine.createLimitOrderUntil(p, expiresAt);
     }
 
@@ -249,7 +273,7 @@ contract AgentAccount is Multicall {
     /// @notice {IEngine.addMargin} for this account. For an agent, `amount` counts against its margin cap, its
     ///         daily budget and the market list.
     function addMargin(bytes32 marketId, uint256 amount) external onlyTrader {
-        _checkPolicy(marketId, amount, 0);
+        _checkPolicy(msg.sender, marketId, amount, 0);
         engine.addMargin(marketId, amount);
     }
 
@@ -290,6 +314,7 @@ contract AgentAccount is Multicall {
     function _setAgent(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin) private {
         if (agent == address(0)) revert ZeroAddress();
         if (agent == owner || expiry <= block.timestamp || maxLeverage == 0 || maxMargin == 0) revert InvalidPolicy();
+        if (agents[agent].expiry <= block.timestamp) agentSince[agent] = uint64(block.timestamp);
         agents[agent] = Policy(expiry, maxLeverage, maxMargin);
         emit AgentSet(agent, expiry, maxLeverage, maxMargin);
         if (msg.value != 0) {
@@ -299,14 +324,14 @@ contract AgentAccount is Multicall {
     }
 
     /// @dev Agents only: `margin` within the cap and the day's budget, `size` within the leverage cap, the market
-    ///      allowed. Counts `margin` against the budget.
-    function _checkPolicy(bytes32 marketId, uint256 margin, uint256 size) internal {
-        if (msg.sender == owner) return;
-        Policy memory p = agents[msg.sender];
+    ///      allowed. Counts `margin` against the budget of `agent`.
+    function _checkPolicy(address agent, bytes32 marketId, uint256 margin, uint256 size) internal {
+        if (agent == owner) return;
+        Policy memory p = agents[agent];
         if (margin > p.maxMargin) revert MarginCapExceeded();
         if (size > margin * p.maxLeverage) revert LeverageCapExceeded();
         if (restrictMarkets && !marketAllowed[marketId]) revert MarketNotAllowed();
-        Budget storage b = budgets[msg.sender];
+        Budget storage b = budgets[agent];
         uint256 perDay = b.perDay;
         if (perDay == 0) return;
         uint32 today = uint32(block.timestamp / 1 days);
