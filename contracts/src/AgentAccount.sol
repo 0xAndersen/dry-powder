@@ -157,6 +157,18 @@ contract AgentAccount is Multicall {
         _setAgent(agent, expiry, maxLeverage, maxMargin);
     }
 
+    /// @notice {setAgent} and {setAgentBudget} in one call, all or nothing: approves `agent` (or replaces its policy)
+    ///         with a daily margin budget of `perDay` (above 0), forwarding any `msg.value` to it as gas. The budget is
+    ///         written before the key is approved and paid, so the key never holds an approval without it.
+    function setAgentWithBudget(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin, uint128 perDay)
+        external
+        payable
+        onlyOwner
+    {
+        _setBudget(agent, perDay);
+        _setAgent(agent, expiry, maxLeverage, maxMargin);
+    }
+
     /// @notice {setAgent} for the deploying factory, in the deployment transaction only, so an account and its
     ///         first agent are set up in one transaction ({AgentAccountFactory.createAccountWithAgent}). Afterwards
     ///         only the owner sets policies: directly, or by signing a set-up the factory relays
@@ -358,6 +370,13 @@ contract AgentAccount is Multicall {
         catch {
             if (gasleft() <= gasBefore / 64) revert InsufficientGas();
         }
+    }
+
+    /// @dev A daily budget that set-ups require (0 would mean none).
+    function _setBudget(address agent, uint128 perDay) private {
+        if (perDay == 0) revert InvalidPolicy();
+        budgets[agent].perDay = perDay;
+        emit AgentBudgetSet(agent, perDay);
     }
 
     function _setAgent(address agent, uint64 expiry, uint16 maxLeverage, uint128 maxMargin) private {

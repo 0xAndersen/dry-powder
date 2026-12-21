@@ -489,6 +489,36 @@ contract AgentAccountTest is Base {
         assertEq(engine.getPosition(address(acct), BTC).trader, address(0), "closed");
         assertEq(address(acct).balance, 99, "the rest stays in the account");
     }
+
+    // ───────────────────────────── 0155: a key and its budget in one call ─────────────────────────────
+
+    function test_setAgentWithBudget_setsBoth_forwardsGas_allOrNothing() public {
+        address key = makeAddr("budgeted key");
+        vm.deal(alice, 1 ether);
+        vm.prank(alice);
+        acct.setAgentWithBudget{value: 0.1 ether}(key, expiry, 5, 100e6, 250e6);
+        (uint64 e, uint16 lev, uint128 maxM) = acct.agents(key);
+        assertEq(e, expiry);
+        assertEq(lev, 5);
+        assertEq(maxM, 100e6);
+        (uint128 perDay,,) = acct.budgets(key);
+        assertEq(perDay, 250e6);
+        assertEq(key.balance, 0.1 ether);
+
+        // Refused whole: an invalid policy leaves no budget behind, and a zero budget is refused.
+        address other = makeAddr("other key");
+        vm.startPrank(alice);
+        vm.expectRevert(AgentAccount.InvalidPolicy.selector);
+        acct.setAgentWithBudget(other, expiry, 0, 100e6, 250e6);
+        vm.expectRevert(AgentAccount.InvalidPolicy.selector);
+        acct.setAgentWithBudget(other, expiry, 5, 100e6, 0);
+        vm.stopPrank();
+        (perDay,,) = acct.budgets(other);
+        assertEq(perDay, 0);
+        vm.prank(agent);
+        vm.expectRevert(AgentAccount.NotOwner.selector);
+        acct.setAgentWithBudget(other, expiry, 5, 100e6, 250e6);
+    }
 }
 
 contract NoReceive {}

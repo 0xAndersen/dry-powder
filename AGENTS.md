@@ -79,7 +79,8 @@ Turbo leverage.
    directly too); ECDSA is tried first (EIP-7702 owners),
    then ERC-1271. The factory approves through `AgentAccount.setAgentFromFactory`, which only it may call
    (`NotFactory`), so use accounts of the venue's factory (`accountOf(owner)`). Then the owner funds it. `setAgent`
-   approves more keys or changes a policy; `setAgentBudget(agent, perDay)` caps the margin an agent commits per UTC
+   approves more keys or changes a policy; `setAgentWithBudget(agent, expiry, maxLeverage, maxMargin, perDay)` does it
+   with a daily budget in one call (all or nothing); `setAgentBudget(agent, perDay)` caps the margin an agent commits per UTC
    day (`DailyBudgetExceeded`; closes don't refill it). The agent calls the account, which forwards to the engine:
    `openPosition`, `createLimitOrder`, `createLimitOrderUntil`, `setOrderExpiry`, `closePosition`,
    `setTriggerOrder`, `addMargin`, `removeMargin` (within its leverage cap), `cancelOrder`, `claim`, and
